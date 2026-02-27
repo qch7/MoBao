@@ -1,0 +1,81 @@
+import axios from 'axios'
+import router from '../router'
+
+const api = axios.create({
+    baseURL: '/api',
+    timeout: 120000,
+    headers: { 'Content-Type': 'application/json' },
+})
+
+// 请求拦截器：自动附加 Authorization 头
+api.interceptors.request.use((config) => {
+    const token = localStorage.getItem('token')
+    if (token) {
+        config.headers.Authorization = `Bearer ${token}`
+    }
+    return config
+})
+
+// 响应拦截器：401 自动跳转登录
+api.interceptors.response.use(
+    (response) => response,
+    (error) => {
+        if (error.response?.status === 401) {
+            localStorage.removeItem('token')
+            localStorage.removeItem('user')
+            if (router.currentRoute.value.name !== 'Login') {
+                router.push({ name: 'Login' })
+            }
+        }
+        return Promise.reject(error)
+    }
+)
+
+// 认证 API
+export const authApi = {
+    register: (data) => api.post('/auth/register', data),
+    login: (data) => api.post('/auth/login', data),
+    me: () => api.get('/auth/me'),
+}
+
+// 对话相关API
+export const chatApi = {
+    send: (data) => api.post('/chat/send', data),
+    getSessions: () => api.get('/chat/sessions'),
+    getSession: (id) => api.get(`/chat/sessions/${id}`),
+    getIntent: (id) => api.get(`/chat/sessions/${id}/intent`),
+}
+
+// 文件相关API
+export const fileApi = {
+    upload: (formData) => api.post('/files/upload', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 300000,
+    }),
+    getInfo: (id) => api.get(`/files/${id}`),
+    getContent: (id) => api.get(`/files/${id}/content`),
+}
+
+// 课件相关API
+export const coursewareApi = {
+    generate: (data) => api.post('/courseware/generate', data, { timeout: 300000 }),
+    get: (id) => api.get(`/courseware/${id}`),
+    modify: (data) => api.post('/courseware/modify', data, { timeout: 300000 }),
+    downloadPpt: (id) => `/api/courseware/${id}/download/ppt`,
+    downloadWord: (id) => `/api/courseware/${id}/download/word`,
+    downloadGame: (id) => `/api/courseware/${id}/download/game`,
+    previewGame: (id) => api.get(`/courseware/${id}/preview/game`),
+}
+
+// 知识库相关API
+export const knowledgeApi = {
+    upload: (formData) => api.post('/knowledge/upload', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 300000,
+    }),
+    search: (query, topK = 5) => api.get('/knowledge/search', { params: { query, top_k: topK } }),
+    getStats: () => api.get('/knowledge/stats'),
+    delete: (docId) => api.delete(`/knowledge/${docId}`),
+}
+
+export default api

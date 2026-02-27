@@ -1,0 +1,82 @@
+# ========================================
+# Python / Backend
+# ========================================
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+*.egg
+dist/
+build/
+*.whl
+.eggs/
+
+# 虚拟环境
+venv/
+.venv/
+env/
+
+# 环境变量（含敏感信息）
+.env
+.env.*
+!.env.example
+
+# 数据目录（上传文件 / 生成课件）
+backend/data/
+data/
+
+# pytest
+.pytest_cache/
+htmlcov/
+.coverage
+
+# mypy / pyright
+.mypy_cache/
+.pyright/
+
+# ========================================
+# Node.js / Frontend
+# ========================================
+node_modules/
+frontend/dist/
+frontend/node_modules/
+
+# Vite
+*.local
+
+# ========================================
+# IDE / Editor
+# ========================================
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.project
+.classpath
+.settings/
+
+# JetBrains
+.jbeval/
+
+# ========================================
+# OS
+# ========================================
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# ========================================
+# 项目特定
+# ========================================
+# 比赛材料（不入仓库）
+第十七届服创*/
+*.zip
+
+# 临时文件
+*.log
+*.tmp
+pdf_content.txt
+implementation_plan.md
+task.md
+SKILL.md

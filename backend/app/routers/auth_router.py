@@ -1,0 +1,77 @@
+"""认证 API — 注册 / 登录 / 获取当前用户"""
+import logging
+from fastapi import APIRouter, HTTPException, Depends
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import get_db
+from app.models.db import DBUser
+from app.models.schemas import RegisterRequest, LoginRequest, TokenResponse, UserInfo
+from app.services.auth import hash_password, verify_password, create_access_token, get_current_user
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/auth", tags=["认证"])
+
+
+@router.post("/register", response_model=TokenResponse)
+async def register(req: RegisterRequest, db: AsyncSession = Depends(get_db)):
+    """注册新用户"""
+    # 检查用户名是否已存在
+    existing = await db.execute(
+        select(DBUser).where(DBUser.username == req.username)
+    )
+    if existing.scalar_one_or_none():
+        raise HTTPException(status_code=400, detail="用户名已存在")
+
+    user = DBUser(
+        username=req.username,
+        display_name=req.display_name or req.username,
+        hashed_password=hash_password(req.password),
+    )
+    db.add(user)
+    await db.flush()
+
+    token = create_access_token(str(user.id), user.username)
+    logger.info(f"新用户注册: {user.username}")
+    return TokenResponse(
+        access_token=token,
+        user=UserInfo(
+            id=str(user.id),
+            username=user.username,
+            display_name=user.display_name,
+        ),
+    )
+
+
+@router.post("/login", response_model=TokenResponse)
+async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
+    """用户登录"""
+    result = await db.execute(
+        select(DBUser).where(DBUser.username == req.username)
+    )
+    user = result.scalar_one_or_none()
+
+    if not user or not verify_password(req.password, user.hashed_password):
+        raise HTTPException(status_code=401, detail="用户名或密码错误")
+
+    token = create_access_token(str(user.id), user.username)
+    logger.info(f"用户登录: {user.username}")
+    return TokenResponse(
+        access_token=token,
+        user=UserInfo(
+            id=str(user.id),
+            username=user.username,
+            display_name=user.display_name,
+        ),
+    )
+
+
+@router.get("/me", response_model=UserInfo)
+async def get_me(user: DBUser = Depends(get_current_user)):
+    """获取当前登录用户信息"""
+    return UserInfo(
+        id=str(user.id),
+        username=user.username,
+        display_name=user.display_name,
+    )

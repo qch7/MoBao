@@ -1,0 +1,203 @@
+"""Pydantic 数据模型定义 — API 请求/响应 & 业务对象"""
+from pydantic import BaseModel, Field
+from typing import Optional, List, Dict, Any
+from datetime import datetime
+from enum import Enum
+import uuid
+
+
+# ============ 枚举类型 ============
+
+class MessageRole(str, Enum):
+    USER = "user"
+    ASSISTANT = "assistant"
+    SYSTEM = "system"
+
+
+class FileType(str, Enum):
+    PDF = "pdf"
+    WORD = "word"
+    PPT = "ppt"
+    TEXT = "text"
+    IMAGE = "image"
+    VIDEO = "video"
+    OTHER = "other"
+
+
+class CoursewareStatus(str, Enum):
+    PENDING = "pending"
+    GENERATING = "generating"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+# ============ 对话相关 ============
+
+class ChatMessage(BaseModel):
+    """单条对话消息"""
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    role: MessageRole
+    content: str
+    timestamp: datetime = Field(default_factory=datetime.now)
+    attachments: List[str] = Field(default_factory=list)  # 关联的文件ID列表
+
+
+class ChatSession(BaseModel):
+    """对话会话"""
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    title: str = "新课件对话"
+    messages: List[ChatMessage] = Field(default_factory=list)
+    teaching_intent: Optional["TeachingIntent"] = None
+    created_at: datetime = Field(default_factory=datetime.now)
+    updated_at: datetime = Field(default_factory=datetime.now)
+
+
+# ============ 教学意图 ============
+
+class TeachingIntent(BaseModel):
+    """结构化教学意图"""
+    subject: str = ""                    # 学科
+    topic: str = ""                      # 主题
+    grade_level: str = ""                # 年级/学段
+    duration: str = ""                   # 课时时长
+    teaching_goals: List[str] = Field(default_factory=list)       # 教学目标
+    knowledge_points: List[str] = Field(default_factory=list)     # 知识点清单
+    key_points: List[str] = Field(default_factory=list)           # 重点
+    difficult_points: List[str] = Field(default_factory=list)     # 难点
+    teaching_methods: List[str] = Field(default_factory=list)     # 教学方法
+    interaction_design: List[str] = Field(default_factory=list)   # 互动设计思路
+    style_preference: str = ""           # 风格偏好
+    additional_notes: str = ""           # 其他备注
+    is_complete: bool = False            # 是否信息完整
+
+
+# ============ 文件相关 ============
+
+class UploadedFile(BaseModel):
+    """上传的文件信息"""
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    filename: str
+    file_type: FileType
+    file_path: str
+    file_size: int = 0
+    description: str = ""                # 教师描述的用途（如"参照此PDF的格式"）
+    extracted_content: str = ""          # 提取的文本内容
+    uploaded_at: datetime = Field(default_factory=datetime.now)
+
+
+# ============ 课件相关 ============
+
+class SlideContent(BaseModel):
+    """单页幻灯片内容"""
+    slide_number: int
+    layout: str = "content"              # title, content, section, summary, two_column
+    title: str = ""
+    content: List[str] = Field(default_factory=list)       # 正文要点
+    notes: str = ""                      # 演讲备注
+    image_prompt: str = ""               # 图片生成提示词
+
+
+class PptOutline(BaseModel):
+    """PPT大纲"""
+    title: str
+    subtitle: str = ""
+    author: str = ""
+    slides: List[SlideContent] = Field(default_factory=list)
+
+
+class LessonPlan(BaseModel):
+    """教案结构"""
+    title: str
+    subject: str = ""
+    grade_level: str = ""
+    duration: str = ""
+    teaching_goals: List[str] = Field(default_factory=list)
+    teaching_focus: str = ""
+    teaching_difficulty: str = ""
+    teaching_methods: List[str] = Field(default_factory=list)
+    teaching_process: List[Dict[str, Any]] = Field(default_factory=list)
+    classroom_activities: List[str] = Field(default_factory=list)
+    homework: List[str] = Field(default_factory=list)
+    reflection: str = ""
+
+
+class CoursewareResult(BaseModel):
+    """课件生成结果"""
+    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    session_id: str
+    status: CoursewareStatus = CoursewareStatus.PENDING
+    ppt_path: Optional[str] = None
+    word_path: Optional[str] = None
+    game_path: Optional[str] = None
+    ppt_outline: Optional[PptOutline] = None
+    lesson_plan: Optional[LessonPlan] = None
+    created_at: datetime = Field(default_factory=datetime.now)
+    error_message: Optional[str] = None
+
+
+# ============ API 请求/响应 ============
+
+class ChatRequest(BaseModel):
+    """对话请求"""
+    session_id: Optional[str] = None
+    message: str
+    file_ids: List[str] = Field(default_factory=list)
+
+
+class ChatResponse(BaseModel):
+    """对话响应"""
+    session_id: str
+    message: str
+    teaching_intent: Optional[TeachingIntent] = None
+    is_intent_complete: bool = False
+    suggested_actions: List[str] = Field(default_factory=list)
+
+
+class GenerateRequest(BaseModel):
+    """课件生成请求"""
+    session_id: str
+    generate_ppt: bool = True
+    generate_word: bool = True
+    generate_game: bool = False
+    game_type: str = "quiz"              # quiz, matching, sorting
+
+
+class ModifyRequest(BaseModel):
+    """修改请求"""
+    courseware_id: str
+    modification: str                    # 教师的修改意见
+
+
+class KnowledgeUploadRequest(BaseModel):
+    """知识库上传请求"""
+    description: str = ""
+
+
+# ============ 认证相关 ============
+
+class RegisterRequest(BaseModel):
+    """注册请求"""
+    username: str
+    password: str
+    display_name: Optional[str] = None
+
+
+class LoginRequest(BaseModel):
+    """登录请求"""
+    username: str
+    password: str
+
+
+class UserInfo(BaseModel):
+    """用户信息"""
+    id: str
+    username: str
+    display_name: str
+
+
+class TokenResponse(BaseModel):
+    """登录/注册响应"""
+    access_token: str
+    token_type: str = "bearer"
+    user: UserInfo
+

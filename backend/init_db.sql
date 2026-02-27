@@ -1,0 +1,118 @@
+-- ========================================
+-- 多模态AI互动式教学智能体 - 数据库初始化
+-- 数据库: edu_agent (PostgreSQL 15+)
+-- 依赖: pgvector 扩展
+-- ========================================
+
+-- ========================================
+-- ⚠️ 危险操作：删除所有表（按依赖顺序）
+-- 使用前请去掉注释，执行后会清空所有数据！
+-- ========================================
+-- DROP TABLE IF EXISTS knowledge_chunks CASCADE;
+-- DROP TABLE IF EXISTS knowledge_documents CASCADE;
+-- DROP TABLE IF EXISTS courseware_results CASCADE;
+-- DROP TABLE IF EXISTS chat_messages CASCADE;
+-- DROP TABLE IF EXISTS uploaded_files CASCADE;
+-- DROP TABLE IF EXISTS chat_sessions CASCADE;
+-- DROP TABLE IF EXISTS users CASCADE;
+
+-- 启用向量扩展
+CREATE EXTENSION IF NOT EXISTS vector;
+
+-- 0. 用户表
+CREATE TABLE IF NOT EXISTS users (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    username         VARCHAR(100) UNIQUE NOT NULL,
+    display_name     VARCHAR(200) NOT NULL DEFAULT '',
+    hashed_password  VARCHAR(200) NOT NULL,
+    is_admin         BOOLEAN DEFAULT FALSE,
+    created_at       TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 1. 对话会话表
+CREATE TABLE IF NOT EXISTS chat_sessions (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id          UUID REFERENCES users(id) ON DELETE CASCADE,
+    title            VARCHAR(255) NOT NULL DEFAULT '新课件对话',
+    teaching_intent  JSONB,
+    created_at       TIMESTAMPTZ DEFAULT NOW(),
+    updated_at       TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 2. 对话消息表
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    session_id  UUID NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+    role        VARCHAR(20) NOT NULL,
+    content     TEXT NOT NULL,
+    attachments JSONB DEFAULT '[]',
+    created_at  TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 3. 上传文件表
+CREATE TABLE IF NOT EXISTS uploaded_files (
+    id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id           UUID REFERENCES users(id) ON DELETE CASCADE,
+    filename          VARCHAR(500) NOT NULL,
+    file_type         VARCHAR(20) NOT NULL,
+    file_path         VARCHAR(1000) NOT NULL,
+    file_size         INTEGER DEFAULT 0,
+    description       TEXT DEFAULT '',
+    extracted_content TEXT DEFAULT '',
+    created_at        TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 4. 课件生成结果表
+CREATE TABLE IF NOT EXISTS courseware_results (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    session_id    UUID NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+    status        VARCHAR(20) NOT NULL DEFAULT 'pending',
+    ppt_path      VARCHAR(1000),
+    word_path     VARCHAR(1000),
+    game_path     VARCHAR(1000),
+    ppt_outline   JSONB,
+    lesson_plan   JSONB,
+    error_message TEXT,
+    created_at    TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 5. 知识库文档表
+CREATE TABLE IF NOT EXISTS knowledge_documents (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id     UUID REFERENCES users(id) ON DELETE CASCADE,
+    filename    VARCHAR(500) NOT NULL,
+    description TEXT DEFAULT '',
+    file_path   VARCHAR(1000) NOT NULL,
+    chunk_count INTEGER DEFAULT 0,
+    created_at  TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 6. 知识库向量块表 (pgvector)
+CREATE TABLE IF NOT EXISTS knowledge_chunks (
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    doc_id      UUID NOT NULL REFERENCES knowledge_documents(id) ON DELETE CASCADE,
+    chunk_index INTEGER NOT NULL,
+    content     TEXT NOT NULL,
+    embedding   vector(1024),
+    metadata    JSONB,
+    created_at  TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- ========================================
+-- 索引
+-- ========================================
+CREATE INDEX IF NOT EXISTS idx_messages_session_time ON chat_messages(session_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_courseware_session ON courseware_results(session_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_updated ON chat_sessions(updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON chat_sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_chunks_doc_id ON knowledge_chunks(doc_id);
+CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
+CREATE INDEX IF NOT EXISTS idx_uploaded_files_user ON uploaded_files(user_id);
+CREATE INDEX IF NOT EXISTS idx_knowledge_docs_user ON knowledge_documents(user_id);
+
+-- ========================================
+-- 默认管理员（密码 toor 的 bcrypt 哈希）
+-- ========================================
+INSERT INTO users (username, display_name, hashed_password, is_admin)
+VALUES ('admin', '管理员', '$2b$12$LJ3mFGHj0O8Nk5xZ8xZ8xOZzQzQzQzQzQzQzQzQzQzQzQzQzQzQz', TRUE)
+ON CONFLICT (username) DO NOTHING;

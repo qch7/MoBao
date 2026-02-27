@@ -1,0 +1,640 @@
+# 多模态AI互动式教学智能体 - API 接口文档
+
+> **版本**: 1.0.0  
+> **基础地址**: `http://localhost:8000`  
+> **Swagger UI**: [http://localhost:8000/docs](http://localhost:8000/docs)  
+> **ReDoc**: [http://localhost:8000/redoc](http://localhost:8000/redoc)
+
+---
+
+## 目录
+
+- [通用说明](#通用说明)
+- [系统接口](#系统接口)
+- [认证 /api/auth](#认证-apiauth)
+- [对话交互 /api/chat](#对话交互-apichat)
+- [文件管理 /api/files](#文件管理-apifiles)
+- [课件生成 /api/courseware](#课件生成-apicourseware)
+- [知识库管理 /api/knowledge](#知识库管理-apiknowledge)
+- [数据模型](#数据模型)
+- [错误处理](#错误处理)
+
+---
+
+## 通用说明
+
+### 请求格式
+
+- `Content-Type: application/json`（JSON 请求体）
+- `Content-Type: multipart/form-data`（文件上传）
+
+### 响应格式
+
+所有接口返回 JSON 格式数据。成功时返回 HTTP 200，失败时返回对应的 HTTP 状态码及错误信息：
+
+```json
+{
+  "detail": "错误描述信息"
+}
+```
+
+### CORS 配置
+
+允许的来源：`http://localhost:5173`、`http://localhost:3000`
+
+### 认证方式
+
+除认证接口外，所有 API 均需携带 JWT Token：
+
+```
+Authorization: Bearer <access_token>
+```
+
+未携带或 Token 无效时返回 `401 Unauthorized`。
+
+---
+
+## 系统接口
+
+### `GET /` — 系统信息
+
+返回应用基础信息。
+
+**响应示例**：
+```json
+{
+  "name": "多模态AI互动式教学智能体",
+  "version": "1.0.0",
+  "docs": "/docs",
+  "status": "running"
+}
+```
+
+---
+
+### `GET /api/health` — 健康检查
+
+**响应示例**：
+```json
+{
+  "status": "healthy",
+  "model": "deepseek-chat"
+}
+```
+
+---
+
+## 认证 `/api/auth`
+
+用户注册、登录和身份验证。注册和登录接口不需要认证。
+
+### `POST /api/auth/register` — 注册
+
+**请求体**：
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `username` | `string` | **是** | 用户名（唯一） |
+| `password` | `string` | **是** | 密码 |
+| `display_name` | `string` | 否 | 显示名称，默认与用户名相同 |
+
+**响应** `TokenResponse`：
+
+```json
+{
+  "access_token": "eyJhbGciOiJIUzI1NiIs...",
+  "token_type": "bearer",
+  "user": {
+    "id": "a1b2c3d4-...",
+    "username": "teacher1",
+    "display_name": "张老师"
+  }
+}
+```
+
+**错误**: `400` — 用户名已存在
+
+---
+
+### `POST /api/auth/login` — 登录
+
+**请求体**：
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `username` | `string` | **是** | 用户名 |
+| `password` | `string` | **是** | 密码 |
+
+**响应**: 同注册接口，返回 `TokenResponse`
+
+**错误**: `401` — 用户名或密码错误
+
+---
+
+### `GET /api/auth/me` — 获取当前用户
+
+需要认证。
+
+**响应** `UserInfo`：
+
+```json
+{
+  "id": "a1b2c3d4-...",
+  "username": "admin",
+  "display_name": "管理员"
+}
+```
+
+---
+
+## 对话交互 `/api/chat`
+
+教师与 AI 的多轮对话交互，用于引导和确定教学意图。
+
+### `POST /api/chat/send` — 发送对话消息
+
+**请求体** `ChatRequest`：
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | `string` | 否 | 会话 ID，为空时创建新会话 |
+| `message` | `string` | **是** | 用户消息内容 |
+| `file_ids` | `string[]` | 否 | 关联的已上传文件 ID 列表 |
+
+**请求示例**：
+```json
+{
+  "message": "我想做一节小学三年级的数学课，主题是分数的认识",
+  "file_ids": []
+}
+```
+
+**响应** `ChatResponse`：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `session_id` | `string` | 会话 ID |
+| `message` | `string` | AI 回复内容 |
+| `teaching_intent` | `TeachingIntent?` | 当前解析出的教学意图 |
+| `is_intent_complete` | `boolean` | 教学意图是否已完整 |
+| `suggested_actions` | `string[]` | 建议的后续操作 |
+
+**响应示例**：
+```json
+{
+  "session_id": "a1b2c3d4-...",
+  "message": "好的！小学三年级数学《分数的认识》。请问您希望这节课的时长是多少？...",
+  "teaching_intent": {
+    "subject": "数学",
+    "topic": "分数的认识",
+    "grade_level": "小学三年级",
+    "is_complete": false
+  },
+  "is_intent_complete": false,
+  "suggested_actions": ["补充课时时长", "上传参考资料"]
+}
+```
+
+---
+
+### `GET /api/chat/sessions` — 获取会话列表
+
+返回当前用户的对话会话列表。
+
+**响应**: `ChatSession[]`
+
+---
+
+### `GET /api/chat/sessions/{session_id}` — 获取会话详情
+
+| 参数 | 位置 | 类型 | 说明 |
+|------|------|------|------|
+| `session_id` | path | `string` | 会话 ID |
+
+**响应**: `ChatSession` 对象（含完整消息历史和教学意图）
+
+**错误**: `404` — 会话不存在
+
+---
+
+### `GET /api/chat/sessions/{session_id}/intent` — 获取教学意图
+
+| 参数 | 位置 | 类型 | 说明 |
+|------|------|------|------|
+| `session_id` | path | `string` | 会话 ID |
+
+**响应**: `TeachingIntent` 对象
+
+**错误**: `404` — 会话不存在
+
+---
+
+## 文件管理 `/api/files`
+
+教师上传的参考资料（PDF、Word、PPT、图片等）管理。
+
+### `POST /api/files/upload` — 上传文件
+
+**请求格式**: `multipart/form-data`
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `file` | `file` | **是** | 上传的文件 |
+| `description` | `string` | 否 | 文件用途描述（如"参照此PDF的格式"） |
+
+**响应示例**：
+```json
+{
+  "id": "f5e6d7c8-...",
+  "filename": "分数教学参考.pdf",
+  "file_type": "pdf",
+  "file_size": 204800,
+  "extracted_preview": "第一章 分数的基本概念...",
+  "message": "文件上传并解析成功"
+}
+```
+
+**支持的文件类型**：
+
+| FileType | 说明 |
+|----------|------|
+| `pdf` | PDF 文档 |
+| `word` | Word 文档 (.doc/.docx) |
+| `ppt` | PPT 演示文稿 (.ppt/.pptx) |
+| `image` | 图片文件 |
+| `video` | 视频文件 |
+| `other` | 其他类型 |
+
+---
+
+### `GET /api/files/{file_id}` — 获取文件信息
+
+| 参数 | 位置 | 类型 | 说明 |
+|------|------|------|------|
+| `file_id` | path | `string` | 文件 ID |
+
+**响应**: `UploadedFile` 对象
+
+**错误**: `404` — 文件不存在
+
+---
+
+### `GET /api/files/{file_id}/content` — 获取解析后的文本内容
+
+返回文件经 OCR / 文本提取后的纯文本内容。
+
+| 参数 | 位置 | 类型 | 说明 |
+|------|------|------|------|
+| `file_id` | path | `string` | 文件 ID |
+
+**响应示例**：
+```json
+{
+  "content": "提取后的完整文本内容..."
+}
+```
+
+**错误**: `404` — 文件不存在
+
+---
+
+### `GET /api/files/{file_id}/download` — 下载原始文件
+
+直接返回文件二进制流。
+
+| 参数 | 位置 | 类型 | 说明 |
+|------|------|------|------|
+| `file_id` | path | `string` | 文件 ID |
+
+**响应**: 文件二进制流（`application/octet-stream`）
+
+**错误**: `404` — 文件不存在
+
+---
+
+## 课件生成 `/api/courseware`
+
+基于对话中确认的教学意图，生成 PPT、Word 教案和互动小游戏。
+
+### `POST /api/courseware/generate` — 生成课件
+
+**请求体** `GenerateRequest`：
+
+| 字段 | 类型 | 必填 | 默认值 | 说明 |
+|------|------|------|--------|------|
+| `session_id` | `string` | **是** | — | 会话 ID |
+| `generate_ppt` | `boolean` | 否 | `true` | 是否生成 PPT |
+| `generate_word` | `boolean` | 否 | `true` | 是否生成 Word 教案 |
+| `generate_game` | `boolean` | 否 | `false` | 是否生成互动游戏 |
+| `game_type` | `string` | 否 | `"quiz"` | 游戏类型：`quiz` / `matching` / `sorting` |
+
+**请求示例**：
+```json
+{
+  "session_id": "a1b2c3d4-...",
+  "generate_ppt": true,
+  "generate_word": true,
+  "generate_game": true,
+  "game_type": "quiz"
+}
+```
+
+**响应示例**：
+```json
+{
+  "id": "cw-9a8b7c6d-...",
+  "status": "completed",
+  "ppt_path": "./data/outputs/a1b2c3d4.pptx",
+  "word_path": "./data/outputs/a1b2c3d4.docx",
+  "game_path": "./data/outputs/a1b2c3d4_game.html",
+  "message": "课件生成成功！"
+}
+```
+
+**错误**：
+- `404` — 会话不存在
+- `400` — 教学意图未确定
+- `500` — 课件生成失败
+
+---
+
+### `GET /api/courseware/{courseware_id}` — 获取课件结果
+
+| 参数 | 位置 | 类型 | 说明 |
+|------|------|------|------|
+| `courseware_id` | path | `string` | 课件 ID |
+
+**响应**: `CoursewareResult` 对象
+
+**错误**: `404` — 课件不存在
+
+---
+
+### `GET /api/courseware/{courseware_id}/download/ppt` — 下载 PPT
+
+**响应**: PPT 文件流（`application/vnd.openxmlformats-officedocument.presentationml.presentation`）
+
+**错误**: `404` — PPT 文件不存在
+
+---
+
+### `GET /api/courseware/{courseware_id}/download/word` — 下载 Word 教案
+
+**响应**: Word 文件流（`application/vnd.openxmlformats-officedocument.wordprocessingml.document`）
+
+**错误**: `404` — Word 文件不存在
+
+---
+
+### `GET /api/courseware/{courseware_id}/download/game` — 下载互动游戏
+
+**响应**: HTML 文件流（`text/html`）
+
+**错误**: `404` — 游戏文件不存在
+
+---
+
+### `GET /api/courseware/{courseware_id}/preview/game` — 预览互动游戏
+
+返回游戏的 HTML 源码，可直接嵌入前端 iframe。
+
+**响应示例**：
+```json
+{
+  "html": "<!DOCTYPE html><html>...</html>"
+}
+```
+
+**错误**: `404` — 游戏文件不存在
+
+---
+
+### `POST /api/courseware/modify` — 修改课件
+
+根据教师的修改意见重新生成课件。
+
+**请求体** `ModifyRequest`：
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `courseware_id` | `string` | **是** | 课件 ID |
+| `modification` | `string` | **是** | 教师的修改意见 |
+
+**请求示例**：
+```json
+{
+  "courseware_id": "cw-9a8b7c6d-...",
+  "modification": "第三页增加一个分数比较的互动环节"
+}
+```
+
+**响应示例**：
+```json
+{
+  "id": "cw-9a8b7c6d-...",
+  "status": "completed",
+  "message": "课件已根据修改意见重新生成"
+}
+```
+
+---
+
+## 知识库管理 `/api/knowledge`
+
+基于 RAG（检索增强生成）的知识库管理，用于丰富课件生成的内容质量。
+
+### `POST /api/knowledge/upload` — 上传知识库资料
+
+**请求格式**: `multipart/form-data`
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `file` | `file` | **是** | 知识库文件 |
+| `description` | `string` | 否 | 资料描述 |
+
+**响应示例**：
+```json
+{
+  "doc_id": "d1e2f3a4-...",
+  "filename": "课程标准.pdf",
+  "chunk_count": 42,
+  "text_preview": "义务教育数学课程标准（2022年版）...",
+  "message": "知识库资料上传成功，已分割为42个文本块"
+}
+```
+
+---
+
+### `GET /api/knowledge/search` — 搜索知识库
+
+| 参数 | 位置 | 类型 | 必填 | 默认值 | 说明 |
+|------|------|------|------|--------|------|
+| `query` | query | `string` | **是** | — | 搜索关键词 |
+| `top_k` | query | `int` | 否 | `5` | 返回结果数量 |
+
+**请求示例**：
+```
+GET /api/knowledge/search?query=分数加减法&top_k=3
+```
+
+**响应示例**：
+```json
+{
+  "query": "分数加减法",
+  "results": [
+    {
+      "content": "分数加减法的基本运算规则...",
+      "metadata": { "filename": "课程标准.pdf" },
+      "score": 0.92
+    }
+  ]
+}
+```
+
+---
+
+### `GET /api/knowledge/stats` — 知识库统计
+
+**响应示例**：
+```json
+{
+  "total_documents": 5,
+  "total_chunks": 210
+}
+```
+
+---
+
+### `DELETE /api/knowledge/{doc_id}` — 删除文档
+
+| 参数 | 位置 | 类型 | 说明 |
+|------|------|------|------|
+| `doc_id` | path | `string` | 文档 ID |
+
+**响应示例**：
+```json
+{
+  "message": "文档 d1e2f3a4-... 已删除"
+}
+```
+
+---
+
+## 数据模型
+
+### `TeachingIntent` — 教学意图
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `subject` | `string` | 学科 |
+| `topic` | `string` | 主题 |
+| `grade_level` | `string` | 年级/学段 |
+| `duration` | `string` | 课时时长 |
+| `teaching_goals` | `string[]` | 教学目标 |
+| `knowledge_points` | `string[]` | 知识点清单 |
+| `key_points` | `string[]` | 重点 |
+| `difficult_points` | `string[]` | 难点 |
+| `teaching_methods` | `string[]` | 教学方法 |
+| `interaction_design` | `string[]` | 互动设计思路 |
+| `style_preference` | `string` | 风格偏好 |
+| `additional_notes` | `string` | 其他备注 |
+| `is_complete` | `boolean` | 是否信息完整 |
+
+### `ChatSession` — 对话会话
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `id` | `string` | 会话 UUID |
+| `title` | `string` | 会话标题（默认"新课件对话"） |
+| `messages` | `ChatMessage[]` | 消息列表 |
+| `teaching_intent` | `TeachingIntent?` | 教学意图 |
+| `created_at` | `datetime` | 创建时间 |
+| `updated_at` | `datetime` | 更新时间 |
+
+### `ChatMessage` — 对话消息
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `id` | `string` | 消息 UUID |
+| `role` | `string` | 角色：`user` / `assistant` / `system` |
+| `content` | `string` | 消息内容 |
+| `timestamp` | `datetime` | 时间戳 |
+| `attachments` | `string[]` | 关联文件 ID 列表 |
+
+### `UploadedFile` — 上传文件
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `id` | `string` | 文件 UUID |
+| `filename` | `string` | 原始文件名 |
+| `file_type` | `FileType` | 文件类型枚举 |
+| `file_path` | `string` | 存储路径 |
+| `file_size` | `int` | 文件大小（字节） |
+| `description` | `string` | 用途描述 |
+| `extracted_content` | `string` | 提取的文本内容 |
+| `uploaded_at` | `datetime` | 上传时间 |
+
+### `CoursewareResult` — 课件结果
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `id` | `string` | 课件 UUID |
+| `session_id` | `string` | 关联会话 ID |
+| `status` | `string` | 状态：`pending` / `generating` / `completed` / `failed` |
+| `ppt_path` | `string?` | PPT 文件路径 |
+| `word_path` | `string?` | Word 文件路径 |
+| `game_path` | `string?` | 游戏 HTML 路径 |
+| `created_at` | `datetime` | 创建时间 |
+| `error_message` | `string?` | 错误信息 |
+
+---
+
+## 错误处理
+
+所有接口统一使用 HTTP 状态码 + JSON 错误体：
+
+| 状态码 | 说明 |
+|--------|------|
+| `200` | 请求成功 |
+| `400` | 请求参数错误（如教学意图未完成、用户名已存在） |
+| `401` | 未认证或 Token 无效/过期 |
+| `404` | 资源不存在（会话/文件/课件） |
+| `500` | 服务器内部错误 |
+
+**错误响应格式**：
+```json
+{
+  "detail": "具体的错误描述信息"
+}
+```
+
+---
+
+## 接口总览
+
+| 模块 | 方法 | 路径 | 认证 | 说明 |
+|------|------|------|------|------|
+| 系统 | `GET` | `/` | ✖ | 系统信息 |
+| 系统 | `GET` | `/api/health` | ✖ | 健康检查 |
+| 认证 | `POST` | `/api/auth/register` | ✖ | 注册 |
+| 认证 | `POST` | `/api/auth/login` | ✖ | 登录 |
+| 认证 | `GET` | `/api/auth/me` | ✔ | 当前用户 |
+| 对话 | `POST` | `/api/chat/send` | ✔ | 发送消息 |
+| 对话 | `GET` | `/api/chat/sessions` | ✔ | 会话列表 |
+| 对话 | `GET` | `/api/chat/sessions/{session_id}` | ✔ | 会话详情 |
+| 对话 | `GET` | `/api/chat/sessions/{session_id}/intent` | ✔ | 教学意图 |
+| 文件 | `POST` | `/api/files/upload` | ✔ | 上传文件 |
+| 文件 | `GET` | `/api/files/{file_id}` | ✔ | 文件信息 |
+| 文件 | `GET` | `/api/files/{file_id}/content` | ✔ | 文件内容 |
+| 文件 | `GET` | `/api/files/{file_id}/download` | ✔ | 下载文件 |
+| 课件 | `POST` | `/api/courseware/generate` | ✔ | 生成课件 |
+| 课件 | `GET` | `/api/courseware/{courseware_id}` | ✔ | 课件结果 |
+| 课件 | `GET` | `/api/courseware/{courseware_id}/download/ppt` | ✔ | 下载 PPT |
+| 课件 | `GET` | `/api/courseware/{courseware_id}/download/word` | ✔ | 下载 Word |
+| 课件 | `GET` | `/api/courseware/{courseware_id}/download/game` | ✔ | 下载游戏 |
+| 课件 | `GET` | `/api/courseware/{courseware_id}/preview/game` | ✔ | 预览游戏 |
+| 课件 | `POST` | `/api/courseware/modify` | ✔ | 修改课件 |
+| 知识库 | `POST` | `/api/knowledge/upload` | ✔ | 上传资料 |
+| 知识库 | `GET` | `/api/knowledge/search` | ✔ | 搜索知识库 |
+| 知识库 | `GET` | `/api/knowledge/stats` | ✔ | 统计信息 |
+| 知识库 | `DELETE` | `/api/knowledge/{doc_id}` | ✔ | 删除文档 |

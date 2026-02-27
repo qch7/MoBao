@@ -1,0 +1,229 @@
+"""课件生成 API（PostgreSQL 持久化版）"""
+import os
+from fastapi import APIRouter, HTTPException, Depends
+from fastapi.responses import FileResponse
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+
+from app.models import GenerateRequest, ModifyRequest, CoursewareStatus, TeachingIntent
+from app.models.db import DBChatSession, DBCoursewareResult, DBUploadedFile, DBChatMessage, DBUser
+from app.services.ppt_generator import ppt_generator_service
+from app.services.word_generator import word_generator_service
+from app.services.game_generator import game_generator_service
+from app.services.rag_service import rag_service
+from app.services.auth import get_current_user
+from app.database import get_db
+
+router = APIRouter(prefix="/api/courseware", tags=["课件生成"])
+
+
+@router.post("/generate")
+async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """生成课件（PPT/Word/小游戏）"""
+    # 获取会话和教学意图
+    result = await db.execute(
+        select(DBChatSession).where(DBChatSession.id == request.session_id)
+    )
+    session = result.scalar_one_or_none()
+    if not session:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    if not session.teaching_intent:
+        raise HTTPException(status_code=400, detail="教学意图未确定，请先完成对话")
+
+    intent = TeachingIntent(**session.teaching_intent)
+
+    # 创建课件结果记录
+    db_result = DBCoursewareResult(
+        session_id=session.id,
+        status=CoursewareStatus.GENERATING.value,
+    )
+    db.add(db_result)
+    await db.flush()
+
+    try:
+        # 收集参考资料摘要
+        reference_parts = []
+        msg_result = await db.execute(
+            select(DBChatMessage).where(DBChatMessage.session_id == session.id)
+        )
+        db_messages = msg_result.scalars().all()
+        for msg in db_messages:
+            if msg.attachments:
+                for file_id in msg.attachments:
+                    file_result = await db.execute(
+                        select(DBUploadedFile).where(DBUploadedFile.id == file_id)
+                    )
+                    uploaded = file_result.scalar_one_or_none()
+                    if uploaded and uploaded.extracted_content:
+                        reference_parts.append(
+                            f"[{uploaded.filename}] {uploaded.extracted_content[:1000]}"
+                        )
+        reference_summary = "\n\n".join(reference_parts) if reference_parts else ""
+
+        # RAG检索增强
+        query = f"{intent.subject} {intent.topic} " + " ".join(intent.knowledge_points)
+        rag_context = await rag_service.get_augmented_context(db, query)
+
+        # 生成PPT
+        if request.generate_ppt:
+            ppt_path = await ppt_generator_service.generate(
+                intent, str(session.id), reference_summary, rag_context
+            )
+            db_result.ppt_path = ppt_path
+
+        # 生成Word教案
+        if request.generate_word:
+            word_path = await word_generator_service.generate(
+                intent, str(session.id), reference_summary, rag_context
+            )
+            db_result.word_path = word_path
+
+        # 生成互动游戏
+        if request.generate_game:
+            game_path = await game_generator_service.generate(
+                intent, str(session.id), request.game_type
+            )
+            db_result.game_path = game_path
+
+        db_result.status = CoursewareStatus.COMPLETED.value
+        await db.flush()
+
+        return {
+            "id": str(db_result.id),
+            "status": db_result.status,
+            "ppt_path": db_result.ppt_path,
+            "word_path": db_result.word_path,
+            "game_path": db_result.game_path,
+            "message": "课件生成成功！",
+        }
+
+    except Exception as e:
+        db_result.status = CoursewareStatus.FAILED.value
+        db_result.error_message = str(e)
+        await db.flush()
+        raise HTTPException(status_code=500, detail=f"课件生成失败: {str(e)}")
+
+
+@router.get("/{courseware_id}")
+async def get_courseware(courseware_id: str, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """获取课件生成结果"""
+    db_result = await _get_courseware(db, courseware_id)
+    if not db_result:
+        raise HTTPException(status_code=404, detail="课件不存在")
+    return {
+        "id": str(db_result.id),
+        "session_id": str(db_result.session_id),
+        "status": db_result.status,
+        "ppt_path": db_result.ppt_path,
+        "word_path": db_result.word_path,
+        "game_path": db_result.game_path,
+        "created_at": db_result.created_at.isoformat(),
+        "error_message": db_result.error_message,
+    }
+
+
+@router.get("/{courseware_id}/download/ppt")
+async def download_ppt(courseware_id: str, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """下载PPT文件"""
+    db_result = await _get_courseware(db, courseware_id)
+    if not db_result or not db_result.ppt_path:
+        raise HTTPException(status_code=404, detail="PPT文件不存在")
+    filename = os.path.basename(db_result.ppt_path)
+    return FileResponse(
+        path=db_result.ppt_path,
+        filename=filename,
+        media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    )
+
+
+@router.get("/{courseware_id}/download/word")
+async def download_word(courseware_id: str, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """下载Word文件"""
+    db_result = await _get_courseware(db, courseware_id)
+    if not db_result or not db_result.word_path:
+        raise HTTPException(status_code=404, detail="Word文件不存在")
+    filename = os.path.basename(db_result.word_path)
+    return FileResponse(
+        path=db_result.word_path,
+        filename=filename,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    )
+
+
+@router.get("/{courseware_id}/download/game")
+async def download_game(courseware_id: str, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """下载互动游戏HTML"""
+    db_result = await _get_courseware(db, courseware_id)
+    if not db_result or not db_result.game_path:
+        raise HTTPException(status_code=404, detail="游戏文件不存在")
+    filename = os.path.basename(db_result.game_path)
+    return FileResponse(
+        path=db_result.game_path,
+        filename=filename,
+        media_type="text/html",
+    )
+
+
+@router.get("/{courseware_id}/preview/game")
+async def preview_game(courseware_id: str, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """预览互动游戏"""
+    db_result = await _get_courseware(db, courseware_id)
+    if not db_result or not db_result.game_path:
+        raise HTTPException(status_code=404, detail="游戏文件不存在")
+    with open(db_result.game_path, "r", encoding="utf-8") as f:
+        content = f.read()
+    return {"html": content}
+
+
+@router.post("/modify")
+async def modify_courseware(request: ModifyRequest, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """根据教师修改意见重新生成课件"""
+    db_result = await _get_courseware(db, request.courseware_id)
+    if not db_result:
+        raise HTTPException(status_code=404, detail="课件不存在")
+
+    # 获取关联的会话
+    session_result = await db.execute(
+        select(DBChatSession).where(DBChatSession.id == db_result.session_id)
+    )
+    session = session_result.scalar_one_or_none()
+    if not session or not session.teaching_intent:
+        raise HTTPException(status_code=400, detail="会话或意图不存在")
+
+    # 将修改意见加入意图
+    intent_data = dict(session.teaching_intent)
+    intent_data["additional_notes"] = intent_data.get("additional_notes", "") + f"\n【修改意见】{request.modification}"
+    intent = TeachingIntent(**intent_data)
+
+    try:
+        # 重新生成PPT
+        if db_result.ppt_path:
+            ppt_path = await ppt_generator_service.generate(
+                intent, str(db_result.session_id),
+            )
+            db_result.ppt_path = ppt_path
+
+        # 重新生成Word
+        if db_result.word_path:
+            word_path = await word_generator_service.generate(
+                intent, str(db_result.session_id),
+            )
+            db_result.word_path = word_path
+
+        await db.flush()
+
+        return {
+            "id": str(db_result.id),
+            "status": "completed",
+            "message": "课件已根据修改意见重新生成",
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"修改失败: {str(e)}")
+
+
+async def _get_courseware(db: AsyncSession, courseware_id: str):
+    """从数据库获取课件记录"""
+    result = await db.execute(
+        select(DBCoursewareResult).where(DBCoursewareResult.id == courseware_id)
+    )
+    return result.scalar_one_or_none()

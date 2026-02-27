@@ -1,0 +1,439 @@
+/* ===== 墨韵书卷 · 全局设计系统 ===== */
+
+:root {
+  /* ── 色彩 · 宣纸墨韵 ── */
+  --rice-paper:       #F5F0E8;
+  --rice-paper-warm:  #EDE6D6;
+  --rice-paper-deep:  #E2D9C8;
+  --parchment:        #D8CFBD;
+
+  --ink-black:        #2C2C2C;
+  --ink-dark:         #3A3A3A;
+  --ink-medium:       #5C5C5C;
+  --ink-light:        #8A8A8A;
+  --ink-faint:        #B0A89A;
+
+  --cinnabar:         #C53D43;
+  --cinnabar-light:   #D4585E;
+  --cinnabar-glow:    rgba(197, 61, 67, 0.15);
+
+  --indigo:           #3D5A80;
+  --indigo-light:     #5B7EA1;
+  --indigo-glow:      rgba(61, 90, 128, 0.12);
+
+  --jade:             #5B8C5A;
+  --amber:            #C9A96E;
+
+  /* ── 背景 ── */
+  --bg-body:          #FAF6EE;
+  --bg-sidebar:       #F0EBE0;
+  --bg-card:          rgba(255, 252, 245, 0.85);
+  --bg-card-hover:    rgba(255, 252, 245, 0.95);
+  --bg-input:         #FFFCF5;
+  --bg-overlay:       rgba(44, 44, 44, 0.04);
+
+  /* ── 文字 ── */
+  --text-primary:     #2C2C2C;
+  --text-secondary:   #6B6358;
+  --text-muted:       #9C9488;
+
+  /* ── 边框 ── */
+  --border-color:     rgba(44, 44, 44, 0.1);
+  --border-strong:    rgba(44, 44, 44, 0.2);
+  --border-active:    rgba(197, 61, 67, 0.35);
+
+  /* ── 阴影 ── */
+  --shadow-sm:        0 2px 8px rgba(44, 44, 44, 0.06);
+  --shadow-md:        0 4px 20px rgba(44, 44, 44, 0.08);
+  --shadow-lg:        0 8px 40px rgba(44, 44, 44, 0.1);
+  --shadow-ink:       0 4px 24px rgba(44, 44, 44, 0.12);
+
+  /* ── 圆角 ── */
+  --radius-sm:        6px;
+  --radius-md:        10px;
+  --radius-lg:        16px;
+  --radius-xl:        24px;
+
+  /* ── 过渡 ── */
+  --transition:       all 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-fast:  all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* ── 字体 ── */
+  --font-display:     'Noto Serif SC', 'SimSun', 'STSong', serif;
+  --font-body:        'LXGW WenKai', 'KaiTi', 'STKaiti', serif;
+}
+
+/* ===== Reset ===== */
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body {
+  height: 100%;
+  font-family: var(--font-body);
+  font-weight: 400;
+  background: var(--bg-body);
+  color: var(--text-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-size: 15px;
+  line-height: 1.7;
+}
+
+/* 宣纸纹理背景 */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image:
+    radial-gradient(ellipse at 20% 50%, rgba(201, 169, 110, 0.06) 0%, transparent 50%),
+    radial-gradient(ellipse at 80% 20%, rgba(61, 90, 128, 0.04) 0%, transparent 50%),
+    radial-gradient(ellipse at 60% 80%, rgba(197, 61, 67, 0.03) 0%, transparent 40%);
+}
+
+/* 微妙的噪点纹理 */
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.3;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.04'/%3E%3C/svg%3E");
+}
+
+#app {
+  height: 100%;
+  position: relative;
+  z-index: 1;
+}
+
+/* ===== 滚动条 · 竹简风 ===== */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--ink-faint);
+  border-radius: 10px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-light);
+}
+
+/* ===== 按钮 ===== */
+.btn-primary {
+  background: var(--cinnabar);
+  border: none;
+  color: #fff;
+  padding: 10px 28px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+  transition: var(--transition);
+  position: relative;
+  overflow: hidden;
+  letter-spacing: 1px;
+}
+.btn-primary::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, transparent 40%, rgba(255,255,255,0.15) 50%, transparent 60%);
+  transform: translateX(-100%);
+  transition: transform 0.6s ease;
+}
+.btn-primary:hover {
+  background: var(--cinnabar-light);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 16px var(--cinnabar-glow);
+}
+.btn-primary:hover::after {
+  transform: translateX(100%);
+}
+
+.btn-secondary {
+  background: transparent;
+  border: 1.5px solid var(--border-strong);
+  color: var(--text-primary);
+  padding: 10px 28px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: 14px;
+  cursor: pointer;
+  transition: var(--transition);
+  letter-spacing: 1px;
+}
+.btn-secondary:hover {
+  border-color: var(--indigo);
+  color: var(--indigo);
+  background: var(--indigo-glow);
+}
+
+/* ===== 卡片 · 宣纸卡 ===== */
+.glass-card {
+  background: var(--bg-card);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  transition: var(--transition);
+  position: relative;
+}
+.glass-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 20px;
+  right: 20px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--amber), transparent);
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+.glass-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-md);
+}
+.glass-card:hover::before {
+  opacity: 0.6;
+}
+
+/* ===== 渐变文字 · 墨韵 ===== */
+.gradient-text {
+  background: linear-gradient(135deg, var(--cinnabar), var(--indigo));
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+/* ===== 水墨分割线 ===== */
+.ink-divider {
+  height: 2px;
+  border: none;
+  background: linear-gradient(90deg,
+    transparent 0%,
+    var(--ink-faint) 15%,
+    var(--ink-light) 50%,
+    var(--ink-faint) 85%,
+    transparent 100%
+  );
+  margin: 24px 0;
+  opacity: 0.4;
+}
+
+/* ===== 动画 ===== */
+
+/* 淡入上浮 */
+@keyframes fadeInUp {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* 墨水晕染 */
+@keyframes inkSpread {
+  0% {
+    opacity: 0;
+    transform: scale(0.8);
+    filter: blur(8px);
+  }
+  60% {
+    opacity: 0.8;
+    filter: blur(2px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    filter: blur(0);
+  }
+}
+
+/* 毛笔落笔横线 */
+@keyframes brushStroke {
+  from {
+    width: 0;
+    opacity: 0;
+  }
+  to {
+    width: 100%;
+    opacity: 1;
+  }
+}
+
+/* 脉冲 */
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+
+/* 浮动 */
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+
+/* 印章旋转 */
+@keyframes sealPress {
+  0% { transform: scale(1.3) rotate(-8deg); opacity: 0; }
+  60% { transform: scale(0.95) rotate(1deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0deg); opacity: 1; }
+}
+
+/* 墨点溅落 */
+@keyframes inkDrop {
+  0% { transform: scale(0); opacity: 0; }
+  50% { transform: scale(1.2); opacity: 0.6; }
+  100% { transform: scale(1); opacity: 0.3; }
+}
+
+.fade-in-up {
+  animation: fadeInUp 0.7s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.ink-reveal {
+  animation: inkSpread 0.8s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.fade-in-up-delay-1 { animation-delay: 0.1s; opacity: 0; }
+.fade-in-up-delay-2 { animation-delay: 0.2s; opacity: 0; }
+.fade-in-up-delay-3 { animation-delay: 0.3s; opacity: 0; }
+.fade-in-up-delay-4 { animation-delay: 0.4s; opacity: 0; }
+.fade-in-up-delay-5 { animation-delay: 0.5s; opacity: 0; }
+
+/* ===== 页面过渡 ===== */
+.page-enter-active,
+.page-leave-active {
+  transition: opacity 0.4s cubic-bezier(0.22, 1, 0.36, 1),
+              transform 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.page-enter-from {
+  opacity: 0;
+  transform: translateY(12px);
+}
+.page-leave-to {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+/* ===== Element Plus 覆盖 ===== */
+.el-button {
+  font-family: var(--font-body) !important;
+}
+
+.el-input__wrapper {
+  background: var(--bg-input) !important;
+  border-color: var(--border-color) !important;
+  box-shadow: none !important;
+  font-family: var(--font-body) !important;
+}
+
+.el-input__wrapper:hover {
+  border-color: var(--border-strong) !important;
+}
+
+.el-input__wrapper.is-focus {
+  border-color: var(--cinnabar) !important;
+  box-shadow: 0 0 0 2px var(--cinnabar-glow) !important;
+}
+
+.el-textarea__inner {
+  background: var(--bg-input) !important;
+  border-color: var(--border-color) !important;
+  font-family: var(--font-body) !important;
+  color: var(--text-primary) !important;
+}
+
+.el-textarea__inner:focus {
+  border-color: var(--cinnabar) !important;
+  box-shadow: 0 0 0 2px var(--cinnabar-glow) !important;
+}
+
+.el-tag {
+  font-family: var(--font-body) !important;
+}
+
+.el-tabs__item {
+  font-family: var(--font-body) !important;
+}
+
+.el-tabs__item.is-active {
+  color: var(--cinnabar) !important;
+}
+
+.el-tabs__active-bar {
+  background-color: var(--cinnabar) !important;
+}
+
+.el-button--primary {
+  background-color: var(--cinnabar) !important;
+  border-color: var(--cinnabar) !important;
+}
+
+.el-button--primary:hover {
+  background-color: var(--cinnabar-light) !important;
+  border-color: var(--cinnabar-light) !important;
+}
+
+.el-button--success {
+  background-color: var(--jade) !important;
+  border-color: var(--jade) !important;
+}
+
+.el-upload-dragger {
+  background: var(--bg-input) !important;
+  border-color: var(--border-color) !important;
+}
+
+.el-upload-dragger:hover {
+  border-color: var(--cinnabar) !important;
+}
+
+.el-timeline-item__timestamp {
+  font-family: var(--font-body) !important;
+  color: var(--text-muted) !important;
+}
+
+.el-skeleton__item {
+  background: var(--rice-paper-deep) !important;
+}
+
+.el-empty__description p {
+  font-family: var(--font-body) !important;
+  color: var(--text-muted) !important;
+}
+
+/* ===== 工具类 ===== */
+.serif {
+  font-family: var(--font-display);
+}
+
+.seal-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 2px solid var(--cinnabar);
+  border-radius: 4px;
+  color: var(--cinnabar);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 12px;
+  transform: rotate(-3deg);
+}

@@ -1,0 +1,75 @@
+"""应用配置模块
+
+所有配置项在此定义默认值，可通过 .env 文件覆盖。
+.env 文件只需放敏感信息（如 API Key）和需要覆盖默认值的项。
+"""
+from pathlib import Path
+from pydantic_settings import BaseSettings
+from typing import Optional
+import os
+
+# 项目根目录 (backend/)
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    """应用配置 — 以下为默认值，.env 中的同名变量会覆盖"""
+    # 应用基础配置
+    APP_NAME: str = "多模态AI互动式教学智能体"
+    APP_VERSION: str = "1.0.0"
+    DEBUG: bool = False
+
+    # 大模型供应商 (deepseek / qianwen / openai / other)
+    LLM_PROVIDER: str = "qianwen"
+
+    # 大模型配置 (支持 OpenAI 兼容接口)
+    # DeepSeek:  base_url=https://api.deepseek.com        model=deepseek-chat
+    # 通义千问:  base_url=https://dashscope.aliyuncs.com/compatible-mode/v1  model=qwen-plus / qwen-turbo / qwen-max
+    # OpenAI:    base_url=https://api.openai.com/v1        model=gpt-4o / gpt-4o-mini
+    LLM_API_KEY: str = ""
+    LLM_BASE_URL: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    LLM_MODEL: str = "qwen-plus"
+    LLM_MAX_TOKENS: int = 4096
+    LLM_TEMPERATURE: float = 0.7
+
+    # Embedding 模型配置
+    # 通义千问 Embedding: model=text-embedding-v3  (与 LLM 共用 base_url 和 api_key)
+    # 如需独立配置，可设置 EMBEDDING_API_KEY 和 EMBEDDING_BASE_URL
+    EMBEDDING_API_KEY: Optional[str] = None
+    EMBEDDING_BASE_URL: Optional[str] = None
+    EMBEDDING_MODEL: str = "text-embedding-v3"
+    EMBEDDING_DIMENSIONS: int = 1024  # text-embedding-v3 默认维度
+
+    # RAG 配置
+    CHUNK_SIZE: int = 512
+    CHUNK_OVERLAP: int = 50
+    RAG_TOP_K: int = 5
+
+    # 文件存储
+    UPLOAD_DIR: str = "./data/uploads"
+    OUTPUT_DIR: str = "./data/outputs"
+    KNOWLEDGE_DIR: str = "./data/knowledge_base"
+
+    # 数据库配置（敏感信息，应在 .env 中配置）
+    DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/edu_agent"
+
+    # 服务器配置
+    HOST: str = "0.0.0.0"
+    PORT: int = 8000
+    CORS_ORIGINS: list = ["http://localhost:5173", "http://localhost:3000"]
+
+    # JWT 认证配置
+    JWT_SECRET_KEY: str = "ink-scholar-secret-key-change-in-production"
+    JWT_ALGORITHM: str = "HS256"
+    JWT_EXPIRE_DAYS: int = 7
+
+    class Config:
+        env_file = str(BASE_DIR / ".env")
+        env_file_encoding = "utf-8"
+
+
+settings = Settings()
+
+# 确保必要的目录存在
+for dir_path in [settings.UPLOAD_DIR, settings.OUTPUT_DIR, settings.KNOWLEDGE_DIR]:
+    os.makedirs(dir_path, exist_ok=True)
