@@ -83,8 +83,12 @@ cd backend
 # 创建虚拟环境
 python -m venv venv
 source venv/bin/activate  # Windows: venv\Scripts\activate
+# conda
+conda create -n eduAgent python=3.12
+conda activate eduAgent
 
 # 安装依赖
+cd 到项目目录\backend
 pip install -r requirements.txt
 
 # 配置环境变量
@@ -97,10 +101,11 @@ cp .env.example .env
 ```env
 DATABASE_URL=postgresql+asyncpg://postgres:password@localhost:5432/edu_agent
 DEEPSEEK_API_KEY=your_api_key_here
-JWT_SECRET_KEY=your_secret_key
 ```
 
 ### 3. 初始化数据库
+安装pgvector
+https://github.com/pgvector/pgvector
 
 ```sql
 -- 创建数据库
