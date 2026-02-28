@@ -71,7 +71,7 @@
 ### 1. 克隆项目
 
 ```bash
-git clone https://github.com/your-username/mobao.git
+git clone https://gitee.com/m0rtyr/mo-bao.git
 cd mobao
 ```
 
