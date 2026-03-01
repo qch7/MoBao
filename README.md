@@ -104,9 +104,6 @@ DEEPSEEK_API_KEY=your_api_key_here
 ```
 
 ### 3. 初始化数据库
-安装pgvector
-https://github.com/pgvector/pgvector
-
 ```sql
 -- 创建数据库
 CREATE DATABASE edu_agent;
@@ -116,6 +113,27 @@ CREATE DATABASE edu_agent;
 ```
 
 或启动后端时自动建表（SQLAlchemy `create_all`）。
+
+安装pgvector
+https://github.com/pgvector/pgvector
+方法一：
+安装docker
+```bash
+docker pull pgvector/pgvector:pg18-trixie
+docker run -d --name pgvector -e POSTGRES_PASSWORD=toor -e POSTGRES_USER=postgres -e POSTGRES_DB=edu_agent -p 5432:5432 pgvector/pgvector:pg18-trixie
+```
+
+方法二（不推荐）：
+安装Visual Studio
+以管理员身份运行 x64 Native Tools Command Prompt for VS [version]
+```bash
+set "PGROOT=C:\Program Files\PostgreSQL\18"
+cd %TEMP%
+git clone --branch v0.8.2 https://github.com/pgvector/pgvector.git
+cd pgvector
+nmake /F Makefile.win
+nmake /F Makefile.win install
+```
 
 ### 4. 启动后端
 
