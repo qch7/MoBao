@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     # 大模型配置 (支持 OpenAI 兼容接口)
     # DeepSeek:  base_url=https://api.deepseek.com        model=deepseek-chat
     # 通义千问:  base_url=https://dashscope.aliyuncs.com/compatible-mode/v1  model=qwen-plus / qwen-turbo / qwen-max
+    # 智谱GLM:   base_url=https://open.bigmodel.cn/api/paas/v4/             model=glm-4 / glm-4-flash / glm-3-turbo
     # OpenAI:    base_url=https://api.openai.com/v1        model=gpt-4o / gpt-4o-mini
     LLM_API_KEY: str = ""
     LLM_BASE_URL: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"

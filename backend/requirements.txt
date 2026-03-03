@@ -1,3 +1,4 @@
+# Core
 fastapi==0.115.0
 uvicorn[standard]==0.30.0
 python-multipart==0.0.9
@@ -22,8 +23,11 @@ Pillow==10.4.0
 # Audio/Video
 ffmpeg-python==0.2.0
 
-# Utils
+# Auth
 python-jose==3.3.0
+bcrypt==4.2.0
+
+# Utils
 aiofiles==24.1.0
 httpx==0.27.0
 jinja2==3.1.4

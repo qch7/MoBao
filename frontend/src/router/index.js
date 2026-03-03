@@ -9,8 +9,7 @@ const routes = [
     },
     {
         path: '/',
-        name: 'Home',
-        component: () => import('../views/HomeView.vue'),
+        redirect: '/chat',
     },
     {
         path: '/chat',
@@ -45,7 +44,7 @@ router.beforeEach((to, from, next) => {
     if (!to.meta.public && !token) {
         next({ name: 'Login' })
     } else if (to.name === 'Login' && token) {
-        next({ name: 'Home' })
+        next('/chat')
     } else {
         next()
     }
