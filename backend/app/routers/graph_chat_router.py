@@ -1,0 +1,48 @@
+"""基于 LangGraph 的全新多模态对话智能体 API"""
+from fastapi import APIRouter, HTTPException, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.models import ChatRequest, ChatResponse
+from app.models.db import DBUser
+from app.services import graph_dialog_service, dialog_service
+from app.services.auth import get_current_user
+from app.database import get_db
+
+router = APIRouter(prefix="/api/agent/chat", tags=["多智能体分发交互"])
+
+@router.post("/send", response_model=ChatResponse)
+async def send_graph_message(
+    request: ChatRequest,
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    发送对话消息给基于 LangGraph 的多智能体系统。
+    系统自带 Supervisor 动态意图路由、自动多轮提问、自动RAG以及课件自动生成的图分发逻辑。
+    """
+    try:
+        response = await graph_dialog_service.process_graph_chat(db, request, user_id=user.id)
+        return response
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"多智能体系统处理失败: {str(e)}")
+
+# 此处重用现存逻辑来读取 DB，因为底层存取的表还是同一张表 (DBChatSession)
+@router.get("/sessions")
+async def list_sessions(
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """获取当前用户的对话会话列表"""
+    return await dialog_service.list_sessions(db, user_id=user.id)
+
+
+@router.get("/sessions/{session_id}")
+async def get_session(
+    session_id: str,
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """获取指定会话详情"""
+    session = await dialog_service.get_session(db, session_id, user_id=user.id)
+    if not session:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    return session
