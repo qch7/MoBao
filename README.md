@@ -71,7 +71,7 @@
 ### 1. 克隆项目
 
 ```bash
-git clone https://github.com/your-username/mobao.git
+git clone https://gitee.com/m0rtyr/mo-bao.git
 cd mobao
 ```
 
@@ -83,8 +83,12 @@ cd backend
 # 创建虚拟环境
 python -m venv venv
 source venv/bin/activate  # Windows: venv\Scripts\activate
+# conda
+conda create -n eduAgent python=3.12
+conda activate eduAgent
 
 # 安装依赖
+cd 到项目目录\backend
 pip install -r requirements.txt
 
 # 配置环境变量
@@ -97,11 +101,9 @@ cp .env.example .env
 ```env
 DATABASE_URL=postgresql+asyncpg://postgres:password@localhost:5432/edu_agent
 DEEPSEEK_API_KEY=your_api_key_here
-JWT_SECRET_KEY=your_secret_key
 ```
 
 ### 3. 初始化数据库
-
 ```sql
 -- 创建数据库
 CREATE DATABASE edu_agent;
@@ -111,6 +113,27 @@ CREATE DATABASE edu_agent;
 ```
 
 或启动后端时自动建表（SQLAlchemy `create_all`）。
+
+安装pgvector
+https://github.com/pgvector/pgvector
+方法一：
+安装docker
+```bash
+docker pull pgvector/pgvector:pg18-trixie
+docker run -d --name pgvector -e POSTGRES_PASSWORD=toor -e POSTGRES_USER=postgres -e POSTGRES_DB=edu_agent -p 5432:5432 pgvector/pgvector:pg18-trixie
+```
+
+方法二（不推荐）：
+安装Visual Studio
+以管理员身份运行 x64 Native Tools Command Prompt for VS [version]
+```bash
+set "PGROOT=C:\Program Files\PostgreSQL\18"
+cd %TEMP%
+git clone --branch v0.8.2 https://github.com/pgvector/pgvector.git
+cd pgvector
+nmake /F Makefile.win
+nmake /F Makefile.win install
+```
 
 ### 4. 启动后端
 

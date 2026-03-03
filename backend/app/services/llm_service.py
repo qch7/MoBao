@@ -12,7 +12,7 @@ class LLMService:
     """大语言模型服务，支持所有 OpenAI 兼容 API（DeepSeek / 通义千问 / GLM 等）"""
 
     # 已知支持 response_format=json_object 的模型前缀
-    _JSON_MODE_SUPPORTED = ("deepseek", "gpt-4", "gpt-3.5", "qwen-max", "qwen-plus")
+    _JSON_MODE_SUPPORTED = ("deepseek", "gpt-4", "gpt-3.5", "qwen-max", "qwen-plus", "glm-4.7")
 
     def __init__(self):
         self.provider = settings.LLM_PROVIDER

@@ -109,10 +109,3 @@ CREATE INDEX IF NOT EXISTS idx_chunks_doc_id ON knowledge_chunks(doc_id);
 CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
 CREATE INDEX IF NOT EXISTS idx_uploaded_files_user ON uploaded_files(user_id);
 CREATE INDEX IF NOT EXISTS idx_knowledge_docs_user ON knowledge_documents(user_id);
-
--- ========================================
--- 默认管理员（密码 toor 的 bcrypt 哈希）
--- ========================================
-INSERT INTO users (username, display_name, hashed_password, is_admin)
-VALUES ('admin', '管理员', '$2b$12$LJ3mFGHj0O8Nk5xZ8xZ8xOZzQzQzQzQzQzQzQzQzQzQzQzQzQzQz', TRUE)
-ON CONFLICT (username) DO NOTHING;
