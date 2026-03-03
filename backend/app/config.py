@@ -52,7 +52,7 @@ class Settings(BaseSettings):
     KNOWLEDGE_DIR: str = "./data/knowledge_base"
 
     # 数据库配置（敏感信息，应在 .env 中配置）
-    DATABASE_URL: str = "postgresql+asyncpg://postgres:toor@localhost:5432/edu_agent"
+    DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/edu_agent"
 
     # 服务器配置
     HOST: str = "0.0.0.0"
