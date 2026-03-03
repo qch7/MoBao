@@ -40,10 +40,14 @@ export const authApi = {
 
 // 对话相关API
 export const chatApi = {
-    send: (data) => api.post('/chat/send', data),
-    getSessions: () => api.get('/chat/sessions'),
-    getSession: (id) => api.get(`/chat/sessions/${id}`),
-    getIntent: (id) => api.get(`/chat/sessions/${id}/intent`),
+    // send: (data) => api.post('/chat/send', data),
+    // getSessions: () => api.get('/chat/sessions'),
+    // getSession: (id) => api.get(`/chat/sessions/${id}`),
+    // getIntent: (id) => api.get(`/chat/sessions/${id}/intent`),
+    send: (data) => api.post('/agent/chat/send', data), // 接入最新的 LangGraph 多智能体架构
+    getSessions: () => api.get('/agent/chat/sessions'),
+    getSession: (id) => api.get(`/agent/chat/sessions/${id}`),
+    getIntent: (id) => api.get(`/chat/sessions/${id}/intent`), // 仅获取数据库意图使用普通路由即可
 }
 
 // 文件相关API
