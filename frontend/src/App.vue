@@ -42,6 +42,9 @@
         </transition>
       </router-view>
     </main>
+
+    <!-- 用户身份卡 · 左下角 -->
+    <UserCard v-if="!isLoginPage" />
   </div>
 </template>
 
@@ -49,6 +52,7 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from './stores/auth'
+import UserCard from './components/UserCard.vue'
 
 const route = useRoute()
 const router = useRouter()

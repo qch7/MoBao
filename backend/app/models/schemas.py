@@ -189,10 +189,48 @@ class LoginRequest(BaseModel):
 
 
 class UserInfo(BaseModel):
-    """用户信息"""
+    """用户基本信息"""
     id: str
     username: str
     display_name: str
+
+
+class TeacherProfile(BaseModel):
+    """教师身份卡 - 完整个人信息"""
+    id: str
+    username: str
+    display_name: str
+    gender: Optional[str] = None  # 性别: 男/女/其他
+    age: Optional[int] = None  # 年龄
+    grade_levels: Optional[List[str]] = Field(default_factory=list)  # 教授的年级
+    subjects: Optional[List[str]] = Field(default_factory=list)  # 教授的学科
+    teaching_style: Optional[str] = None  # 教学风格描述
+    bio: Optional[str] = None  # 个人简介
+    avatar_url: Optional[str] = None  # 头像URL
+    phone: Optional[str] = None  # 电话
+    school: Optional[str] = None  # 所属学校
+    department: Optional[str] = None  # 所属部门
+    teaching_experience: Optional[int] = None  # 教学年限
+    certifications: Optional[List[str]] = Field(default_factory=list)  # 资格认证
+    created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class TeacherProfileUpdate(BaseModel):
+    """教师身份卡更新请求"""
+    display_name: Optional[str] = None
+    gender: Optional[str] = None
+    age: Optional[int] = None
+    grade_levels: Optional[List[str]] = None
+    subjects: Optional[List[str]] = None
+    teaching_style: Optional[str] = None
+    bio: Optional[str] = None
+    avatar_url: Optional[str] = None
+    phone: Optional[str] = None
+    school: Optional[str] = None
+    department: Optional[str] = None
+    teaching_experience: Optional[int] = None
+    certifications: Optional[List[str]] = None
 
 
 class TokenResponse(BaseModel):

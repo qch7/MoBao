@@ -82,4 +82,13 @@ export const knowledgeApi = {
     delete: (docId) => api.delete(`/knowledge/${docId}`),
 }
 
+// 用户信息相关API
+export const userApi = {
+    getProfile: () => api.get('/user/profile'),
+    updateProfile: (data) => api.put('/user/profile', data),
+    getUserProfile: (userId) => api.get(`/user/${userId}/profile`),
+    getPublicCard: () => api.get('/user/public/card'),
+    completeSetup: (data) => api.post('/user/profile/complete-setup', data),
+}
+
 export default api

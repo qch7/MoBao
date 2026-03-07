@@ -37,6 +37,46 @@ class DBUser(Base):
     is_admin: Mapped[bool] = mapped_column(
         Boolean, default=False
     )
+    # 教师身份信息
+    gender: Mapped[str | None] = mapped_column(
+        String(20), nullable=True, default=None
+    )
+    age: Mapped[int | None] = mapped_column(
+        Integer, nullable=True, default=None
+    )
+    grade_levels: Mapped[list | None] = mapped_column(
+        JSONB, nullable=True, default=None
+    )  # 教授的年级，如：["初一", "初二", "初三"]
+    subjects: Mapped[list | None] = mapped_column(
+        JSONB, nullable=True, default=None
+    )  # 教授的学科，如：["数学", "物理"]
+    teaching_style: Mapped[str | None] = mapped_column(
+        String(500), nullable=True, default=None
+    )  # 教学风格描述
+    bio: Mapped[str | None] = mapped_column(
+        Text, nullable=True, default=None
+    )  # 个人简介
+    avatar_url: Mapped[str | None] = mapped_column(
+        String(500), nullable=True, default=None
+    )  # 头像URL
+    phone: Mapped[str | None] = mapped_column(
+        String(20), nullable=True, default=None
+    )  # 电话
+    school: Mapped[str | None] = mapped_column(
+        String(200), nullable=True, default=None
+    )  # 所属学校
+    department: Mapped[str | None] = mapped_column(
+        String(100), nullable=True, default=None
+    )  # 所属部门
+    teaching_experience: Mapped[int | None] = mapped_column(
+        Integer, nullable=True, default=None
+    )  # 教学年限
+    certifications: Mapped[list | None] = mapped_column(
+        JSONB, nullable=True, default=None
+    )  # 资格认证，如：["高级教师", "骨干教师"]
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )  # 信息更新时间
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow
     )

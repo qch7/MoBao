@@ -1,5 +1,6 @@
 """多模态AI互动式教学智能体 - FastAPI主应用"""
 import logging
+from app.routers import user_router
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -95,6 +96,8 @@ async def log_requests(request: Request, call_next):
 app.include_router(auth_router.router)
 app.include_router(chat_router.router)  # 保持旧有路由不变
 app.include_router(graph_chat_router.router) # 新增基于 LangGraph 的路由
+app.include_router(user_router.router)
+app.include_router(graph_chat_router.router)
 app.include_router(file_router.router)
 app.include_router(courseware_router.router)
 app.include_router(knowledge_router.router)
