@@ -4,6 +4,6 @@ LangGraph 多智能体系统入口与配置
 """
 
 from app.agents.workflow import get_graph
-from app.agents.state import SystemState, TeacherIntent, Blueprint
+from app.agents.state import SystemState, Blueprint
 
-__all__ = ["get_graph", "SystemState", "TeacherIntent", "Blueprint"]
+__all__ = ["get_graph", "SystemState", "Blueprint"]

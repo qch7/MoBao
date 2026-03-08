@@ -31,6 +31,11 @@ const routes = [
         name: 'Knowledge',
         component: () => import('../views/KnowledgeView.vue'),
     },
+    {
+        path: '/profile',
+        name: 'Profile',
+        component: () => import('../views/ProfileView.vue'),
+    },
 ]
 
 const router = createRouter({

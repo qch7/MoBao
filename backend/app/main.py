@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from app.config import settings
 from app.database import init_db
-from app.routers import chat_router, graph_chat_router, file_router, courseware_router, knowledge_router, auth_router
+from app.routers import chat_router, graph_chat_router, file_router, courseware_router, knowledge_router, auth_router, profile_router
 
 import sys
 
@@ -93,6 +93,7 @@ async def log_requests(request: Request, call_next):
 
 # 注册路由
 app.include_router(auth_router.router)
+app.include_router(profile_router.router)
 app.include_router(chat_router.router)  # 保持旧有路由不变
 app.include_router(graph_chat_router.router) # 新增基于 LangGraph 的路由
 app.include_router(file_router.router)
