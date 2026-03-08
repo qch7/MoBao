@@ -12,6 +12,7 @@
 - [通用说明](#通用说明)
 - [系统接口](#系统接口)
 - [认证 /api/auth](#认证-apiauth)
+- [个人中心 /api/profile](#个人中心-apiprofile)
 - [对话交互 /api/chat](#对话交互-apichat)
 - [文件管理 /api/files](#文件管理-apifiles)
 - [课件生成 /api/courseware](#课件生成-apicourseware)
@@ -144,6 +145,130 @@ Authorization: Bearer <access_token>
   "display_name": "管理员"
 }
 ```
+
+---
+
+## 个人中心 `/api/profile`
+
+用户资料管理和教师身份卡 CRUD。所有接口均需认证。
+
+### `GET /api/profile/me` — 获取完整个人资料
+
+返回用户基本信息和所有身份卡。
+
+**响应** `UserProfile`：
+
+```json
+{
+  "id": "a1b2c3d4-...",
+  "username": "teacher1",
+  "display_name": "李明华",
+  "email": "limh@school.edu.cn",
+  "phone": "13800006789",
+  "bio": "从教十五年...",
+  "teacher_profiles": [
+    {
+      "id": "p1-...",
+      "name": "高二语文教师",
+      "grade": "高二",
+      "subject": "语文",
+      "gender": "男",
+      "age": 38,
+      "teaching_years": 15,
+      "school": "第一中学",
+      "teaching_styles": ["启发引导", "互动讨论"],
+      "is_default": true,
+      "created_at": "2026-01-15T10:00:00Z",
+      "updated_at": "2026-02-28T16:30:00Z"
+    }
+  ]
+}
+```
+
+---
+
+### `PUT /api/profile/me` — 更新个人信息
+
+**请求体** `UserProfileUpdate`：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `display_name` | `string` | 显示名称 |
+| `email` | `string` | 邮箱 |
+| `phone` | `string` | 手机号 |
+| `bio` | `string` | 个人简介 |
+
+**响应**: `UserProfile`（同 GET /api/profile/me）
+
+---
+
+### `GET /api/profile/cards` — 获取身份卡列表
+
+**响应**: `TeacherProfileResponse[]`
+
+---
+
+### `GET /api/profile/cards/{card_id}` — 获取单个身份卡
+
+| 参数 | 位置 | 类型 | 说明 |
+|------|------|------|------|
+| `card_id` | path | `string` | 身份卡 ID |
+
+**响应**: `TeacherProfileResponse`
+
+**错误**: `404` — 身份卡不存在
+
+---
+
+### `POST /api/profile/cards` — 创建身份卡
+
+**请求体** `TeacherProfileCreate`：
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `name` | `string` | **是** | 身份卡名称 |
+| `grade` | `string` | 否 | 年级 |
+| `subject` | `string` | 否 | 学科 |
+| `gender` | `string` | 否 | 性别 |
+| `age` | `int` | 否 | 年龄 |
+| `teaching_years` | `int` | 否 | 教龄 |
+| `school` | `string` | 否 | 学校 |
+| `teaching_styles` | `string[]` | 否 | 教学风格 |
+| `is_default` | `boolean` | 否 | 是否设为默认 |
+
+**响应**: `201` + `TeacherProfileResponse`
+
+> 第一张卡自动设为默认。设为默认时自动取消其他卡的默认状态。
+
+---
+
+### `PUT /api/profile/cards/{card_id}` — 更新身份卡
+
+请求体同创建（不含 `is_default`）。
+
+**响应**: `TeacherProfileResponse`
+
+**错误**: `404` — 身份卡不存在
+
+---
+
+### `DELETE /api/profile/cards/{card_id}` — 删除身份卡
+
+**响应**: `204 No Content`
+
+> 删除默认卡时，自动将最早创建的卡设为默认。
+
+**错误**: `404` — 身份卡不存在
+
+---
+
+### `PUT /api/profile/cards/{card_id}/default` — 设为默认
+
+将指定身份卡设为默认，自动取消其他卡的默认状态。
+
+**响应**: `TeacherProfileResponse`
+
+**错误**: `404` — 身份卡不存在
 
 ---
 
@@ -619,6 +744,14 @@ GET /api/knowledge/search?query=分数加减法&top_k=3
 | 认证 | `POST` | `/api/auth/register` | ✖ | 注册 |
 | 认证 | `POST` | `/api/auth/login` | ✖ | 登录 |
 | 认证 | `GET` | `/api/auth/me` | ✔ | 当前用户 |
+| 个人中心 | `GET` | `/api/profile/me` | ✔ | 获取完整资料 |
+| 个人中心 | `PUT` | `/api/profile/me` | ✔ | 更新个人信息 |
+| 个人中心 | `GET` | `/api/profile/cards` | ✔ | 身份卡列表 |
+| 个人中心 | `GET` | `/api/profile/cards/{card_id}` | ✔ | 单个身份卡 |
+| 个人中心 | `POST` | `/api/profile/cards` | ✔ | 创建身份卡 |
+| 个人中心 | `PUT` | `/api/profile/cards/{card_id}` | ✔ | 更新身份卡 |
+| 个人中心 | `DELETE` | `/api/profile/cards/{card_id}` | ✔ | 删除身份卡 |
+| 个人中心 | `PUT` | `/api/profile/cards/{card_id}/default` | ✔ | 设为默认 |
 | 对话 | `POST` | `/api/chat/send` | ✔ | 发送消息 |
 | 对话 | `GET` | `/api/chat/sessions` | ✔ | 会话列表 |
 | 对话 | `GET` | `/api/chat/sessions/{session_id}` | ✔ | 会话详情 |

@@ -1,7 +1,12 @@
+import logging
+
 from app.agents.state import SystemState
 from app.models.schemas import TeachingIntent
 from app.services.ppt_generator import ppt_generator_service
 from app.services.word_generator import word_generator_service
+
+logger = logging.getLogger(__name__)
+
 
 async def ppt_generator_node(state: SystemState) -> dict:
     """
@@ -20,10 +25,10 @@ async def ppt_generator_node(state: SystemState) -> dict:
             rag_context=rag_context
         )
         return {
-            "generated_files": {**state.get("generated_files", {}), "ppt": output_path}
+            "generated_files": {"ppt": output_path}
         }
     except Exception as e:
-        print(f"PPT generation failed: {e}")
+        logger.error(f"PPT generation failed: {e}", exc_info=True)
         return {}
 
 
@@ -43,8 +48,8 @@ async def doc_generator_node(state: SystemState) -> dict:
             rag_context=rag_context
         )
         return {
-            "generated_files": {**state.get("generated_files", {}), "doc": output_path}
+            "generated_files": {"doc": output_path}
         }
     except Exception as e:
-        print(f"Doc generation failed: {e}")
+        logger.error(f"Doc generation failed: {e}", exc_info=True)
         return {}

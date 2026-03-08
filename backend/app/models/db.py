@@ -37,6 +37,15 @@ class DBUser(Base):
     is_admin: Mapped[bool] = mapped_column(
         Boolean, default=False
     )
+    email: Mapped[str] = mapped_column(
+        String(200), nullable=False, default=""
+    )
+    phone: Mapped[str] = mapped_column(
+        String(50), nullable=False, default=""
+    )
+    bio: Mapped[str] = mapped_column(
+        Text, nullable=False, default=""
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow
     )
@@ -50,6 +59,58 @@ class DBUser(Base):
     )
     knowledge_documents: Mapped[list["DBKnowledgeDocument"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
+    )
+    teacher_profiles: Mapped[list["DBTeacherProfile"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan",
+        order_by="DBTeacherProfile.created_at",
+    )
+
+
+# ─── 0.5 教师身份卡 ────────────────────────────────────────
+
+class DBTeacherProfile(Base):
+    __tablename__ = "teacher_profiles"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=_new_uuid
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(
+        String(100), nullable=False, default=""
+    )
+    grade: Mapped[str] = mapped_column(
+        String(50), nullable=False, default=""
+    )
+    subject: Mapped[str] = mapped_column(
+        String(50), nullable=False, default=""
+    )
+    gender: Mapped[str] = mapped_column(
+        String(10), nullable=False, default=""
+    )
+    age: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    teaching_years: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    region: Mapped[str] = mapped_column(
+        String(100), nullable=False, default=""
+    )
+    teaching_styles: Mapped[list] = mapped_column(JSONB, default=list)
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+    # 关系
+    user: Mapped["DBUser"] = relationship(back_populates="teacher_profiles")
+
+    # 索引
+    __table_args__ = (
+        Index("idx_teacher_profiles_user_id", "user_id"),
     )
 
 
@@ -70,6 +131,7 @@ class DBChatSession(Base):
         String(255), nullable=False, default="新课件对话"
     )
     teaching_intent: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    rag_context: Mapped[str | None] = mapped_column(Text, nullable=True, default="")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow
     )

@@ -13,7 +13,7 @@ from app.models import (
 )
 from app.models.db import DBChatSession, DBChatMessage
 from app.services.dialog_service import get_or_create_session
-from app.agents import get_graph, SystemState
+from app.agents import get_graph
 
 logger = logging.getLogger(__name__)
 
@@ -54,10 +54,12 @@ async def process_graph_chat(db: AsyncSession, request: ChatRequest, user_id: Op
         "current_input": request.message,
         "session_id": str(session.id),
         "teacher_intent": session.teaching_intent or {},
-        "rag_context": "",
+        "rag_context": session.rag_context or "",
         "blueprint": {},
         "required_outputs": ["ppt", "doc"],
-        "generated_files": {}
+        "generated_files": {},
+        "next_route": None,
+        "error_occurred": False,
     }
 
     # 3. 运行 LangGraph 智能总路线
@@ -90,13 +92,19 @@ async def process_graph_chat(db: AsyncSession, request: ChatRequest, user_id: Op
         )
         db.add(assistant_msg)
 
-    # 更新会话的教学意图（如果已被 Interviewer 等节点更新）
+    # 更新会话的教学意图和 RAG 上下文（如果已被节点更新）
     new_intent_dict = final_state.get("teacher_intent", {})
+    new_rag_context = final_state.get("rag_context", "")
+    update_values = {}
     if new_intent_dict:
+        update_values["teaching_intent"] = new_intent_dict
+    if new_rag_context:
+        update_values["rag_context"] = new_rag_context
+    if update_values:
         await db.execute(
             update(DBChatSession)
             .where(DBChatSession.id == session.id)
-            .values(teaching_intent=new_intent_dict)
+            .values(**update_values)
         )
     
     # 抽取出的 pydantic model 返回给前端

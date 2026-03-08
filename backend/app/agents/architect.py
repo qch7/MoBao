@@ -3,6 +3,7 @@ import logging
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_openai import ChatOpenAI
 from langchain_core.output_parsers import PydanticOutputParser
+from langchain_core.messages import AIMessage
 from pydantic import BaseModel, Field
 from typing import List
 
@@ -60,10 +61,14 @@ async def architect_node(state: SystemState, llm: ChatOpenAI) -> dict:
         })
         
         blueprint_data = response_model.model_dump()
-        return {"blueprint": blueprint_data}
+        return {
+            "blueprint": blueprint_data,
+            "messages": [AIMessage(content=f"教学蓝图「{blueprint_data.get('title', '')}」设计完成，共 {len(blueprint_data.get('structure', []))} 个环节，正在为您生成课件...")]
+        }
     except Exception as e:
         logger.error(f"Architect node failed: {e}", exc_info=True)
         return {
             "blueprint": {},
-            "error_occurred": True
+            "error_occurred": True,
+            "messages": [AIMessage(content="抱歉，课件大纲设计时遇到了问题，请稍后重试。")]
         }

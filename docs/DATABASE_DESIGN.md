@@ -27,7 +27,8 @@
 
 | 数据实体 | 说明 | 关键字段 |
 |----------|------|---------|
-| **用户 (User)** | 系统注册用户 | 用户名、密码哈希、管理员标志 |
+| **用户 (User)** | 系统注册用户 | 用户名、密码哈希、管理员标志、邮箱、电话、简介 |
+| **教师身份卡 (TeacherProfile)** | 教师角色配置 | 年级、学科、性别、年龄、教龄、学校、教学风格、是否默认 |
 
 **认证方式**: JWT + bcrypt，Token 有效期 7 天
 
@@ -85,6 +86,7 @@ erDiagram
     users ||--o{ chat_sessions : "拥有"
     users ||--o{ uploaded_files : "上传"
     users ||--o{ knowledge_documents : "管理"
+    users ||--o{ teacher_profiles : "拥有"
     chat_sessions ||--o{ chat_messages : "包含"
     chat_sessions ||--o{ courseware_results : "生成"
     knowledge_documents ||--o{ knowledge_chunks : "分块"
@@ -95,7 +97,26 @@ erDiagram
         varchar display_name "显示名称"
         varchar hashed_password "密码哈希(bcrypt)"
         boolean is_admin "管理员标志"
+        varchar email "邮箱"
+        varchar phone "手机号"
+        text bio "个人简介"
         timestamp created_at "注册时间"
+    }
+
+    teacher_profiles {
+        uuid id PK "身份卡ID"
+        uuid user_id FK "所属用户"
+        varchar name "身份卡名称"
+        varchar grade "年级"
+        varchar subject "学科"
+        varchar gender "性别"
+        integer age "年龄"
+        integer teaching_years "教龄"
+        varchar school "学校"
+        jsonb teaching_styles "教学风格"
+        boolean is_default "是否默认"
+        timestamp created_at "创建时间"
+        timestamp updated_at "更新时间"
     }
 
     chat_sessions {
@@ -177,7 +198,32 @@ erDiagram
 | `display_name` | `VARCHAR(200)` | `NOT NULL DEFAULT ''` | 显示名称 |
 | `hashed_password` | `VARCHAR(200)` | `NOT NULL` | bcrypt 密码哈希 |
 | `is_admin` | `BOOLEAN` | `DEFAULT FALSE` | 管理员标志 |
+| `email` | `VARCHAR(200)` | `NOT NULL DEFAULT ''` | 邮箱 |
+| `phone` | `VARCHAR(50)` | `NOT NULL DEFAULT ''` | 手机号 |
+| `bio` | `TEXT` | `NOT NULL DEFAULT ''` | 个人简介 |
 | `created_at` | `TIMESTAMPTZ` | `DEFAULT NOW()` | 注册时间 |
+
+---
+
+### 0.5 `teacher_profiles` — 教师身份卡表
+
+每位教师可创建多张身份卡（不同年级/学科/教学风格组合），指定一张默认卡用于个性化课件生成。
+
+| 列名 | 类型 | 约束 | 说明 |
+|------|------|------|------|
+| `id` | `UUID` | `PK, DEFAULT gen_random_uuid()` | 身份卡唯一标识 |
+| `user_id` | `UUID` | `FK → users(id) ON DELETE CASCADE` | 所属用户 |
+| `name` | `VARCHAR(100)` | `NOT NULL DEFAULT ''` | 身份卡名称（如“高二语文教师”） |
+| `grade` | `VARCHAR(50)` | `NOT NULL DEFAULT ''` | 年级 |
+| `subject` | `VARCHAR(50)` | `NOT NULL DEFAULT ''` | 学科 |
+| `gender` | `VARCHAR(10)` | `NOT NULL DEFAULT ''` | 性别 |
+| `age` | `INTEGER` | `NULL` | 年龄 |
+| `teaching_years` | `INTEGER` | `NULL` | 教龄 |
+| `school` | `VARCHAR(200)` | `NOT NULL DEFAULT ''` | 学校 |
+| `teaching_styles` | `JSONB` | `DEFAULT '[]'` | 教学风格数组（如 `["启发引导","互动讨论"]`） |
+| `is_default` | `BOOLEAN` | `DEFAULT FALSE` | 是否默认身份卡 |
+| `created_at` | `TIMESTAMPTZ` | `DEFAULT NOW()` | 创建时间 |
+| `updated_at` | `TIMESTAMPTZ` | `DEFAULT NOW()` | 更新时间 |
 
 ---
 
@@ -339,84 +385,9 @@ DATABASE_URL=postgresql+asyncpg://postgres:password@localhost:5432/edu_agent
 ```sql
 -- 以 postgres 超级用户执行
 CREATE DATABASE edu_agent
-    WITH ENCODING = 'UTF8'
-         LC_COLLATE = 'zh_CN.UTF-8'
-         LC_CTYPE = 'zh_CN.UTF-8';
 ```
 
 > Windows 环境下如无 `zh_CN.UTF-8` 排序规则，可省略 `LC_COLLATE` 和 `LC_CTYPE` 参数。
-
-### 完整建表 SQL
-
-```sql
--- ========================================
--- 多模态AI互动式教学智能体 - 数据库初始化
--- ========================================
-
--- 1. 对话会话表
-CREATE TABLE IF NOT EXISTS chat_sessions (
-    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    title            VARCHAR(255) NOT NULL DEFAULT '新课件对话',
-    teaching_intent  JSONB,
-    created_at       TIMESTAMPTZ DEFAULT NOW(),
-    updated_at       TIMESTAMPTZ DEFAULT NOW()
-);
-
--- 2. 对话消息表
-CREATE TABLE IF NOT EXISTS chat_messages (
-    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    session_id  UUID NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
-    role        VARCHAR(20) NOT NULL,
-    content     TEXT NOT NULL,
-    attachments JSONB DEFAULT '[]',
-    created_at  TIMESTAMPTZ DEFAULT NOW()
-);
-
--- 3. 上传文件表
-CREATE TABLE IF NOT EXISTS uploaded_files (
-    id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    filename          VARCHAR(500) NOT NULL,
-    file_type         VARCHAR(20) NOT NULL,
-    file_path         VARCHAR(1000) NOT NULL,
-    file_size         INTEGER DEFAULT 0,
-    description       TEXT DEFAULT '',
-    extracted_content TEXT DEFAULT '',
-    created_at        TIMESTAMPTZ DEFAULT NOW()
-);
-
--- 4. 课件生成结果表
-CREATE TABLE IF NOT EXISTS courseware_results (
-    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    session_id    UUID NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
-    status        VARCHAR(20) NOT NULL DEFAULT 'pending',
-    ppt_path      VARCHAR(1000),
-    word_path     VARCHAR(1000),
-    game_path     VARCHAR(1000),
-    ppt_outline   JSONB,
-    lesson_plan   JSONB,
-    error_message TEXT,
-    created_at    TIMESTAMPTZ DEFAULT NOW()
-);
-
--- 5. 知识库文档表
-CREATE TABLE IF NOT EXISTS knowledge_documents (
-    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    filename    VARCHAR(500) NOT NULL,
-    description TEXT DEFAULT '',
-    file_path   VARCHAR(1000) NOT NULL,
-    chunk_count INTEGER DEFAULT 0,
-    created_at  TIMESTAMPTZ DEFAULT NOW()
-);
-
--- ========================================
--- 索引
--- ========================================
-CREATE INDEX IF NOT EXISTS idx_messages_session_time ON chat_messages(session_id, created_at);
-CREATE INDEX IF NOT EXISTS idx_courseware_session ON courseware_results(session_id);
-CREATE INDEX IF NOT EXISTS idx_sessions_updated ON chat_sessions(updated_at DESC);
-```
-
----
 
 ## 数据量估算
 
@@ -429,5 +400,6 @@ CREATE INDEX IF NOT EXISTS idx_sessions_updated ON chat_sessions(updated_at DESC
 | `courseware_results` | ~5 KB | 千级 | JSONB 大纲/教案各约 2 KB |
 | `knowledge_documents` | ~0.5 KB | 百级 | 仅元数据 |
 | `knowledge_chunks` | ~5 KB | 万级 | 含 1024 维向量 |
+| `teacher_profiles` | ~0.5 KB | 百级 | 每用户 1-5 张身份卡 |
 
 > 整体数据量较小，PostgreSQL 单机轻松承载，无需分库分表。
