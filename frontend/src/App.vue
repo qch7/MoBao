@@ -22,6 +22,10 @@
           <span class="nav-icon seal-mini">阁</span>
           <span class="nav-label">藏书阁</span>
         </router-link>
+        <router-link to="/profile" class="nav-item" active-class="active">
+          <span class="nav-icon seal-mini">我</span>
+          <span class="nav-label">个人中心</span>
+        </router-link>
       </nav>
 
       <div class="sidebar-footer">

@@ -30,6 +30,7 @@
 | 📄 **课件生成** | PPT + Word + 游戏 | 基于结构化教学意图，一键生成三种课件 |
 | 📎 **文件解析** | 多格式参考资料 | 支持 PDF / Word / PPT / 图片上传，自动提取文本内容辅助课件生成 |
 | 📚 **知识库 RAG** | 向量检索增强 | 上传教学资料到 pgvector 知识库，课件生成时自动检索相关内容 |
+| 👤 **个人中心** | 身份卡管理 | 多张教师身份卡（年级/学科/教学风格），支持默认卡切换、个性化课件生成 |
 | 🔐 **用户系统** | JWT 认证 | 多用户数据隔离，支持注册 / 登录 / 管理员 |
 
 ---
@@ -163,7 +164,7 @@ mobao/
 ├── backend/                # 后端服务
 │   ├── app/
 │   │   ├── models/         # 数据模型 (Pydantic + SQLAlchemy)
-│   │   ├── routers/        # API 路由 (auth/chat/files/courseware/knowledge)
+│   │   ├── routers/        # API 路由 (auth/chat/files/courseware/knowledge/profile)
 │   │   ├── services/       # 业务逻辑 (dialog/auth/llm/rag/ppt/word/game)
 │   │   ├── config.py       # 应用配置
 │   │   ├── database.py     # 数据库连接
@@ -174,7 +175,7 @@ mobao/
 │   └── src/
 │       ├── api/            # API 封装 (Axios + 认证拦截器)
 │       ├── stores/         # Pinia 状态管理
-│       ├── views/          # 页面组件 (Login/Home/Chat/Preview/Knowledge)
+│       ├── views/          # 页面组件 (Login/Home/Chat/Preview/Knowledge/Profile)
 │       ├── router/         # 路由 + 守卫
 │       └── App.vue         # 根组件 (墨韵侧边栏)
 └── docs/                   # 文档
@@ -186,11 +187,12 @@ mobao/
 
 ## 📊 数据库设计
 
-7 张核心表：
+8 张核心表：
 
 | 表名 | 用途 |
 |------|------|
 | `users` | 用户认证（bcrypt + JWT） |
+| `teacher_profiles` | 教师身份卡（年级/学科/教学风格） |
 | `chat_sessions` | 对话会话（含教学意图 JSONB） |
 | `chat_messages` | 对话消息历史 |
 | `uploaded_files` | 上传的参考资料 |
@@ -207,6 +209,7 @@ mobao/
 | 模块 | 端点 | 认证 |
 |------|------|------|
 | 认证 | `POST /api/auth/register` · `POST /api/auth/login` · `GET /api/auth/me` | 部分 |
+| 个人中心 | `GET|PUT /api/profile/me` · `CRUD /api/profile/cards` | ✔️ |
 | 对话 | `POST /api/chat/send` · `GET /api/chat/sessions` | ✔️ |
 | 文件 | `POST /api/files/upload` · `GET /api/files/{id}` | ✔️ |
 | 课件 | `POST /api/courseware/generate` · `GET /api/courseware/{id}/download/*` | ✔️ |

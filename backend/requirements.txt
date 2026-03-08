@@ -11,7 +11,11 @@ asyncpg==0.30.0
 pgvector==0.3.6
 
 # LLM & AI
-openai==1.50.0
+openai>=1.58.1
+langgraph==0.2.74
+langchain==0.3.19
+langchain-openai==0.3.5
+langchain-core==0.3.37
 
 # Document Processing
 python-pptx==1.0.2

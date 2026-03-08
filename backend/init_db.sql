@@ -29,15 +29,22 @@ CREATE TABLE IF NOT EXISTS users (
     created_at       TIMESTAMPTZ DEFAULT NOW()
 );
 
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email VARCHAR(200) NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS phone VARCHAR(50) NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS bio TEXT NOT NULL DEFAULT '';
+
 -- 1. 对话会话表
 CREATE TABLE IF NOT EXISTS chat_sessions (
     id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id          UUID REFERENCES users(id) ON DELETE CASCADE,
     title            VARCHAR(255) NOT NULL DEFAULT '新课件对话',
     teaching_intent  JSONB,
+    rag_context      TEXT DEFAULT '',
     created_at       TIMESTAMPTZ DEFAULT NOW(),
     updated_at       TIMESTAMPTZ DEFAULT NOW()
 );
+
+ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS rag_context TEXT DEFAULT '';
 
 -- 2. 对话消息表
 CREATE TABLE IF NOT EXISTS chat_messages (
@@ -97,6 +104,10 @@ CREATE TABLE IF NOT EXISTS knowledge_chunks (
     metadata    JSONB,
     created_at  TIMESTAMPTZ DEFAULT NOW()
 );
+
+ALTER TABLE teacher_profiles DROP COLUMN IF EXISTS school;
+ALTER TABLE teacher_profiles ADD COLUMN IF NOT EXISTS region VARCHAR(100) NOT NULL DEFAULT '';
+
 
 -- ========================================
 -- 索引
