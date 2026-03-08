@@ -139,8 +139,13 @@
                     附加教学资料
                   </el-button>
                 </el-upload>
-                <el-button text size="small" @click="startVoiceInput">
-                    语音输入
+                <el-button 
+                  text 
+                  size="small" 
+                  :class="{ 'voice-recognizing': isVoiceRecognizing }"
+                  @click="startVoiceInput"
+                >
+                    {{ isVoiceRecognizing ? '停止录音' : '语音输入' }}
                 </el-button>
                 <span v-if="selectedFileName" class="file-chip">
                   已选：{{ selectedFileName }}
@@ -222,6 +227,8 @@ const inputText = ref('')
 const selectedFile = ref(null)
 const selectedFileName = ref('')
 const messageScrollRef = ref(null)
+const isVoiceRecognizing = ref(false)
+const voiceRecognition = ref(null)
 
 const loading = ref({
   sessions: false,
@@ -303,7 +310,53 @@ const handleFileSelect = (file) => {
 }
 
 const startVoiceInput = () => {
-  ElMessage.info('语音识别服务尚未接入，请暂以文字落笔。')
+  // 检查浏览器是否支持语音识别
+  if (!('webkitSpeechRecognition' in window) && !('SpeechRecognition' in window)) {
+    ElMessage.warning('您的浏览器不支持语音识别功能，请使用Chrome等现代浏览器')
+    return
+  }
+
+  if (isVoiceRecognizing.value) {
+    stopVoiceInput()
+    return
+  }
+
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
+  voiceRecognition.value = new SpeechRecognition()
+  voiceRecognition.value.continuous = false
+  voiceRecognition.value.interimResults = false
+  voiceRecognition.value.lang = 'zh-CN'
+
+  isVoiceRecognizing.value = true
+  ElMessage.info('请开始说话...')
+
+  voiceRecognition.value.onresult = (event) => {
+    const transcript = event.results[0][0].transcript
+    inputText.value = transcript
+    ElMessage.success('语音识别完成')
+    isVoiceRecognizing.value = false
+  }
+
+  voiceRecognition.value.onerror = (event) => {
+    console.error('语音识别错误:', event.error)
+    ElMessage.error('语音识别失败，请重试')
+    isVoiceRecognizing.value = false
+  }
+
+  voiceRecognition.value.onend = () => {
+    isVoiceRecognizing.value = false
+  }
+
+  voiceRecognition.value.start()
+}
+
+const stopVoiceInput = () => {
+  if (voiceRecognition.value) {
+    voiceRecognition.value.stop()
+    voiceRecognition.value = null
+  }
+  isVoiceRecognizing.value = false
+  ElMessage.info('语音识别已停止')
 }
 
 const handleSend = async () => {
@@ -878,6 +931,22 @@ watch(
 .send-btn.disabled {
   opacity: 0.4;
   cursor: not-allowed;
+}
+
+/* 语音识别状态 */
+.voice-recognizing {
+  color: var(--cinnabar) !important;
+  font-weight: 700;
+  animation: pulse 1.2s infinite;
+}
+
+@keyframes pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.6;
+  }
 }
 
 /* ── Side Panel ── */
