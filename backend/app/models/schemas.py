@@ -232,7 +232,7 @@ class LoginRequest(BaseModel):
 
 
 class UserInfo(BaseModel):
-    """用户基本信息（登录/注册返回）"""
+    """用户基本信息"""
     id: str
     username: str
     display_name: str

@@ -10,6 +10,7 @@
     },
     "dependencies": {
         "@element-plus/icons-vue": "^2.3.0",
+        "@rollup/rollup-win32-x64-msvc": "^4.59.0",
         "axios": "^1.7.0",
         "element-plus": "^2.8.0",
         "katex": "^0.16.33",
