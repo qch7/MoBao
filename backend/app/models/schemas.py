@@ -173,7 +173,50 @@ class KnowledgeUploadRequest(BaseModel):
     description: str = ""
 
 
-# ============ 认证相关 ============
+# ============ 教师身份卡 ============
+
+class TeacherProfileCreate(BaseModel):
+    """创建身份卡"""
+    name: str
+    grade: str = ""
+    subject: str = ""
+    gender: str = ""
+    age: Optional[int] = None
+    teaching_years: Optional[int] = None
+    region: str = ""
+    teaching_styles: List[str] = Field(default_factory=list)
+    is_default: bool = False
+
+
+class TeacherProfileUpdate(BaseModel):
+    """更新身份卡"""
+    name: str
+    grade: str = ""
+    subject: str = ""
+    gender: str = ""
+    age: Optional[int] = None
+    teaching_years: Optional[int] = None
+    region: str = ""
+    teaching_styles: List[str] = Field(default_factory=list)
+
+
+class TeacherProfileResponse(BaseModel):
+    """身份卡响应"""
+    id: str
+    name: str
+    grade: str
+    subject: str
+    gender: str
+    age: Optional[int]
+    teaching_years: Optional[int]
+    region: str
+    teaching_styles: List[str]
+    is_default: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+# ============ 认证 & 用户 ============
 
 class RegisterRequest(BaseModel):
     """注册请求"""
@@ -189,10 +232,29 @@ class LoginRequest(BaseModel):
 
 
 class UserInfo(BaseModel):
-    """用户信息"""
+    """用户基本信息"""
     id: str
     username: str
     display_name: str
+
+
+class UserProfileUpdate(BaseModel):
+    """更新个人信息"""
+    display_name: str = ""
+    email: str = ""
+    phone: str = ""
+    bio: str = ""
+
+
+class UserProfile(BaseModel):
+    """完整用户资料（个人中心）"""
+    id: str
+    username: str
+    display_name: str
+    email: str
+    phone: str
+    bio: str
+    teacher_profiles: List[TeacherProfileResponse] = Field(default_factory=list)
 
 
 class TokenResponse(BaseModel):

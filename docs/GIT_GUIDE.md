@@ -1,25 +1,26 @@
 # Git 团队协作指南（Gitee）
 
-> 适用于 3 人团队的 **Git Flow 简化版** 工作流
+> 适用于 3 人团队的 **简化分支** 工作流 · 每人一个 feat 分支
 
 ---
 
 ## 一、分支策略
 
 ```
-main          ← 稳定发布分支，只接受合并，禁止直接 push
-  └── dev     ← 开发主线，所有功能最终汇入此分支
-       ├── feat/对话优化      ← 成员 A 的功能分支
-       ├── feat/课件生成      ← 成员 B 的功能分支
-       └── fix/登录异常       ← 成员 C 的修复分支
+main              ← 稳定发布分支，只接受合并，禁止直接 push
+  └── dev         ← 开发主线，所有功能最终汇入此分支
+       ├── feat/成员A    ← 成员 A 的个人开发分支
+       ├── feat/成员B    ← 成员 B 的个人开发分支
+       └── feat/成员C    ← 成员 C 的个人开发分支
 ```
 
 | 分支 | 用途 | 谁负责合并 |
-|------|------|-----------|
+|------|------|-----------:|
 | `main` | 可发布版本 | 组长 |
 | `dev` | 日常开发集成 | 所有人提 PR → 组长审核 |
-| `feat/xxx` | 个人功能开发 | 各自维护 |
-| `fix/xxx` | Bug 修复 | 各自维护 |
+| `feat/xxx` | 个人开发分支（长期使用，不删除） | 各自维护 |
+
+> **核心原则**：每人只维护 **一个** feat 分支，所有功能都在自己的分支上开发，定期合并到 dev。
 
 ---
 
@@ -46,56 +47,73 @@ git push -u origin dev
 - 将 `main` 设为 **保护分支**，仅允许通过 PR 合并
 - `dev` 也可设为保护分支（推荐）
 
-### 3. 其他成员克隆
+### 3. 其他成员克隆 & 创建个人分支
 
 ```bash
 git clone https://gitee.com/你的用户名/mobao.git
 cd mobao
-git checkout dev       # 切到开发分支
+git checkout dev
+
+# 创建自己的 feat 分支（只需做一次）
+git checkout -b feat/你的名字
+git push -u origin feat/你的名字
 ```
 
 ---
 
 ## 三、日常开发流程
 
-### 每次开发新功能
+### 每次开始写代码前
 
 ```bash
-# 1. 先同步最新 dev
-git checkout dev
+# 1. 切到自己的 feat 分支
+git checkout feat/你的名字
+
+# 2. 先同步最新 dev 到自己的分支
 git pull origin dev
-
-# 2. 创建功能分支（从 dev 分出）
-git checkout -b feat/知识库搜索优化
-
-# 3. 正常开发，多次提交
-git add .
-git commit -m "feat: 知识库搜索支持分页"
-git add .
-git commit -m "feat: 添加搜索结果高亮"
-
-# 4. 开发完成，先拉最新 dev 合入自己分支（解决冲突）
-git checkout dev
-git pull origin dev
-git checkout feat/知识库搜索优化
-git merge dev
-# 如有冲突，在此解决
-
-# 5. 推送到远程
-git push origin feat/知识库搜索优化
-
-# 6. 在 Gitee 上提 Pull Request：feat/知识库搜索优化 → dev
-# 7. 通知组长审核合并
+# 如有冲突，在此解决后 commit
 ```
 
-### PR 合并后清理
+### 正常开发 & 提交
 
 ```bash
-git checkout dev
-git pull origin dev
-git branch -d feat/知识库搜索优化                    # 删本地分支
-git push origin --delete feat/知识库搜索优化          # 删远程分支
+# 在自己的 feat 分支上正常开发，多次提交
+git add .
+git commit -m "feat: 添加知识库搜索分页"
+
+git add .
+git commit -m "feat: 搜索结果高亮"
+
+# 推送到远程
+git push origin feat/你的名字
 ```
+
+### 阶段性合并到 dev
+
+当一个功能（或一批功能）开发完毕、测试通过后：
+
+```bash
+# 1. 确保自己分支是最新的
+git checkout feat/你的名字
+git pull origin dev
+# 解决冲突（如有），然后 commit & push
+
+git push origin feat/你的名字
+
+# 2. 在 Gitee 上提 Pull Request：feat/你的名字 → dev
+# 3. 通知组长审核合并
+```
+
+### PR 合并后
+
+```bash
+# 拉取最新 dev（包含刚合并的代码）
+git checkout feat/你的名字
+git pull origin dev
+# 继续在自己分支上开发下一个功能……
+```
+
+> ⚠️ **不要删除**自己的 feat 分支，它会一直使用下去。
 
 ---
 
@@ -127,8 +145,8 @@ chore: 更新 requirements.txt
 ## 五、冲突解决
 
 ```bash
-# 合并时遇到冲突
-git merge dev
+# 拉取 dev 时遇到冲突
+git pull origin dev
 # Git 提示冲突文件
 
 # 打开冲突文件，找到标记：

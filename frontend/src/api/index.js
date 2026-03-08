@@ -40,10 +40,14 @@ export const authApi = {
 
 // 对话相关API
 export const chatApi = {
-    send: (data) => api.post('/chat/send', data),
-    getSessions: () => api.get('/chat/sessions'),
-    getSession: (id) => api.get(`/chat/sessions/${id}`),
-    getIntent: (id) => api.get(`/chat/sessions/${id}/intent`),
+    // send: (data) => api.post('/chat/send', data),
+    // getSessions: () => api.get('/chat/sessions'),
+    // getSession: (id) => api.get(`/chat/sessions/${id}`),
+    // getIntent: (id) => api.get(`/chat/sessions/${id}/intent`),
+    send: (data) => api.post('/agent/chat/send', data), // 接入最新的 LangGraph 多智能体架构
+    getSessions: () => api.get('/agent/chat/sessions'),
+    getSession: (id) => api.get(`/agent/chat/sessions/${id}`),
+    getIntent: (id) => api.get(`/chat/sessions/${id}/intent`), // 仅获取数据库意图使用普通路由即可
 }
 
 // 文件相关API
@@ -76,6 +80,17 @@ export const knowledgeApi = {
     search: (query, topK = 5) => api.get('/knowledge/search', { params: { query, top_k: topK } }),
     getStats: () => api.get('/knowledge/stats'),
     delete: (docId) => api.delete(`/knowledge/${docId}`),
+}
+
+// 个人中心相关API
+export const profileApi = {
+    getMe: () => api.get('/profile/me'),
+    updateMe: (data) => api.put('/profile/me', data),
+    getCards: () => api.get('/profile/cards'),
+    createCard: (data) => api.post('/profile/cards', data),
+    updateCard: (id, data) => api.put(`/profile/cards/${id}`, data),
+    deleteCard: (id) => api.delete(`/profile/cards/${id}`),
+    setDefault: (id) => api.put(`/profile/cards/${id}/default`),
 }
 
 export default api

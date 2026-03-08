@@ -25,6 +25,11 @@ from app.models.schemas import (  # noqa: F401
     GenerateRequest,
     ModifyRequest,
     KnowledgeUploadRequest,
+    TeacherProfileCreate,
+    TeacherProfileUpdate,
+    TeacherProfileResponse,
+    UserProfileUpdate,
+    UserProfile,
     RegisterRequest,
     LoginRequest,
     UserInfo,
@@ -34,6 +39,7 @@ from app.models.schemas import (  # noqa: F401
 # ── SQLAlchemy ORM 模型 ──────────────────────────────────
 from app.models.db import (  # noqa: F401
     DBUser,
+    DBTeacherProfile,
     DBChatSession,
     DBChatMessage,
     DBUploadedFile,
