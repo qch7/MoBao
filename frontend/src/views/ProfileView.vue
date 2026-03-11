@@ -211,27 +211,28 @@
           </div>
           <div class="form-group">
             <label>年级</label>
-            <select class="form-input" v-model="cardForm.grade">
-              <option value="">请选择年级</option>
-              <option v-for="g in gradeOptions" :key="g" :value="g">{{ g }}</option>
-            </select>
+            <el-select v-model="cardForm.grade" placeholder="请选择年级" clearable
+              popper-class="profile-select-dropdown" class="profile-select">
+              <el-option v-for="g in gradeOptions" :key="g" :label="g" :value="g" />
+            </el-select>
           </div>
           <div class="form-group">
             <label>学科</label>
-            <select class="form-input" v-model="cardForm._subjectSelect" @change="onSubjectChange(cardForm)">
-              <option value="">请选择</option>
-              <option v-for="s in getSubjectOptions(cardForm.grade)" :key="s" :value="s">{{ s }}</option>
-            </select>
+            <el-select v-model="cardForm._subjectSelect" placeholder="请选择" clearable
+              popper-class="profile-select-dropdown" class="profile-select"
+              @change="onSubjectChange(cardForm)">
+              <el-option v-for="s in getSubjectOptions(cardForm.grade)" :key="s" :label="s" :value="s" />
+            </el-select>
             <input v-if="cardForm._subjectSelect === '其他'" class="form-input" type="text"
               v-model="cardForm.subject" placeholder="请输入科目名称" style="margin-top:6px;">
           </div>
           <div class="form-group">
             <label>性别</label>
-            <select class="form-input" v-model="cardForm.gender">
-              <option value="">请选择</option>
-              <option>男</option>
-              <option>女</option>
-            </select>
+            <el-select v-model="cardForm.gender" placeholder="请选择" clearable
+              popper-class="profile-select-dropdown" class="profile-select">
+              <el-option label="男" value="男" />
+              <el-option label="女" value="女" />
+            </el-select>
           </div>
           <div class="form-group">
             <label>年龄</label>
@@ -246,15 +247,25 @@
             <input class="form-input" type="text" v-model="cardForm.region" placeholder="如：北京市">
           </div>
           <div class="form-group full-width">
-            <label>教学风格（选择 1-4 项）</label>
+            <label>教学风格</label>
             <div class="style-selector">
               <label
-                v-for="s in styleOptions"
+                v-for="s in getAllStyleOptions(cardForm)"
                 :key="s"
                 class="style-option"
                 :class="{ selected: cardForm.teaching_styles.includes(s) }"
                 @click.prevent="toggleStyle(cardForm, s)"
               >{{ s }}</label>
+            </div>
+            <div class="custom-style-input">
+              <input
+                type="text"
+                v-model="customStyleInput"
+                placeholder="输入自定义风格，按回车添加"
+                maxlength="20"
+                @keydown.enter.prevent="addCustomStyle(cardForm)"
+              >
+              <button type="button" class="btn btn-ghost btn-sm" @click="addCustomStyle(cardForm)">添加</button>
             </div>
           </div>
           <div class="form-group full-width" style="flex-direction:row; align-items:center; gap:8px;">
@@ -286,27 +297,28 @@
           </div>
           <div class="form-group">
             <label>年级</label>
-            <select class="form-input" v-model="editForm.grade">
-              <option value="">请选择年级</option>
-              <option v-for="g in gradeOptions" :key="g" :value="g">{{ g }}</option>
-            </select>
+            <el-select v-model="editForm.grade" placeholder="请选择年级" clearable
+              popper-class="profile-select-dropdown" class="profile-select">
+              <el-option v-for="g in gradeOptions" :key="g" :label="g" :value="g" />
+            </el-select>
           </div>
           <div class="form-group">
             <label>学科 / 专业</label>
-            <select class="form-input" v-model="editForm._subjectSelect" @change="onSubjectChange(editForm)">
-              <option value="">请选择</option>
-              <option v-for="s in getSubjectOptions(editForm.grade)" :key="s" :value="s">{{ s }}</option>
-            </select>
+            <el-select v-model="editForm._subjectSelect" placeholder="请选择" clearable
+              popper-class="profile-select-dropdown" class="profile-select"
+              @change="onSubjectChange(editForm)">
+              <el-option v-for="s in getSubjectOptions(editForm.grade)" :key="s" :label="s" :value="s" />
+            </el-select>
             <input v-if="editForm._subjectSelect === '其他'" class="form-input" type="text"
               v-model="editForm.subject" placeholder="请输入科目名称" style="margin-top:6px;">
           </div>
           <div class="form-group">
             <label>性别</label>
-            <select class="form-input" v-model="editForm.gender">
-              <option value="">请选择</option>
-              <option>男</option>
-              <option>女</option>
-            </select>
+            <el-select v-model="editForm.gender" placeholder="请选择" clearable
+              popper-class="profile-select-dropdown" class="profile-select">
+              <el-option label="男" value="男" />
+              <el-option label="女" value="女" />
+            </el-select>
           </div>
           <div class="form-group">
             <label>年龄</label>
@@ -321,15 +333,25 @@
             <input class="form-input" type="text" v-model="editForm.region">
           </div>
           <div class="form-group full-width">
-            <label>教学风格（选择 1-4 项）</label>
+            <label>教学风格（选择或自定义 1-4 项）</label>
             <div class="style-selector">
               <label
-                v-for="s in styleOptions"
+                v-for="s in getAllStyleOptions(editForm)"
                 :key="s"
                 class="style-option"
                 :class="{ selected: editForm.teaching_styles.includes(s) }"
                 @click.prevent="toggleStyle(editForm, s)"
               >{{ s }}</label>
+            </div>
+            <div class="custom-style-input">
+              <input
+                type="text"
+                v-model="customStyleInput"
+                placeholder="输入自定义风格，按回车添加"
+                maxlength="20"
+                @keydown.enter.prevent="addCustomStyle(editForm)"
+              >
+              <button type="button" class="btn btn-ghost btn-sm" @click="addCustomStyle(editForm)">添加</button>
             </div>
           </div>
         </div>
@@ -376,6 +398,7 @@ const styleOptions = [
   '项目驱动', '翻转课堂', '游戏化教学', '分层教学', '探究式学习',
   '逻辑推导', '题型精讲',
 ]
+const customStyleInput = ref('')
 
 // ─── 数据 ───────────────────────────────────────
 const profile = reactive({
@@ -491,6 +514,26 @@ async function handleSaveProfile() {
 }
 
 // ─── 身份卡操作 ─────────────────────────────────
+function getAllStyleOptions(form) {
+  const custom = (form.teaching_styles || []).filter(s => !styleOptions.includes(s))
+  return [...styleOptions, ...custom]
+}
+
+function addCustomStyle(form) {
+  const val = (customStyleInput.value || '').trim()
+  if (!val) return
+  if (form.teaching_styles.includes(val)) {
+    ElMessage.warning('该风格已存在')
+    return
+  }
+  if (form.teaching_styles.length >= 4) {
+    ElMessage.warning('最多选择 4 项教学风格')
+    return
+  }
+  form.teaching_styles.push(val)
+  customStyleInput.value = ''
+}
+
 function toggleStyle(form, style) {
   const idx = form.teaching_styles.indexOf(style)
   if (idx > -1) {
@@ -503,6 +546,7 @@ function toggleStyle(form, style) {
 }
 
 function openCreateModal() {
+  customStyleInput.value = ''
   Object.assign(cardForm, {
     name: '', grade: '', subject: '', gender: '', age: null,
     teaching_years: null, region: '', teaching_styles: [], is_default: false,
@@ -512,6 +556,7 @@ function openCreateModal() {
 }
 
 function openEditModal(card) {
+  customStyleInput.value = ''
   editingCardId.value = card.id
   // 判断卡片的 subject 是否在选项列表中
   const opts = getSubjectOptions(card.grade)
@@ -1037,18 +1082,49 @@ function formatDate(iso) {
   border-color: var(--border-strong);
 }
 
-select.form-input {
-  appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%239C9488' stroke-width='1.5' fill='none'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 12px center;
-  padding-right: 32px;
+/* ElSelect 触发器样式（与 form-input 统一） */
+.profile-select {
+  width: 100%;
+}
+.profile-select :deep(.el-select__wrapper) {
+  padding: 10px 38px 10px 14px;
+  min-height: 42px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1.5px solid var(--border-color);
+  background: var(--bg-input, #FFFCF5);
+  box-shadow: none;
+  font-family: var(--font-body);
+  font-size: 14px;
+  letter-spacing: 1px;
+  transition: var(--transition);
+}
+.profile-select :deep(.el-select__wrapper:hover) {
+  border-color: var(--border-strong);
+}
+.profile-select :deep(.el-select__wrapper.is-focused) {
+  border-color: var(--cinnabar);
+  box-shadow: 0 0 0 3px var(--cinnabar-glow);
+}
+.profile-select :deep(.el-select__placeholder),
+.profile-select :deep(.el-select__selected-item) {
+  color: var(--text-primary);
+}
+.profile-select :deep(.el-select__placeholder) {
+  color: var(--text-muted);
+}
+.profile-select :deep(.el-select__caret) {
+  color: var(--text-muted);
+}
+.profile-select :deep(.el-select__wrapper.is-focused .el-select__caret) {
+  color: var(--cinnabar);
 }
 
 textarea.form-input {
   resize: vertical;
   min-height: 80px;
 }
+
+/* ElSelect 下拉选项样式（popper 在 body，需全局） */
 
 /* ===== 统计 ===== */
 .stats-bar {
@@ -1147,6 +1223,36 @@ textarea.form-input {
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 4px;
+}
+
+.custom-style-input {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+  align-items: center;
+}
+
+.custom-style-input input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1.5px solid var(--border-color);
+  border-radius: 8px;
+  font-size: 13px;
+  letter-spacing: 1px;
+  background: var(--card-bg);
+  color: var(--text-primary);
+}
+
+.custom-style-input input:focus {
+  outline: none;
+  border-color: var(--cinnabar);
+}
+
+.custom-style-input .btn-sm {
+  padding: 6px 14px;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .style-option {
@@ -1258,5 +1364,42 @@ textarea.form-input {
   font-size: 10px;
   font-weight: 700;
   transform: rotate(-3deg);
+}
+</style>
+
+<style>
+/* ElSelect 下拉选项样式（popper 渲染在 body，需全局） */
+.profile-select-dropdown.el-select-dropdown {
+  --el-bg-color-overlay: #FFFCF5;
+  border: 1.5px solid rgba(44, 44, 44, 0.12);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(44, 44, 44, 0.12);
+  padding: 6px 0;
+}
+.profile-select-dropdown .el-select-dropdown__item {
+  padding: 12px 18px;
+  font-size: 14px;
+  font-family: var(--font-body);
+  letter-spacing: 1px;
+  color: var(--text-primary);
+  transition: background 0.2s ease, color 0.2s ease;
+  min-height: 44px;
+  line-height: 1.5;
+  display: flex;
+  align-items: center;
+}
+.profile-select-dropdown .el-select-dropdown__item:hover {
+  background: var(--cinnabar-glow);
+  color: var(--cinnabar);
+}
+.profile-select-dropdown .el-select-dropdown__item.selected {
+  background: var(--cinnabar-glow);
+  color: var(--cinnabar);
+  font-weight: 600;
+}
+.profile-select-dropdown .el-select-dropdown__empty {
+  padding: 16px;
+  color: var(--text-muted);
+  font-size: 13px;
 }
 </style>
