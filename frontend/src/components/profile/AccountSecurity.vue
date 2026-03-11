@@ -11,13 +11,6 @@
       </div>
       <button class="btn btn-ghost btn-sm">修改密码</button>
     </div>
-    <div class="security-item">
-      <div class="security-info">
-        <span class="security-title">API 密钥管理</span>
-        <span class="security-desc">管理您的大模型 API 密钥</span>
-      </div>
-      <button class="btn btn-ghost btn-sm">管理密钥</button>
-    </div>
   </section>
 </template>
 

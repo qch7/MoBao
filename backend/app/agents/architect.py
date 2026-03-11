@@ -26,7 +26,7 @@ class ArchitectOutput(BaseModel):
     requirements: str = Field(description="全局特殊要求或备注")
 
 
-async def architect_node(state: SystemState, llm: ChatOpenAI) -> dict:
+async def architect_node(state: SystemState) -> dict:
     """
     大纲/指令集设计 Agent：融合意图与素材，输出 Blueprint，供下游生成器使用
     """
@@ -34,6 +34,15 @@ async def architect_node(state: SystemState, llm: ChatOpenAI) -> dict:
     rag_context = state.get("rag_context", "")
     
     parser = PydanticOutputParser(pydantic_object=ArchitectOutput)
+    
+    llm_config = state.get("llm_config", {})
+    from app.config import settings
+    llm = ChatOpenAI(
+        temperature=settings.LLM_TEMPERATURE,
+        model_name=llm_config.get("model", settings.LLM_MODEL),
+        api_key=llm_config.get("api_key", settings.LLM_API_KEY),
+        base_url=llm_config.get("base_url", settings.LLM_BASE_URL),
+    )
     
     prompt = ChatPromptTemplate.from_messages([
         ("system", """你是一位资深的"课件架构师"。

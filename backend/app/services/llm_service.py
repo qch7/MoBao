@@ -14,19 +14,30 @@ class LLMService:
     # 已知支持 response_format=json_object 的模型前缀
     _JSON_MODE_SUPPORTED = ("deepseek", "gpt-4", "gpt-3.5", "qwen-max", "qwen-plus", "glm-4.7")
 
-    def __init__(self):
-        self.provider = settings.LLM_PROVIDER
-        if not settings.LLM_API_KEY:
+    def __init__(self, api_key: str = None, base_url: str = None, model: str = None, provider: str = None):
+        """初始化 LLM 服务
+        
+        Args:
+            api_key: 可选，覆盖 .env 的 LLM_API_KEY
+            base_url: 可选，覆盖 .env 的 LLM_BASE_URL
+            model: 可选，覆盖 .env 的 LLM_MODEL
+            provider: 可选，覆盖 .env 的 LLM_PROVIDER
+        """
+        self.provider = provider or settings.LLM_PROVIDER
+        actual_key = api_key or settings.LLM_API_KEY
+        actual_url = base_url or settings.LLM_BASE_URL
+
+        if not actual_key:
             logger.error("LLM_API_KEY 未配置！请在 .env 文件中设置 LLM_API_KEY")
             raise ValueError("LLM_API_KEY 未配置，请检查 .env 文件")
         self.client = AsyncOpenAI(
-            api_key=settings.LLM_API_KEY,
-            base_url=settings.LLM_BASE_URL,
+            api_key=actual_key,
+            base_url=actual_url,
         )
-        self.model = settings.LLM_MODEL
+        self.model = model or settings.LLM_MODEL
         logger.info(
             f"LLM服务初始化完成 | 供应商: {self.provider} | 模型: {self.model} | "
-            f"Base URL: {settings.LLM_BASE_URL} | API Key: {settings.LLM_API_KEY[:8]}***"
+            f"Base URL: {actual_url} | API Key: {actual_key[:8]}***"
         )
 
     def _supports_json_mode(self) -> bool:
@@ -125,5 +136,43 @@ class LLMService:
             raise
 
 
-# 全局实例
+# 全局实例（使用 .env 默认配置，作为回退）
 llm_service = LLMService()
+
+
+async def get_llm_for_user(user_id, db) -> LLMService:
+    """获取用户专属的 LLM 服务实例
+    
+    优先使用用户激活的 API Key 配置，无配置时回退到全局 llm_service。
+    
+    Args:
+        user_id: 用户 UUID
+        db: AsyncSession 数据库会话
+    
+    Returns:
+        LLMService 实例
+    """
+    from sqlalchemy import select
+    from app.models.db import DBUserApiKey
+
+    result = await db.execute(
+        select(DBUserApiKey)
+        .where(DBUserApiKey.user_id == user_id, DBUserApiKey.is_active == True)
+        .limit(1)
+    )
+    active_key = result.scalar_one_or_none()
+
+    if active_key:
+        logger.info(
+            f"使用用户自定义 LLM 配置 | 供应商: {active_key.provider_name} | "
+            f"模型: {active_key.model_name}"
+        )
+        return LLMService(
+            api_key=active_key.api_key,
+            base_url=active_key.base_url,
+            model=active_key.model_name,
+            provider=active_key.provider,
+        )
+
+    return llm_service
+

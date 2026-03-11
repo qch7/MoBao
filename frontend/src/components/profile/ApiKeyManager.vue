@@ -1,0 +1,766 @@
+<template>
+  <section class="card anim-1">
+    <div class="card-title">
+      <span class="icon-seal">钥</span>
+      模型配置
+      <div class="card-title-actions">
+        <button class="btn btn-primary btn-sm" @click="openCreateModal">
+          新增配置
+        </button>
+      </div>
+    </div>
+
+    <!-- 空状态 -->
+    <div v-if="!loading && apiKeys.length === 0" class="empty-state">
+      <p class="empty-text">尚未配置任何 API Key</p>
+      <p class="empty-hint">添加大模型供应商的 API Key 以使用自定义模型配置</p>
+      <p class="empty-hint">未配置时将使用系统默认模型</p>
+    </div>
+
+    <!-- API Key 列表 -->
+    <div v-else class="key-list">
+      <div
+        v-for="key in apiKeys" :key="key.id"
+        class="key-card" :class="{ active: key.is_active }"
+      >
+        <div class="key-card-header">
+          <div class="provider-badge" :class="key.provider">
+            {{ providerIcon(key.provider) }}
+          </div>
+          <div class="key-info">
+            <span class="key-provider-name">{{ key.provider_name }}</span>
+            <span class="key-model">{{ key.model_name }}</span>
+          </div>
+          <span v-if="key.is_active" class="active-badge">当前使用</span>
+        </div>
+
+        <div class="key-card-body">
+          <div class="key-detail">
+            <span class="key-label">API Key</span>
+            <code class="key-value">{{ key.api_key_masked }}</code>
+          </div>
+          <div class="key-detail">
+            <span class="key-label">Base URL</span>
+            <code class="key-value url">{{ key.base_url }}</code>
+          </div>
+        </div>
+
+        <div class="key-card-actions">
+          <button
+            v-if="!key.is_active"
+            class="btn btn-ghost btn-sm"
+            @click="handleActivate(key)"
+          >
+            设为使用
+          </button>
+          <button class="btn btn-ghost btn-sm" @click="openEditModal(key)">
+            编辑
+          </button>
+          <button class="btn btn-danger-ghost btn-sm" @click="handleDelete(key)">
+            删除
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 新增 / 编辑弹窗 -->
+    <teleport to="body">
+      <div v-if="showModal" class="modal-mask" @click.self="showModal = false">
+        <div class="modal-container">
+          <div class="modal-header">
+            <span class="icon-seal">{{ modalMode === 'create' ? '增' : '编' }}</span>
+            {{ modalMode === 'create' ? '新增模型配置' : '编辑模型配置' }}
+          </div>
+
+          <div class="modal-body">
+            <!-- 供应商选择 -->
+            <div class="form-group">
+              <label class="form-label">供应商</label>
+              <div class="provider-selector">
+                <button
+                  v-for="p in presets" :key="p.provider"
+                  class="provider-option"
+                  :class="{ selected: form.provider === p.provider }"
+                  @click="selectPreset(p)"
+                >
+                  <span class="provider-option-icon">{{ p.icon }}</span>
+                  {{ p.name }}
+                </button>
+              </div>
+            </div>
+
+            <!-- 自定义供应商名 -->
+            <div v-if="form.provider === 'other'" class="form-group">
+              <label class="form-label">供应商名称</label>
+              <input
+                v-model="form.provider_name"
+                class="form-input"
+                placeholder="例如：Anthropic Claude"
+              />
+            </div>
+
+            <!-- API Key -->
+            <div class="form-group">
+              <label class="form-label">API Key</label>
+              <div class="input-with-toggle">
+                <input
+                  v-model="form.api_key"
+                  :type="showKey ? 'text' : 'password'"
+                  class="form-input"
+                  :placeholder="modalMode === 'edit' ? '留空则不修改' : 'sk-xxxxxxxx'"
+                />
+                <button class="toggle-btn" @click="showKey = !showKey" type="button">
+                  {{ showKey ? '隐藏' : '显示' }}
+                </button>
+              </div>
+            </div>
+
+            <!-- Base URL -->
+            <div class="form-group">
+              <label class="form-label">Base URL</label>
+              <input
+                v-model="form.base_url"
+                class="form-input"
+                placeholder="https://api.example.com/v1"
+              />
+            </div>
+
+            <!-- 模型名称 -->
+            <div class="form-group">
+              <label class="form-label">模型名称</label>
+              <input
+                v-model="form.model_name"
+                class="form-input"
+                placeholder="例如：qwen-plus"
+              />
+              <div v-if="currentPreset?.models" class="model-hints">
+                <span class="hint-label">推荐：</span>
+                <button
+                  v-for="m in currentPreset.models" :key="m"
+                  class="model-hint-tag"
+                  @click="form.model_name = m"
+                  type="button"
+                >
+                  {{ m }}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="modal-footer">
+            <button class="btn btn-ghost" @click="showModal = false">取消</button>
+            <button class="btn btn-primary" :disabled="saving" @click="handleSubmit">
+              {{ saving ? '保存中...' : '保存' }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </teleport>
+  </section>
+</template>
+
+<script setup>
+import { ref, computed, onMounted } from 'vue'
+import { profileApi } from '../../api'
+import { ElMessage, ElMessageBox } from 'element-plus'
+
+// ─── 预设供应商模板 ────────────────────────────────
+const presets = [
+  {
+    provider: 'qianwen',
+    name: '通义千问',
+    icon: '千',
+    base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    models: ['qwen-plus', 'qwen-turbo', 'qwen-max'],
+    default_model: 'qwen-plus',
+  },
+  {
+    provider: 'zhipu',
+    name: '智谱GLM',
+    icon: '智',
+    base_url: 'https://open.bigmodel.cn/api/paas/v4/',
+    models: ['glm-4.7', 'glm-4-air', 'glm-4.6'],
+    default_model: 'glm-4.7',
+  },
+  {
+    provider: 'deepseek',
+    name: 'DeepSeek',
+    icon: 'D',
+    base_url: 'https://api.deepseek.com',
+    models: ['deepseek-chat', 'deepseek-reasoner'],
+    default_model: 'deepseek-chat',
+  },
+  {
+    provider: 'openai',
+    name: 'OpenAI',
+    icon: 'O',
+    base_url: 'https://api.openai.com/v1',
+    models: ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo'],
+    default_model: 'gpt-4o-mini',
+  },
+  {
+    provider: 'other',
+    name: '自定义',
+    icon: '…',
+    base_url: '',
+    models: [],
+    default_model: '',
+  },
+]
+
+// ─── 数据 ────────────────────────────────────────
+const apiKeys = ref([])
+const loading = ref(false)
+const saving = ref(false)
+const showModal = ref(false)
+const showKey = ref(false)
+const modalMode = ref('create')
+const editingId = ref(null)
+const form = ref({
+  provider: 'qianwen',
+  provider_name: '通义千问',
+  api_key: '',
+  base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+  model_name: 'qwen-plus',
+})
+
+const currentPreset = computed(() =>
+  presets.find(p => p.provider === form.value.provider)
+)
+
+// ─── 供应商图标 ──────────────────────────────────
+function providerIcon(provider) {
+  const map = { qianwen: '千', deepseek: 'D', openai: 'O' , zhipu: '智'}
+  return map[provider] || '…'
+}
+
+// ─── 生命周期 ───────────────────────────────────
+onMounted(() => loadApiKeys())
+
+// ─── 加载数据 ───────────────────────────────────
+async function loadApiKeys() {
+  loading.value = true
+  try {
+    const { data } = await profileApi.getApiKeys()
+    apiKeys.value = data
+  } catch (e) {
+    console.error('加载 API Key 列表失败:', e)
+  } finally {
+    loading.value = false
+  }
+}
+
+// ─── 弹窗操作 ───────────────────────────────────
+function openCreateModal() {
+  modalMode.value = 'create'
+  editingId.value = null
+  showKey.value = false
+  form.value = {
+    provider: 'qianwen',
+    provider_name: '通义千问',
+    api_key: '',
+    base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    model_name: 'qwen-plus',
+  }
+  showModal.value = true
+}
+
+function openEditModal(key) {
+  modalMode.value = 'edit'
+  editingId.value = key.id
+  showKey.value = false
+  form.value = {
+    provider: key.provider,
+    provider_name: key.provider_name,
+    api_key: '',
+    base_url: key.base_url,
+    model_name: key.model_name,
+  }
+  showModal.value = true
+}
+
+function selectPreset(preset) {
+  form.value.provider = preset.provider
+  form.value.provider_name = preset.name
+  form.value.base_url = preset.base_url
+  form.value.model_name = preset.default_model
+}
+
+// ─── 提交表单 ───────────────────────────────────
+async function handleSubmit() {
+  if (!form.value.api_key && modalMode.value === 'create') {
+    ElMessage.warning('请输入 API Key')
+    return
+  }
+  if (!form.value.base_url) {
+    ElMessage.warning('请输入 Base URL')
+    return
+  }
+  if (!form.value.model_name) {
+    ElMessage.warning('请输入模型名称')
+    return
+  }
+
+  saving.value = true
+  try {
+    if (modalMode.value === 'create') {
+      await profileApi.createApiKey({
+        provider: form.value.provider,
+        provider_name: form.value.provider_name,
+        api_key: form.value.api_key,
+        base_url: form.value.base_url,
+        model_name: form.value.model_name,
+        is_active: apiKeys.value.length === 0,
+      })
+      ElMessage.success('配置创建成功')
+    } else {
+      const payload = {
+        provider: form.value.provider,
+        provider_name: form.value.provider_name,
+        base_url: form.value.base_url,
+        model_name: form.value.model_name,
+      }
+      if (form.value.api_key) {
+        payload.api_key = form.value.api_key
+      }
+      await profileApi.updateApiKey(editingId.value, payload)
+      ElMessage.success('配置已更新')
+    }
+    showModal.value = false
+    await loadApiKeys()
+  } catch (e) {
+    ElMessage.error('操作失败: ' + (e.response?.data?.detail || e.message))
+  } finally {
+    saving.value = false
+  }
+}
+
+// ─── 激活配置 ───────────────────────────────────
+async function handleActivate(key) {
+  try {
+    await profileApi.activateApiKey(key.id)
+    await loadApiKeys()
+    ElMessage.success(`已切换到 ${key.provider_name}`)
+  } catch (e) {
+    ElMessage.error('切换失败: ' + (e.response?.data?.detail || e.message))
+  }
+}
+
+// ─── 删除配置 ───────────────────────────────────
+async function handleDelete(key) {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除「${key.provider_name}」配置吗？此操作不可撤销。`,
+      '删除确认',
+      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' }
+    )
+    await profileApi.deleteApiKey(key.id)
+    await loadApiKeys()
+    ElMessage.success('配置已删除')
+  } catch (e) {
+    if (e !== 'cancel') {
+      ElMessage.error('删除失败: ' + (e.response?.data?.detail || e.message))
+    }
+  }
+}
+</script>
+
+<style scoped>
+/* ===== 卡片（复用 ProfileView 风格） ===== */
+.card {
+  background: var(--bg-card);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg, 16px);
+  padding: 28px 32px;
+  transition: var(--transition);
+  position: relative;
+  margin-bottom: 24px;
+}
+
+.card::before {
+  content: '';
+  position: absolute;
+  top: 0; left: 24px; right: 24px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--amber), transparent);
+  opacity: 0;
+  transition: opacity 0.4s ease;
+}
+
+.card:hover { border-color: var(--border-strong); box-shadow: var(--shadow-md); }
+.card:hover::before { opacity: 0.6; }
+
+.card-title {
+  display: flex; align-items: center; gap: 10px;
+  font-family: var(--font-display);
+  font-size: 16px; font-weight: 700;
+  letter-spacing: 2px; margin-bottom: 20px;
+  color: var(--ink-black);
+}
+
+.card-title .icon-seal {
+  width: 24px; height: 24px;
+  border: 2px solid var(--cinnabar); border-radius: 3px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 11px; color: var(--cinnabar);
+  font-weight: 700; transform: rotate(-3deg);
+}
+
+.card-title-actions { margin-left: auto; }
+
+/* ===== 空状态 ===== */
+.empty-state {
+  text-align: center; padding: 40px 20px;
+}
+
+.empty-icon { font-size: 48px; margin-bottom: 12px; }
+
+.empty-text {
+  font-family: var(--font-display);
+  font-size: 16px; font-weight: 700;
+  letter-spacing: 2px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.empty-hint {
+  font-size: 13px; color: var(--text-muted);
+  letter-spacing: 1px; line-height: 1.6;
+}
+
+/* ===== Key 卡片列表 ===== */
+.key-list {
+  display: flex; flex-direction: column; gap: 16px;
+}
+
+.key-card {
+  border: 1.5px solid var(--border-color);
+  border-radius: var(--radius-md, 12px);
+  padding: 20px 24px;
+  transition: all 0.3s ease;
+  position: relative;
+}
+
+.key-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: 0 2px 12px rgba(0,0,0,0.06);
+}
+
+.key-card.active {
+  border-color: var(--cinnabar);
+  background: linear-gradient(135deg, rgba(191,72,46,0.03), rgba(191,72,46,0.01));
+}
+
+.key-card.active::after {
+  content: '';
+  position: absolute; top: 0; left: 24px; right: 24px;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, var(--cinnabar), transparent);
+  border-radius: 2px;
+}
+
+.key-card-header {
+  display: flex; align-items: center; gap: 12px;
+  margin-bottom: 14px;
+}
+
+.provider-badge {
+  width: 36px; height: 36px;
+  border-radius: 8px;
+  display: flex; align-items: center; justify-content: center;
+  font-family: var(--font-display);
+  font-weight: 900; font-size: 16px;
+  color: #fff; flex-shrink: 0;
+}
+
+.provider-badge.qianwen { background: linear-gradient(135deg, #6366f1, #8b5cf6); }
+.provider-badge.deepseek { background: linear-gradient(135deg, #0ea5e9, #06b6d4); }
+.provider-badge.openai { background: linear-gradient(135deg, #10b981, #059669); }
+.provider-badge.other { background: linear-gradient(135deg, #8b8b8b, #6b6b6b); }
+
+.key-info {
+  display: flex; flex-direction: column; gap: 2px;
+}
+
+.key-provider-name {
+  font-family: var(--font-display);
+  font-size: 15px; font-weight: 700;
+  letter-spacing: 1px;
+}
+
+.key-model {
+  font-size: 12px; color: var(--text-muted);
+  font-family: 'SF Mono', 'Cascadia Code', monospace;
+}
+
+.active-badge {
+  margin-left: auto;
+  padding: 3px 10px;
+  background: var(--cinnabar);
+  color: #fff;
+  border-radius: 20px;
+  font-size: 11px; font-weight: 700;
+  letter-spacing: 1px;
+}
+
+.key-card-body {
+  display: flex; flex-direction: column; gap: 8px;
+  margin-bottom: 14px;
+}
+
+.key-detail {
+  display: flex; align-items: center; gap: 8px;
+}
+
+.key-label {
+  font-size: 12px; color: var(--text-muted);
+  min-width: 60px; letter-spacing: 1px;
+}
+
+.key-value {
+  font-size: 13px;
+  font-family: 'SF Mono', 'Cascadia Code', monospace;
+  background: var(--bg-body);
+  padding: 2px 8px;
+  border-radius: 4px;
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+}
+
+.key-value.url {
+  font-size: 12px;
+  max-width: 400px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.key-card-actions {
+  display: flex; gap: 8px;
+  border-top: 1px solid var(--border-color);
+  padding-top: 12px;
+}
+
+/* ===== 按钮 ===== */
+.btn {
+  border: none; padding: 8px 24px;
+  border-radius: var(--radius-sm, 6px);
+  font-family: var(--font-body);
+  font-weight: 700; font-size: 13px;
+  cursor: pointer; transition: var(--transition);
+  letter-spacing: 2px;
+}
+
+.btn-primary { background: var(--cinnabar); color: #fff; }
+.btn-primary:hover:not(:disabled) {
+  background: var(--cinnabar-light);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 16px var(--cinnabar-glow);
+}
+.btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.btn-ghost {
+  background: transparent;
+  border: 1.5px solid var(--border-strong);
+  color: var(--text-primary);
+}
+.btn-ghost:hover {
+  border-color: var(--indigo);
+  color: var(--indigo);
+  background: var(--indigo-glow);
+}
+
+.btn-danger-ghost {
+  background: transparent;
+  border: 1.5px solid var(--border-strong);
+  color: var(--text-muted);
+}
+.btn-danger-ghost:hover {
+  border-color: #ef4444;
+  color: #ef4444;
+  background: rgba(239,68,68,0.05);
+}
+
+.btn-sm { padding: 4px 14px; font-size: 11px; letter-spacing: 1px; }
+
+/* ===== 弹窗 ===== */
+.modal-mask {
+  position: fixed; inset: 0;
+  background: rgba(0,0,0,0.45);
+  display: flex; align-items: center; justify-content: center;
+  z-index: 2000;
+  animation: fadeIn 0.2s ease;
+}
+
+.modal-container {
+  background: var(--bg-card, #fff);
+  border-radius: var(--radius-lg, 16px);
+  width: 520px; max-width: 90vw;
+  max-height: 85vh; overflow-y: auto;
+  box-shadow: 0 24px 64px rgba(0,0,0,0.2);
+  border: 1px solid var(--border-color);
+  animation: slideUp 0.3s ease;
+}
+
+.modal-header {
+  display: flex; align-items: center; gap: 10px;
+  padding: 24px 28px 0;
+  font-family: var(--font-display);
+  font-size: 18px; font-weight: 700;
+  letter-spacing: 2px;
+}
+
+.modal-header .icon-seal {
+  width: 28px; height: 28px;
+  border: 2px solid var(--cinnabar); border-radius: 4px;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 13px; color: var(--cinnabar);
+  font-weight: 700; transform: rotate(-3deg);
+}
+
+.modal-body { padding: 20px 28px; }
+.modal-footer {
+  padding: 16px 28px 24px;
+  display: flex; justify-content: flex-end; gap: 12px;
+}
+
+/* ===== 表单 ===== */
+.form-group { margin-bottom: 18px; }
+
+.form-label {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 13px; font-weight: 700;
+  letter-spacing: 2px;
+  margin-bottom: 8px; color: var(--ink-black);
+}
+
+.form-input {
+  width: 100%; box-sizing: border-box;
+  padding: 10px 14px;
+  border: 1.5px solid var(--border-color);
+  border-radius: var(--radius-sm, 6px);
+  font-family: 'SF Mono', 'Cascadia Code', monospace;
+  font-size: 14px;
+  background: var(--bg-body);
+  color: var(--text-primary);
+  transition: border-color 0.3s ease;
+}
+
+.form-input:focus {
+  outline: none;
+  border-color: var(--cinnabar);
+  box-shadow: 0 0 0 3px var(--cinnabar-glow);
+}
+
+.input-with-toggle {
+  position: relative;
+}
+
+.input-with-toggle .form-input {
+  padding-right: 60px;
+}
+
+.toggle-btn {
+  position: absolute; right: 8px; top: 50%;
+  transform: translateY(-50%);
+  background: none; border: none;
+  font-size: 12px; color: var(--text-muted);
+  cursor: pointer; letter-spacing: 1px;
+  font-weight: 600;
+}
+
+.toggle-btn:hover { color: var(--cinnabar); }
+
+/* ===== 供应商选择器 ===== */
+.provider-selector {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.provider-option {
+  display: flex; flex-direction: column;
+  align-items: center; gap: 6px;
+  padding: 12px 8px;
+  border: 1.5px solid var(--border-color);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg-body);
+  cursor: pointer; transition: all 0.3s ease;
+  font-size: 12px; font-weight: 600;
+  letter-spacing: 1px;
+  color: var(--text-muted);
+}
+
+.provider-option:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.provider-option.selected {
+  border-color: var(--cinnabar);
+  color: var(--cinnabar);
+  background: rgba(191,72,46,0.04);
+}
+
+.provider-option-icon {
+  width: 32px; height: 32px;
+  border-radius: 6px;
+  display: flex; align-items: center; justify-content: center;
+  font-family: var(--font-display);
+  font-weight: 900; font-size: 16px;
+  background: var(--border-color); color: var(--text-muted);
+  transition: all 0.3s ease;
+}
+
+.provider-option.selected .provider-option-icon {
+  background: var(--cinnabar); color: #fff;
+}
+
+/* ===== 模型推荐 ===== */
+.model-hints {
+  display: flex; align-items: center; gap: 6px;
+  margin-top: 8px; flex-wrap: wrap;
+}
+
+.hint-label {
+  font-size: 12px; color: var(--text-muted);
+  letter-spacing: 1px;
+}
+
+.model-hint-tag {
+  padding: 2px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: 20px;
+  font-size: 12px;
+  font-family: 'SF Mono', 'Cascadia Code', monospace;
+  background: var(--bg-body);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.model-hint-tag:hover {
+  border-color: var(--cinnabar);
+  color: var(--cinnabar);
+  background: rgba(191,72,46,0.04);
+}
+
+/* ===== 动画 ===== */
+@keyframes fadeIn {
+  from { opacity: 0; } to { opacity: 1; }
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(20px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(24px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.anim-1 { animation: fadeInUp 0.6s 0.05s ease both; }
+</style>

@@ -8,6 +8,8 @@
 -- ⚠️ 危险操作：删除所有表（按依赖顺序）
 -- 使用前请去掉注释，执行后会清空所有数据！
 -- ========================================
+-- DROP TABLE IF EXISTS user_api_keys CASCADE;
+-- DROP TABLE IF EXISTS teacher_profiles CASCADE;
 -- DROP TABLE IF EXISTS knowledge_chunks CASCADE;
 -- DROP TABLE IF EXISTS knowledge_documents CASCADE;
 -- DROP TABLE IF EXISTS courseware_results CASCADE;
@@ -105,13 +107,43 @@ CREATE TABLE IF NOT EXISTS knowledge_chunks (
     created_at  TIMESTAMPTZ DEFAULT NOW()
 );
 
-ALTER TABLE teacher_profiles DROP COLUMN IF EXISTS school;
-ALTER TABLE teacher_profiles ADD COLUMN IF NOT EXISTS region VARCHAR(100) NOT NULL DEFAULT '';
+-- 7. 教师身份卡表
+CREATE TABLE IF NOT EXISTS teacher_profiles (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id          UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name             VARCHAR(100) NOT NULL DEFAULT '',
+    grade            VARCHAR(50) NOT NULL DEFAULT '',
+    subject          VARCHAR(50) NOT NULL DEFAULT '',
+    gender           VARCHAR(10) NOT NULL DEFAULT '',
+    age              INTEGER,
+    teaching_years   INTEGER,
+    region           VARCHAR(100) NOT NULL DEFAULT '',
+    teaching_styles  JSONB DEFAULT '[]',
+    is_default       BOOLEAN DEFAULT FALSE,
+    created_at       TIMESTAMPTZ DEFAULT NOW(),
+    updated_at       TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 8. 用户 API Key 配置表
+CREATE TABLE IF NOT EXISTS user_api_keys (
+    id               UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id          UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider         VARCHAR(50) NOT NULL DEFAULT '',
+    provider_name    VARCHAR(100) NOT NULL DEFAULT '',
+    api_key          VARCHAR(500) NOT NULL DEFAULT '',
+    base_url         VARCHAR(500) NOT NULL DEFAULT '',
+    model_name       VARCHAR(100) NOT NULL DEFAULT '',
+    is_active        BOOLEAN DEFAULT FALSE,
+    created_at       TIMESTAMPTZ DEFAULT NOW(),
+    updated_at       TIMESTAMPTZ DEFAULT NOW()
+);
 
 
 -- ========================================
 -- 索引
 -- ========================================
+CREATE INDEX IF NOT EXISTS idx_teacher_profiles_user_id ON teacher_profiles(user_id);
+CREATE INDEX IF NOT EXISTS idx_user_api_keys_user_id ON user_api_keys(user_id);
 CREATE INDEX IF NOT EXISTS idx_messages_session_time ON chat_messages(session_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_courseware_session ON courseware_results(session_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_updated ON chat_sessions(updated_at DESC);

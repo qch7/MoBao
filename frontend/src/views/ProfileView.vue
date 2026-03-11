@@ -52,7 +52,12 @@
         <DataOverview :stats="stats" :cardCount="cards.length" />
       </div><!-- end tab: data -->
 
-      <!-- ==================== Tab 3: 账号 ==================== -->
+      <!-- ==================== Tab 3: 模型配置 ==================== -->
+      <div v-show="activeTab === 'apikeys'">
+        <ApiKeyManager />
+      </div><!-- end tab: apikeys -->
+
+      <!-- ==================== Tab 4: 账号 ==================== -->
       <div v-show="activeTab === 'account'">
         <AccountSecurity />
       </div><!-- end tab: account -->
@@ -79,12 +84,14 @@ import TeacherCardModal from '../components/profile/TeacherCardModal.vue'
 import ProfileInfo from '../components/profile/ProfileInfo.vue'
 import DataOverview from '../components/profile/DataOverview.vue'
 import AccountSecurity from '../components/profile/AccountSecurity.vue'
+import ApiKeyManager from '../components/profile/ApiKeyManager.vue'
 
 // ─── Tab 导航 ─────────────────────────────────────
 const activeTab = ref('personal')
 const tabs = [
   { key: 'personal', label: '个性化', icon: '师' },
   { key: 'data',     label: '数据概览', icon: '数' },
+  { key: 'apikeys',  label: '模型配置', icon: '钥' },
   { key: 'account',  label: '账号',   icon: '安' },
 ]
 
