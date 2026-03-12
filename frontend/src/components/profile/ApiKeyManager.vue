@@ -86,6 +86,9 @@
                   {{ p.name }}
                 </button>
               </div>
+              <div v-if="currentPreset?.notes" class="provider-notes">
+                💡 {{ currentPreset.notes }}
+              </div>
             </div>
 
             <!-- 自定义供应商名 -->
@@ -100,7 +103,17 @@
 
             <!-- API Key -->
             <div class="form-group">
-              <label class="form-label">API Key</label>
+              <div class="form-label-row">
+                <label class="form-label">API Key</label>
+                <a
+                  v-if="currentPreset?.website"
+                  :href="currentPreset.website"
+                  target="_blank"
+                  class="provider-link"
+                >
+                  去官网获取 <span class="icon-link">↗</span>
+                </a>
+              </div>
               <div class="input-with-toggle">
                 <input
                   v-model="form.api_key"
@@ -162,51 +175,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { profileApi } from '../../api'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { icons } from '../../icons/extracted'
-
-// ─── 预设供应商模板 ────────────────────────────────
-const presets = [
-  {
-    provider: 'qianwen',
-    name: '通义千问',
-    icon: icons.qwen,
-    base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    models: ['qwen-plus', 'qwen-turbo', 'qwen-max'],
-    default_model: 'qwen-plus',
-  },
-  {
-    provider: 'zhipu',
-    name: '智谱GLM',
-    icon: icons.zhipu,
-    base_url: 'https://open.bigmodel.cn/api/paas/v4/',
-    models: ['glm-4.7', 'glm-4-air', 'glm-4.6'],
-    default_model: 'glm-4.7',
-  },
-  {
-    provider: 'deepseek',
-    name: 'DeepSeek',
-    icon: icons.deepseek,
-    base_url: 'https://api.deepseek.com',
-    models: ['deepseek-chat', 'deepseek-reasoner'],
-    default_model: 'deepseek-chat',
-  },
-  {
-    provider: 'openai',
-    name: 'OpenAI',
-    icon: icons.openai,
-    base_url: 'https://api.openai.com/v1',
-    models: ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo'],
-    default_model: 'gpt-4o-mini',
-  },
-  {
-    provider: 'other',
-    name: '自定义',
-    icon: '…',
-    base_url: '',
-    models: [],
-    default_model: '',
-  },
-]
+import { llmProviderPresets as presets } from '../../config/llmProviders'
 
 // ─── 数据 ────────────────────────────────────────
 const apiKeys = ref([])
@@ -230,8 +199,8 @@ const currentPreset = computed(() =>
 
 // ─── 供应商图标 ──────────────────────────────────
 function providerIcon(provider) {
-  const map = { qianwen: icons.qwen, deepseek: icons.deepseek, openai: icons.openai, zhipu: icons.zhipu }
-  return map[provider] || '…'
+  const preset = presets.find(p => p.provider === provider)
+  return preset?.icon || '…'
 }
 
 // ─── 生命周期 ───────────────────────────────────
@@ -637,6 +606,38 @@ async function handleDelete(key) {
   margin-bottom: 8px; color: var(--ink-black);
 }
 
+.form-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.form-label-row .form-label {
+  margin-bottom: 0;
+}
+
+.provider-link {
+  font-size: 12px;
+  color: var(--cinnabar);
+  text-decoration: none;
+  font-family: var(--font-body);
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  transition: opacity 0.2s ease;
+}
+
+.provider-link:hover {
+  opacity: 0.8;
+}
+
+.icon-link {
+  font-size: 10px;
+  font-family: 'SF Mono', 'Cascadia Code', monospace;
+}
+
 .form-input {
   width: 100%; box-sizing: border-box;
   padding: 10px 14px;
@@ -718,6 +719,17 @@ async function handleDelete(key) {
 
 .provider-option.selected .provider-option-icon {
   border-color: var(--cinnabar);
+}
+
+.provider-notes {
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+  background: var(--bg-body);
+  padding: 6px 10px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px dashed var(--border-color);
+  letter-spacing: 1px;
 }
 
 /* ===== 模型推荐 ===== */
