@@ -24,8 +24,7 @@
         class="key-card" :class="{ active: key.is_active }"
       >
         <div class="key-card-header">
-          <div class="provider-badge" :class="key.provider">
-            {{ providerIcon(key.provider) }}
+          <div class="provider-badge" :class="key.provider" v-html="providerIcon(key.provider)">
           </div>
           <div class="key-info">
             <span class="key-provider-name">{{ key.provider_name }}</span>
@@ -83,7 +82,7 @@
                   :class="{ selected: form.provider === p.provider }"
                   @click="selectPreset(p)"
                 >
-                  <span class="provider-option-icon">{{ p.icon }}</span>
+                  <span class="provider-option-icon" v-html="p.icon"></span>
                   {{ p.name }}
                 </button>
               </div>
@@ -163,13 +162,14 @@
 import { ref, computed, onMounted } from 'vue'
 import { profileApi } from '../../api'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { icons } from '../../icons/extracted'
 
 // ─── 预设供应商模板 ────────────────────────────────
 const presets = [
   {
     provider: 'qianwen',
     name: '通义千问',
-    icon: '千',
+    icon: icons.qwen,
     base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     models: ['qwen-plus', 'qwen-turbo', 'qwen-max'],
     default_model: 'qwen-plus',
@@ -177,7 +177,7 @@ const presets = [
   {
     provider: 'zhipu',
     name: '智谱GLM',
-    icon: '智',
+    icon: icons.zhipu,
     base_url: 'https://open.bigmodel.cn/api/paas/v4/',
     models: ['glm-4.7', 'glm-4-air', 'glm-4.6'],
     default_model: 'glm-4.7',
@@ -185,7 +185,7 @@ const presets = [
   {
     provider: 'deepseek',
     name: 'DeepSeek',
-    icon: 'D',
+    icon: icons.deepseek,
     base_url: 'https://api.deepseek.com',
     models: ['deepseek-chat', 'deepseek-reasoner'],
     default_model: 'deepseek-chat',
@@ -193,7 +193,7 @@ const presets = [
   {
     provider: 'openai',
     name: 'OpenAI',
-    icon: 'O',
+    icon: icons.openai,
     base_url: 'https://api.openai.com/v1',
     models: ['gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo'],
     default_model: 'gpt-4o-mini',
@@ -230,7 +230,7 @@ const currentPreset = computed(() =>
 
 // ─── 供应商图标 ──────────────────────────────────
 function providerIcon(provider) {
-  const map = { qianwen: '千', deepseek: 'D', openai: 'O' , zhipu: '智'}
+  const map = { qianwen: icons.qwen, deepseek: icons.deepseek, openai: icons.openai, zhipu: icons.zhipu }
   return map[provider] || '…'
 }
 
@@ -470,14 +470,15 @@ async function handleDelete(key) {
   border-radius: 8px;
   display: flex; align-items: center; justify-content: center;
   font-family: var(--font-display);
-  font-weight: 900; font-size: 16px;
-  color: #fff; flex-shrink: 0;
+  font-weight: 900; font-size: 22px;
+  color: var(--text-primary); flex-shrink: 0;
+  background: var(--bg-body);
+  border: 1px solid var(--border-color);
 }
 
-.provider-badge.qianwen { background: linear-gradient(135deg, #6366f1, #8b5cf6); }
-.provider-badge.deepseek { background: linear-gradient(135deg, #0ea5e9, #06b6d4); }
-.provider-badge.openai { background: linear-gradient(135deg, #10b981, #059669); }
-.provider-badge.other { background: linear-gradient(135deg, #8b8b8b, #6b6b6b); }
+.provider-badge.other {
+  font-size: 16px;
+}
 
 .key-info {
   display: flex; flex-direction: column; gap: 2px;
@@ -594,7 +595,7 @@ async function handleDelete(key) {
 }
 
 .modal-container {
-  background: var(--bg-card, #fff);
+  background: #f7f3ed; /* Completely opaque background */
   border-radius: var(--radius-lg, 16px);
   width: 520px; max-width: 90vw;
   max-height: 85vh; overflow-y: auto;
@@ -709,13 +710,14 @@ async function handleDelete(key) {
   border-radius: 6px;
   display: flex; align-items: center; justify-content: center;
   font-family: var(--font-display);
-  font-weight: 900; font-size: 16px;
-  background: var(--border-color); color: var(--text-muted);
+  font-weight: 900; font-size: 20px;
+  background: var(--bg-body); color: var(--text-primary);
+  border: 1px solid var(--border-color);
   transition: all 0.3s ease;
 }
 
 .provider-option.selected .provider-option-icon {
-  background: var(--cinnabar); color: #fff;
+  border-color: var(--cinnabar);
 }
 
 /* ===== 模型推荐 ===== */
