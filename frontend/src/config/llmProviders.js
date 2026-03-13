@@ -1,5 +1,12 @@
 import { icons } from '../icons/extracted'
 
+export const llmConfigTypes = [
+  { id: 'default', name: '默认配置', desc: '全局默认文本模型。别的板块没有配置时激活。' },
+  { id: 'interviewer', name: '访谈 Agent', desc: '负责澄清教学意图、需求收集对话。' },
+  { id: 'supervisor', name: '主管 Agent', desc: '负责流程决策、处理流转与路由分发。' },
+  { id: 'architect', name: '架构师 Agent', desc: '负责结构化大纲生成与整体内容规划。' },
+]
+
 export const llmProviderPresets = [
   {
     provider: 'qianwen',
@@ -8,7 +15,7 @@ export const llmProviderPresets = [
     base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     models: ['qwen-plus', 'qwen-turbo', 'qwen-max'],
     default_model: 'qwen-plus',
-    website: 'https://dashscope.console.aliyun.com/',
+    website: 'https://bailian.console.aliyun.com/',
     notes: '例如: 公司专用账号',
   },
   {

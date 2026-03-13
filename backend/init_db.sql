@@ -133,10 +133,15 @@ CREATE TABLE IF NOT EXISTS user_api_keys (
     api_key          VARCHAR(500) NOT NULL DEFAULT '',
     base_url         VARCHAR(500) NOT NULL DEFAULT '',
     model_name       VARCHAR(100) NOT NULL DEFAULT '',
+    config_type      VARCHAR(50) NOT NULL DEFAULT 'default',
+    notes            VARCHAR(500) NOT NULL DEFAULT '',
     is_active        BOOLEAN DEFAULT FALSE,
     created_at       TIMESTAMPTZ DEFAULT NOW(),
     updated_at       TIMESTAMPTZ DEFAULT NOW()
 );
+
+ALTER TABLE user_api_keys ADD COLUMN IF NOT EXISTS config_type VARCHAR(50) NOT NULL DEFAULT 'default';
+ALTER TABLE user_api_keys ADD COLUMN IF NOT EXISTS notes VARCHAR(500) NOT NULL DEFAULT '';
 
 
 -- ========================================

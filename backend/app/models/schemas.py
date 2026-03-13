@@ -230,10 +230,13 @@ class ApiKeyCreate(BaseModel):
     model_config = {"protected_namespaces": ()}
     provider: str          # qianwen / deepseek / openai / other
     provider_name: str     # 显示名称
-    api_key: str
+    api_key: str = ""
     base_url: str
     model_name: str
+    config_type: str = "default"  # default, interviewer, supervisor, architect, rag_agent
+    notes: str = ""
     is_active: bool = False
+    import_from_id: Optional[str] = None
 
 
 class ApiKeyUpdate(BaseModel):
@@ -244,6 +247,8 @@ class ApiKeyUpdate(BaseModel):
     api_key: Optional[str] = None   # None 表示不修改
     base_url: str
     model_name: str
+    config_type: Optional[str] = None
+    notes: Optional[str] = None
 
 
 class ApiKeyResponse(BaseModel):
@@ -255,6 +260,8 @@ class ApiKeyResponse(BaseModel):
     api_key_masked: str       # 脱敏后的 key
     base_url: str
     model_name: str
+    config_type: str
+    notes: str
     is_active: bool
     created_at: datetime
     updated_at: datetime

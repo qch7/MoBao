@@ -10,17 +10,33 @@
       </div>
     </div>
 
+    <!-- 配置板块 Tab 导航 -->
+    <div class="config-tabs">
+      <button
+        v-for="ctype in configTypes" :key="ctype.id"
+        class="config-tab" :class="{ active: activeConfigType === ctype.id }"
+        @click="activeConfigType = ctype.id"
+      >
+        {{ ctype.name }}
+      </button>
+    </div>
+
+    <div class="config-desc" v-if="currentConfigTypeData">
+      <span class="icon-seal">注</span>
+      {{ currentConfigTypeData.desc }}
+    </div>
+
     <!-- 空状态 -->
-    <div v-if="!loading && apiKeys.length === 0" class="empty-state">
-      <p class="empty-text">尚未配置任何 API Key</p>
-      <p class="empty-hint">添加大模型供应商的 API Key 以使用自定义模型配置</p>
-      <p class="empty-hint">未配置时将使用系统默认模型</p>
+    <div v-if="!loading && currentApiKeys.length === 0" class="empty-state">
+      <p class="empty-text">该板块尚未配置任何 API Key</p>
+      <p class="empty-hint">添加大模型供应商的 API Key 以在该场景下使用自定义模型配置</p>
+      <p class="empty-hint">未配置时将自动回退使用默认配置</p>
     </div>
 
     <!-- API Key 列表 -->
     <div v-else class="key-list">
       <div
-        v-for="key in apiKeys" :key="key.id"
+        v-for="key in currentApiKeys" :key="key.id"
         class="key-card" :class="{ active: key.is_active }"
       >
         <div class="key-card-header">
@@ -34,6 +50,10 @@
         </div>
 
         <div class="key-card-body">
+          <div class="key-detail" v-if="key.notes">
+            <span class="key-label">备注</span>
+            <span class="key-value text-muted">{{ key.notes }}</span>
+          </div>
           <div class="key-detail">
             <span class="key-label">API Key</span>
             <code class="key-value">{{ key.api_key_masked }}</code>
@@ -41,6 +61,12 @@
           <div class="key-detail">
             <span class="key-label">Base URL</span>
             <code class="key-value url">{{ key.base_url }}</code>
+          </div>
+          <div class="key-detail" v-if="getWebsite(key.provider)">
+            <span class="key-label">官网链接</span>
+            <a :href="getWebsite(key.provider)" target="_blank" class="key-value link">
+              前往 <span class="icon-link">↗</span>
+            </a>
           </div>
         </div>
 
@@ -72,6 +98,23 @@
           </div>
 
           <div class="modal-body">
+            <!-- 从默认配置导入 -->
+            <div v-if="modalMode === 'create' && activeConfigType !== 'default' && defaultApiKeys.length > 0" class="form-group">
+              <label class="form-label">从默认配置快速导入</label>
+              <div class="import-actions">
+                <button
+                  v-for="dk in defaultApiKeys" :key="dk.id"
+                  class="btn btn-ghost btn-sm import-btn"
+                  @click="importFromDefault(dk)"
+                  type="button"
+                >
+                  <span class="provider-option-icon" v-html="providerIcon(dk.provider)"></span>
+                  {{ dk.provider_name }} <span class="import-btn-model">({{ dk.model_name }})</span>
+                  <span v-if="dk.is_active" class="active-tag-sm">当前使用</span>
+                </button>
+              </div>
+            </div>
+
             <!-- 供应商选择 -->
             <div class="form-group">
               <label class="form-label">供应商</label>
@@ -85,9 +128,6 @@
                   <span class="provider-option-icon" v-html="p.icon"></span>
                   {{ p.name }}
                 </button>
-              </div>
-              <div v-if="currentPreset?.notes" class="provider-notes">
-                💡 {{ currentPreset.notes }}
               </div>
             </div>
 
@@ -119,7 +159,7 @@
                   v-model="form.api_key"
                   :type="showKey ? 'text' : 'password'"
                   class="form-input"
-                  :placeholder="modalMode === 'edit' ? '留空则不修改' : 'sk-xxxxxxxx'"
+                  :placeholder="modalMode === 'edit' ? '留空则不修改' : (form.import_from_id ? '已导入 (直接保存,或输入新Key覆盖)' : 'sk-xxxxxxxx')"
                 />
                 <button class="toggle-btn" @click="showKey = !showKey" type="button">
                   {{ showKey ? '隐藏' : '显示' }}
@@ -157,6 +197,16 @@
                 </button>
               </div>
             </div>
+
+            <!-- 备注 -->
+            <div class="form-group">
+              <label class="form-label">备注</label>
+              <input
+                v-model="form.notes"
+                class="form-input"
+                placeholder="例如：公司专用账号"
+              />
+            </div>
           </div>
 
           <div class="modal-footer">
@@ -175,9 +225,42 @@
 import { ref, computed, onMounted } from 'vue'
 import { profileApi } from '../../api'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { llmProviderPresets as presets } from '../../config/llmProviders'
+import { llmProviderPresets as presets, llmConfigTypes as configTypes } from '../../config/llmProviders'
 
 // ─── 数据 ────────────────────────────────────────
+const activeConfigType = ref('default')
+
+const currentConfigTypeData = computed(() =>
+  configTypes.find(t => t.id === activeConfigType.value)
+)
+
+const currentApiKeys = computed(() => {
+  const keys = apiKeys.value.filter(k => k.config_type === activeConfigType.value)
+  return keys.sort((a, b) => {
+    if (a.is_active !== b.is_active) return a.is_active ? -1 : 1
+    return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
+  })
+})
+
+const defaultApiKeys = computed(() => {
+  const keys = apiKeys.value.filter(k => k.config_type === 'default')
+  return keys.sort((a, b) => {
+    if (a.is_active !== b.is_active) return a.is_active ? -1 : 1
+    return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
+  })
+})
+
+function importFromDefault(dk) {
+  form.value.provider = dk.provider
+  form.value.provider_name = dk.provider_name
+  form.value.base_url = dk.base_url
+  form.value.model_name = dk.model_name
+  form.value.notes = dk.notes || ''
+  form.value.import_from_id = dk.id
+  form.value.api_key = ''
+  ElMessage.success(`导入成功: ${dk.provider_name}`)
+}
+
 const apiKeys = ref([])
 const loading = ref(false)
 const saving = ref(false)
@@ -191,16 +274,24 @@ const form = ref({
   api_key: '',
   base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
   model_name: 'qwen-plus',
+  config_type: 'default',
+  notes: '',
+  import_from_id: null,
 })
 
 const currentPreset = computed(() =>
   presets.find(p => p.provider === form.value.provider)
 )
 
-// ─── 供应商图标 ──────────────────────────────────
+// ─── 供应商图标 & 官网 ──────────────────────────────
 function providerIcon(provider) {
   const preset = presets.find(p => p.provider === provider)
   return preset?.icon || '…'
+}
+
+function getWebsite(provider) {
+  const preset = presets.find(p => p.provider === provider)
+  return preset?.website || ''
 }
 
 // ─── 生命周期 ───────────────────────────────────
@@ -230,6 +321,9 @@ function openCreateModal() {
     api_key: '',
     base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     model_name: 'qwen-plus',
+    config_type: activeConfigType.value,
+    notes: '',
+    import_from_id: null,
   }
   showModal.value = true
 }
@@ -244,6 +338,9 @@ function openEditModal(key) {
     api_key: '',
     base_url: key.base_url,
     model_name: key.model_name,
+    config_type: key.config_type,
+    notes: key.notes || '',
+    import_from_id: null,
   }
   showModal.value = true
 }
@@ -253,11 +350,12 @@ function selectPreset(preset) {
   form.value.provider_name = preset.name
   form.value.base_url = preset.base_url
   form.value.model_name = preset.default_model
+  form.value.import_from_id = null
 }
 
 // ─── 提交表单 ───────────────────────────────────
 async function handleSubmit() {
-  if (!form.value.api_key && modalMode.value === 'create') {
+  if (!form.value.api_key && modalMode.value === 'create' && !form.value.import_from_id) {
     ElMessage.warning('请输入 API Key')
     return
   }
@@ -279,7 +377,10 @@ async function handleSubmit() {
         api_key: form.value.api_key,
         base_url: form.value.base_url,
         model_name: form.value.model_name,
-        is_active: apiKeys.value.length === 0,
+        config_type: form.value.config_type,
+        notes: form.value.notes,
+        import_from_id: form.value.import_from_id,
+        is_active: currentApiKeys.value.length === 0,
       })
       ElMessage.success('配置创建成功')
     } else {
@@ -288,6 +389,8 @@ async function handleSubmit() {
         provider_name: form.value.provider_name,
         base_url: form.value.base_url,
         model_name: form.value.model_name,
+        config_type: form.value.config_type,
+        notes: form.value.notes,
       }
       if (form.value.api_key) {
         payload.api_key = form.value.api_key
@@ -377,6 +480,39 @@ async function handleDelete(key) {
 }
 
 .card-title-actions { margin-left: auto; }
+
+/* ===== Tab ===== */
+.config-tabs {
+  display: flex; gap: 8px; margin-bottom: 20px;
+  border-bottom: 1.5px solid var(--border-color);
+  padding-bottom: 8px; overflow-x: auto;
+}
+
+.config-tab {
+  background: none; border: none; padding: 6px 16px;
+  font-family: var(--font-display); font-size: 14px;
+  font-weight: 600; color: var(--text-muted);
+  cursor: pointer; border-radius: 6px;
+  transition: all 0.3s ease; white-space: nowrap;
+}
+
+.config-tab:hover { color: var(--ink-black); background: var(--bg-body); }
+.config-tab.active {
+  color: var(--cinnabar); background: rgba(191,72,46,0.06);
+}
+
+.config-desc {
+  font-size: 12px; color: var(--text-muted);
+  margin-bottom: 20px;
+  display: flex; align-items: center; gap: 6px;
+  padding: 8px 12px;
+  background: var(--bg-body);
+  border-radius: 6px; border: 1px dashed var(--border-color);
+}
+
+.config-desc .icon-seal {
+  width: 16px; height: 16px; font-size: 9px;
+}
 
 /* ===== 空状态 ===== */
 .empty-state {
@@ -504,6 +640,26 @@ async function handleDelete(key) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.key-value.text-muted {
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: var(--text-muted);
+  font-family: var(--font-body);
+}
+
+.key-value.link {
+  text-decoration: none;
+  color: var(--cinnabar);
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-family: var(--font-body);
+}
+.key-value.link:hover {
+  text-decoration: underline;
 }
 
 .key-card-actions {
@@ -777,4 +933,24 @@ async function handleDelete(key) {
 }
 
 .anim-1 { animation: fadeInUp 0.6s 0.05s ease both; }
+
+/* ===== 导入 ===== */
+.import-actions {
+  display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px;
+}
+.import-btn {
+  display: flex; align-items: center; gap: 6px; padding: 6px 12px;
+}
+.import-btn .provider-option-icon {
+  width: 20px; height: 20px; font-size: 14px; border: none; background: transparent;
+}
+.import-btn-model {
+  font-family: 'SF Mono', 'Cascadia Code', monospace;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-weight: normal;
+}
+.active-tag-sm {
+  background: var(--cinnabar); color: #fff; border-radius: 12px; padding: 2px 6px; font-size: 10px; font-weight: 700;
+}
 </style>

@@ -146,6 +146,12 @@ class DBUserApiKey(Base):
     model_name: Mapped[str] = mapped_column(
         String(100), nullable=False, default=""
     )
+    config_type: Mapped[str] = mapped_column(
+        String(50), nullable=False, default="default"
+    )
+    notes: Mapped[str] = mapped_column(
+        String(500), nullable=False, default=""
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow

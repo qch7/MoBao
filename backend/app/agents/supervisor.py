@@ -32,7 +32,8 @@ async def supervisor_node(state: SystemState) -> dict:
     
     parser = PydanticOutputParser(pydantic_object=RouteResponse)
     
-    llm_config = state.get("llm_config", {})
+    llm_configs = state.get("llm_configs", {})
+    llm_config = llm_configs.get("supervisor") or llm_configs.get("default") or {}
     from app.config import settings
     llm = ChatOpenAI(
         temperature=settings.LLM_TEMPERATURE,

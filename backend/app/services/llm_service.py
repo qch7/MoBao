@@ -140,17 +140,10 @@ class LLMService:
 llm_service = LLMService()
 
 
-async def get_llm_for_user(user_id, db) -> LLMService:
-    """获取用户专属的 LLM 服务实例
+async def get_active_llm_configs_for_user(user_id, db) -> Dict[str, Dict[str, str]]:
+    """获取用户所有处于激活状态的 LLM 配置
     
-    优先使用用户激活的 API Key 配置，无配置时回退到全局 llm_service。
-    
-    Args:
-        user_id: 用户 UUID
-        db: AsyncSession 数据库会话
-    
-    Returns:
-        LLMService 实例
+    返回字典格式：{ config_type: { api_key, base_url, model, provider } }
     """
     from sqlalchemy import select
     from app.models.db import DBUserApiKey
@@ -158,21 +151,21 @@ async def get_llm_for_user(user_id, db) -> LLMService:
     result = await db.execute(
         select(DBUserApiKey)
         .where(DBUserApiKey.user_id == user_id, DBUserApiKey.is_active == True)
-        .limit(1)
     )
-    active_key = result.scalar_one_or_none()
+    active_keys = result.scalars().all()
 
-    if active_key:
+    configs = {}
+    for key in active_keys:
+        configs[key.config_type] = {
+            "api_key": key.api_key,
+            "base_url": key.base_url,
+            "model": key.model_name,
+            "provider": key.provider
+        }
         logger.info(
-            f"使用用户自定义 LLM 配置 | 供应商: {active_key.provider_name} | "
-            f"模型: {active_key.model_name}"
-        )
-        return LLMService(
-            api_key=active_key.api_key,
-            base_url=active_key.base_url,
-            model=active_key.model_name,
-            provider=active_key.provider,
+            f"加载用户 LLM 配置 | 类型: {key.config_type} | 供应商: {key.provider_name} | "
+            f"模型: {key.model_name}"
         )
 
-    return llm_service
+    return configs
 
