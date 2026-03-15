@@ -23,7 +23,7 @@ class RouteResponse(BaseModel):
     reasoning: str = Field(description="做出此路由决定的推理过程")
 
 
-async def supervisor_node(state: SystemState, llm: ChatOpenAI) -> dict:
+async def supervisor_node(state: SystemState) -> dict:
     """
     主管 Agent：负责评估当前状态并决定下一步操作
     """
@@ -31,6 +31,16 @@ async def supervisor_node(state: SystemState, llm: ChatOpenAI) -> dict:
     current_input = state.get("current_input", "")
     
     parser = PydanticOutputParser(pydantic_object=RouteResponse)
+    
+    llm_configs = state.get("llm_configs", {})
+    llm_config = llm_configs.get("supervisor") or llm_configs.get("default") or {}
+    from app.config import settings
+    llm = ChatOpenAI(
+        temperature=settings.LLM_TEMPERATURE,
+        model_name=llm_config.get("model", settings.LLM_MODEL),
+        api_key=llm_config.get("api_key", settings.LLM_API_KEY),
+        base_url=llm_config.get("base_url", settings.LLM_BASE_URL),
+    )
     
     prompt = ChatPromptTemplate.from_messages([
         ("system", """你是一个"多模态AI互动式教学智能体"的主管（Supervisor）。

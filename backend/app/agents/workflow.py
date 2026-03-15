@@ -21,22 +21,14 @@ def _build_graph():
     from app.agents.architect import architect_node
     from app.agents.generators import ppt_generator_node, doc_generator_node
 
-    # 初始化 LLM
-    llm = ChatOpenAI(
-        temperature=settings.LLM_TEMPERATURE,
-        model_name=settings.LLM_MODEL,
-        api_key=settings.LLM_API_KEY,
-        base_url=settings.LLM_BASE_URL,
-    )
-
     # 构建 StateGraph
     builder = StateGraph(SystemState)
 
     # 1. 注册节点
-    builder.add_node("supervisor", partial(supervisor_node, llm=llm))
-    builder.add_node("interviewer", partial(interviewer_node, llm=llm))
+    builder.add_node("supervisor", supervisor_node)
+    builder.add_node("interviewer", interviewer_node)
     builder.add_node("rag_agent", rag_agent_node)
-    builder.add_node("architect", partial(architect_node, llm=llm))
+    builder.add_node("architect", architect_node)
     builder.add_node("ppt_generator", ppt_generator_node)
     builder.add_node("doc_generator", doc_generator_node)
 
