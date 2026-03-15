@@ -52,7 +52,7 @@
             :placeholder="mode === 'create' ? '如：北京市' : ''">
         </div>
         <div class="form-group full-width">
-          <label>教学风格（选择或自定义 1-4 项）</label>
+          <label>教学风格</label>
           <div class="style-selector">
             <label
               v-for="s in allStyleOptions"
@@ -66,7 +66,7 @@
             <input
               type="text"
               v-model="customStyleInput"
-              placeholder="输入自定义风格，按回车添加"
+              placeholder="输入自定义风格"
               maxlength="20"
               @keydown.enter.prevent="addCustomStyle"
             >

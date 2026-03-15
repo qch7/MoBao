@@ -15,6 +15,9 @@
         </transition>
       </router-view>
     </main>
+
+    <!-- 左下角用户信息
+    <UserCorner v-if="!isLoginPage" :user="authStore.user" /> -->
   </div>
 </template>
 
@@ -23,6 +26,7 @@ import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from './stores/auth'
 import SideBar from './components/layout/SideBar.vue'
+import UserCorner from './components/layout/UserCorner.vue'
 
 const route = useRoute()
 const router = useRouter()

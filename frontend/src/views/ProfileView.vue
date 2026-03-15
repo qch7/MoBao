@@ -44,7 +44,7 @@
         </section>
 
         <!-- 个人信息编辑 -->
-        <ProfileInfo :profile="profile" @save="handleSaveProfile" />
+        <ProfileInfo :profile="profile" @save="handleSaveProfile" @upload-avatar="handleUploadAvatar" />
       </div><!-- end tab: personal -->
 
       <!-- ==================== Tab 2: 数据概览 ==================== -->
@@ -97,7 +97,7 @@ const tabs = [
 
 // ─── 数据 ───────────────────────────────────────
 const profile = reactive({
-  id: '', username: '', display_name: '', email: '', phone: '', bio: '',
+  id: '', username: '', display_name: '', email: '', phone: '', bio: '', avatar: '',
 })
 const cards = ref([])
 const stats = reactive({
@@ -127,6 +127,7 @@ async function loadProfile() {
       email: data.email,
       phone: data.phone,
       bio: data.bio,
+      avatar: data.avatar,
     })
     cards.value = data.teacher_profiles || []
   } catch (e) {
@@ -155,6 +156,19 @@ async function handleSaveProfile(formData) {
     ElMessage.success('个人信息已更新')
   } catch (e) {
     ElMessage.error('保存失败: ' + (e.response?.data?.detail || e.message))
+  } finally {
+    saving.value = false
+  }
+}
+
+async function handleUploadAvatar(formData) {
+  saving.value = true
+  try {
+    await profileApi.uploadAvatar(formData)
+    await loadProfile()
+    ElMessage.success('头像上传成功')
+  } catch (e) {
+    ElMessage.error('上传头像失败: ' + (e.response?.data?.detail || e.message))
   } finally {
     saving.value = false
   }

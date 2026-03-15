@@ -1,7 +1,7 @@
 """个人中心 API — 用户资料 & 教师身份卡 CRUD"""
 import logging
 from typing import List
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, UploadFile, File
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,6 +31,7 @@ def _profile_to_response(p: DBTeacherProfile) -> TeacherProfileResponse:
         id=str(p.id),
         name=p.name,
         grade=p.grade,
+        
         subject=p.subject,
         gender=p.gender,
         age=p.age,
@@ -65,6 +66,7 @@ async def get_profile(
         email=user.email,
         phone=user.phone,
         bio=user.bio,
+        avatar=user.avatar,
         teacher_profiles=[_profile_to_response(p) for p in profiles],
     )
 
@@ -98,6 +100,44 @@ async def update_profile(
         email=user.email,
         phone=user.phone,
         bio=user.bio,
+        avatar=user.avatar,
+        teacher_profiles=[_profile_to_response(p) for p in profiles],
+    )
+
+
+@router.post("/avatar", response_model=UserProfile)
+async def upload_avatar(
+    file: UploadFile = File(...),
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """上传用户头像"""
+    from app.services.minio_service import minio_service
+    
+    avatar_url = await minio_service.upload_avatar(str(user.id), file)
+    if not avatar_url:
+        raise HTTPException(status_code=500, detail="头像上传失败")
+        
+    user.avatar = avatar_url
+    await db.flush()
+    
+    # 返回完整资料
+    result = await db.execute(
+        select(DBTeacherProfile)
+        .where(DBTeacherProfile.user_id == user.id)
+        .order_by(DBTeacherProfile.created_at)
+    )
+    profiles = result.scalars().all()
+
+    logger.info(f"用户 {user.username} 更新了头像")
+    return UserProfile(
+        id=str(user.id),
+        username=user.username,
+        display_name=user.display_name,
+        email=user.email,
+        phone=user.phone,
+        bio=user.bio,
+        avatar=user.avatar,
         teacher_profiles=[_profile_to_response(p) for p in profiles],
     )
 

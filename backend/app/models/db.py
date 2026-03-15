@@ -46,6 +46,9 @@ class DBUser(Base):
     bio: Mapped[str] = mapped_column(
         Text, nullable=False, default=""
     )
+    avatar: Mapped[str | None] = mapped_column(
+        String(500), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow
     )

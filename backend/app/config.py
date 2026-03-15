@@ -64,6 +64,15 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRE_DAYS: int = 7
 
+    # MinIO 配置
+    MINIO_ENDPOINT: str = "localhost:9000"
+    MINIO_ACCESS_KEY: str = "admin"
+    MINIO_SECRET_KEY: str = "miniotoor"
+    MINIO_SECURE: bool = False
+    MINIO_BUCKET_AVATAR: str = "avatars"
+    MINIO_BUCKET_FILES: str = "uploads"
+    MINIO_BUCKET_KNOWLEDGE: str = "knowledge"
+
     class Config:
         env_file = str(BASE_DIR / ".env")
         env_file_encoding = "utf-8"

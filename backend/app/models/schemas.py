@@ -287,6 +287,7 @@ class UserInfo(BaseModel):
     id: str
     username: str
     display_name: str
+    avatar: Optional[str] = None
 
 
 class UserProfileUpdate(BaseModel):
@@ -295,6 +296,7 @@ class UserProfileUpdate(BaseModel):
     email: str = ""
     phone: str = ""
     bio: str = ""
+    avatar: Optional[str] = None
 
 
 class UserProfile(BaseModel):
@@ -305,6 +307,7 @@ class UserProfile(BaseModel):
     email: str
     phone: str
     bio: str
+    avatar: Optional[str] = None
     teacher_profiles: List[TeacherProfileResponse] = Field(default_factory=list)
 
 

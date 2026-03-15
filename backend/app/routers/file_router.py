@@ -1,11 +1,13 @@
-"""文件上传/下载 API（PostgreSQL 持久化版）"""
+"""文件上传/下载 API（MinIO 持久化版）"""
 import os
 import uuid
+import tempfile
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends
-from fastapi.responses import FileResponse
+from fastapi.responses import StreamingResponse
 from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+import io
 
 from app.models import UploadedFile
 from app.models.db import DBUploadedFile, DBUser
@@ -26,30 +28,42 @@ async def upload_file(
 ):
     """上传参考资料文件"""
     try:
-        # 生成唯一ID和保存路径
+        from app.services.minio_service import minio_service
+
+        # 读取文件内容
+        content = await file.read()
         file_id = str(uuid.uuid4())
         ext = os.path.splitext(file.filename)[1]
-        save_filename = f"{file_id}{ext}"
-        save_path = os.path.join(settings.UPLOAD_DIR, save_filename)
 
-        # 保存文件
-        content = await file.read()
-        with open(save_path, "wb") as f:
+        # 先保存到本地临时文件，供解析器使用
+        tmp_path = os.path.join(tempfile.gettempdir(), f"{file_id}{ext}")
+        with open(tmp_path, "wb") as f:
             f.write(content)
 
-        # 检测文件类型
-        file_type = file_parser_service.detect_file_type(file.filename)
-
         # 解析文件内容
-        extracted_content = await file_parser_service.parse_file(save_path, file_type)
+        file_type = file_parser_service.detect_file_type(file.filename)
+        extracted_content = await file_parser_service.parse_file(tmp_path, file_type)
 
-        # 创建数据库记录
+        # 上传到 MinIO
+        object_name = f"{user.id}/{file_id}{ext}"
+        minio_service.upload_file(
+            bucket=minio_service.files_bucket,
+            object_name=object_name,
+            content=content,
+            content_type=file.content_type or "application/octet-stream",
+        )
+
+        # 删除本地临时文件
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+        # 创建数据库记录（file_path 存 MinIO object_name）
         db_file = DBUploadedFile(
             id=uuid.UUID(file_id),
             user_id=user.id,
             filename=file.filename,
             file_type=file_type.value,
-            file_path=save_path,
+            file_path=object_name,
             file_size=len(content),
             description=description,
             extracted_content=extracted_content,
@@ -97,14 +111,22 @@ async def get_file_content(file_id: str, user: DBUser = Depends(get_current_user
 
 @router.get("/{file_id}/download")
 async def download_file(file_id: str, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    """下载原始文件"""
+    """下载原始文件（从 MinIO 获取）"""
+    from app.services.minio_service import minio_service
+
     db_file = await _get_db_file(db, file_id)
     if not db_file:
         raise HTTPException(status_code=404, detail="文件不存在")
-    return FileResponse(
-        path=db_file.file_path,
-        filename=db_file.filename,
+
+    try:
+        data = minio_service.download_file(minio_service.files_bucket, db_file.file_path)
+    except Exception:
+        raise HTTPException(status_code=500, detail="文件下载失败")
+
+    return StreamingResponse(
+        io.BytesIO(data),
         media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{db_file.filename}"'},
     )
 
 

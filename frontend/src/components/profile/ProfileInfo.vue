@@ -4,6 +4,18 @@
       <span class="icon-seal">档</span>
       个人信息
     </div>
+    <div class="avatar-group">
+      <div class="avatar-uploader" @click="triggerAvatarUpload">
+        <img v-if="profile.avatar" :src="profile.avatar" class="avatar-preview" />
+        <div v-else class="avatar-placeholder">
+          <span>{{ profile.display_name?.charAt(0) || profile.username?.charAt(0) || 'U' }}</span>
+        </div>
+        <div class="avatar-overlay">
+          <span>更换</span>
+        </div>
+      </div>
+      <input type="file" ref="fileInput" class="hidden-input" accept="image/*" @change="handleAvatarChange" />
+    </div>
     <div class="form-grid">
       <div class="form-group">
         <label>用户名</label>
@@ -46,9 +58,10 @@ const props = defineProps({
   },
 })
 
-const emit = defineEmits(['save'])
+const emit = defineEmits(['save', 'upload-avatar'])
 
 const saving = ref(false)
+const fileInput = ref(null)
 
 const form = reactive({
   display_name: '',
@@ -76,6 +89,28 @@ function resetForm() {
     phone: props.profile.phone || '',
     bio: props.profile.bio || '',
   })
+}
+
+function triggerAvatarUpload() {
+  if (fileInput.value) {
+    fileInput.value.click()
+  }
+}
+
+async function handleAvatarChange(event) {
+  const file = event.target.files[0]
+  if (!file) return
+
+  const formData = new FormData()
+  formData.append('file', file)
+
+  saving.value = true
+  try {
+    emit('upload-avatar', formData)
+  } finally {
+    event.target.value = ''
+    saving.value = false
+  }
 }
 
 async function handleSave() {
@@ -156,6 +191,67 @@ async function handleSave() {
 }
 
 /* ===== 表单 ===== */
+.avatar-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 24px;
+}
+
+.avatar-uploader {
+  width: 80px;
+  height: 80px;
+  border-radius: 50%;
+  background: var(--bg-input, #FFFCF5);
+  border: 2px dashed var(--border-color);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  position: relative;
+  overflow: hidden;
+  transition: var(--transition);
+}
+
+.avatar-uploader:hover {
+  border-color: var(--cinnabar);
+}
+
+.avatar-preview {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.avatar-placeholder {
+  font-size: 32px;
+  color: var(--cinnabar);
+  font-weight: 700;
+  font-family: var(--font-display);
+}
+
+.avatar-overlay {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: rgba(0, 0, 0, 0.5);
+  color: white;
+  font-size: 11px;
+  padding: 4px 0;
+  text-align: center;
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+
+.avatar-uploader:hover .avatar-overlay {
+  opacity: 1;
+}
+
+.hidden-input {
+  display: none;
+}
+
 .form-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

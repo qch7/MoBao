@@ -97,6 +97,9 @@ export const profileApi = {
     updateApiKey: (id, data) => api.put(`/profile/api-keys/${id}`, data),
     deleteApiKey: (id) => api.delete(`/profile/api-keys/${id}`),
     activateApiKey: (id) => api.put(`/profile/api-keys/${id}/activate`),
+    uploadAvatar: (formData) => api.post('/profile/avatar', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+    }),
 }
 
 export default api
