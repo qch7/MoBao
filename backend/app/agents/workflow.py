@@ -33,10 +33,18 @@ def _build_graph():
     builder.add_node("doc_generator", doc_generator_node)
 
     # 2. 条件路由：Supervisor → 下一个节点
-    def router(state: SystemState) -> str:
+    def router(state: SystemState):
         next_node = state.get("next_route", "interviewer")
         if next_node in ("interviewer", "rag_agent", "architect"):
             return next_node
+        if next_node == "generate":
+            required = state.get("required_outputs", ["ppt", "doc"])
+            targets = []
+            if "ppt" in required:
+                targets.append("ppt_generator")
+            if "doc" in required:
+                targets.append("doc_generator")
+            return targets if targets else [END]
         return END
 
     builder.add_edge(START, "supervisor")
@@ -45,19 +53,7 @@ def _build_graph():
     # 各支路完成后结束
     builder.add_edge("interviewer", END)
     builder.add_edge("rag_agent", END)
-
-    # Architect → 并行 fan-out 到生成器
-    def route_generators(state: SystemState) -> list[str]:
-        required = state.get("required_outputs", ["ppt", "doc"])
-        targets = []
-        if "ppt" in required:
-            targets.append("ppt_generator")
-        if "doc" in required:
-            targets.append("doc_generator")
-        # 空列表时必须显式走向 END，否则图会挂起
-        return targets if targets else [END]
-
-    builder.add_conditional_edges("architect", route_generators)
+    builder.add_edge("architect", END)
     builder.add_edge("ppt_generator", END)
     builder.add_edge("doc_generator", END)
 

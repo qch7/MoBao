@@ -71,9 +71,30 @@ async def architect_node(state: SystemState) -> dict:
         })
         
         blueprint_data = response_model.model_dump()
+        
+        # 组装详细的 Markdown 大纲，展示给用户审阅
+        title = blueprint_data.get('title', '未命名大纲')
+        structure = blueprint_data.get('structure', [])
+        requirements = blueprint_data.get('requirements', '')
+        
+        md_content = f"### 教学蓝图「{title}」设计完成（共 {len(structure)} 个环节）\n\n"
+        
+        for i, slide in enumerate(structure, 1):
+            md_content += f"**{i}. {slide.get('page_title', '新建页面')}**\n"
+            for point in slide.get('points', []):
+                md_content += f"- {point}\n"
+            if slide.get('media_requirements'):
+                md_content += f"- *媒介要求*: {slide.get('media_requirements')}\n"
+            md_content += "\n"
+            
+        if requirements:
+            md_content += f"**📌 全局要求/备注**：\n{requirements}\n\n"
+            
+        md_content += "---\n🧐 **请您审阅大纲**：\n- 如果确认无误，请回复“**开始生成**”或点击生成按钮；\n- 如有修改意见（例如：增删某个章节，或重点讲解某个知识点），请直接告诉我！"
+
         return {
             "blueprint": blueprint_data,
-            "messages": [AIMessage(content=f"教学蓝图「{blueprint_data.get('title', '')}」设计完成，共 {len(blueprint_data.get('structure', []))} 个环节，正在为您生成课件...")]
+            "messages": [AIMessage(content=md_content)]
         }
     except Exception as e:
         logger.error(f"Architect node failed: {e}", exc_info=True)
