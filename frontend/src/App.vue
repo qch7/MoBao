@@ -13,7 +13,10 @@
       </div>
 
       <nav class="sidebar-nav">
-
+        <router-link to="/lobby" class="nav-item" active-class="active">
+          <span class="nav-icon seal-mini">厅</span>
+          <span class="nav-label">教辅大厅</span>
+        </router-link>
         <router-link to="/chat" class="nav-item" active-class="active">
           <span class="nav-icon seal-mini">话</span>
           <span class="nav-label">墨宝对话</span>
