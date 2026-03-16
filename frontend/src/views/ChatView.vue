@@ -105,6 +105,27 @@
                 <div v-else class="bubble-content">
                   <p>{{ typeof msg.content === 'string' ? msg.content : msg.content?.text }}</p>
                 </div>
+                <div v-if="msg.files && msg.files.length > 0" class="bubble-files">
+                  <div class="bubble-files-header">
+                    <span class="bubble-files-title">📎 附件 ({{ msg.files.length }})</span>
+                  </div>
+                  <div class="bubble-files-list">
+                    <div
+                      v-for="file in msg.files"
+                      :key="file.id"
+                      class="bubble-file-item"
+                    >
+                      <FileIcon :filename="file.name" />
+                      <div class="bubble-file-info">
+                        <div class="bubble-file-name">{{ file.name }}</div>
+                        <div class="bubble-file-meta">
+                          <span>{{ file.type }}</span>
+                          <span>{{ formatFileSize(file.size) }}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
               </div>
             </div>
             <div v-if="loading.reply" class="assistant-typing">
@@ -114,6 +135,53 @@
               <span>智能体正在构思回复…</span>
             </div>
           </el-scrollbar>
+
+          <!-- 文件预览卡片 -->
+          <div v-if="uploadedFiles.length > 0" class="file-preview-area">
+            <div class="file-preview-header">
+              <span class="file-count">已选 {{ uploadedFiles.length }} 个文件</span>
+              <button class="clear-all-btn" @click="clearAllFiles" title="清空所有文件">
+                清空
+              </button>
+            </div>
+            <div class="file-preview-list">
+              <div
+                v-for="(file, index) in uploadedFiles"
+                :key="file.id"
+                class="file-preview-card"
+                :class="{ 'upload-success': file.status === 'success', 'upload-error': file.status === 'error' }"
+              >
+                <FileIcon :filename="file.name" />
+                <div class="file-info">
+                  <div class="file-name" :title="file.name">{{ file.name }}</div>
+                  <div class="file-meta">
+                    <span class="file-type">{{ file.type }}</span>
+                    <span class="file-size">{{ formatFileSize(file.size) }}</span>
+                  </div>
+                  <div v-if="file.status === 'uploading'" class="upload-progress">
+                    <div class="progress-bar">
+                      <div class="progress-fill" :style="{ width: file.progress + '%' }"></div>
+                    </div>
+                    <span class="progress-text">{{ file.progress }}%</span>
+                  </div>
+                  <div v-else-if="file.status === 'success'" class="upload-status success">
+                    <span>✓ 上传成功</span>
+                  </div>
+                  <div v-else-if="file.status === 'error'" class="upload-status error">
+                    <span>✗ 上传失败</span>
+                  </div>
+                </div>
+                <button
+                  v-if="file.status !== 'uploading'"
+                  class="file-remove-btn"
+                  @click="removeFile(index)"
+                  title="移除文件"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+          </div>
 
           <!-- 输入区 · 砚台 -->
           <div class="chat-input">
@@ -147,9 +215,6 @@
                 >
                     {{ isVoiceRecognizing ? '停止录音' : '语音输入' }}
                 </el-button>
-                <span v-if="selectedFileName" class="file-chip">
-                  已选：{{ selectedFileName }}
-                </span>
               </div>
               <div class="right-tools">
                 <button
@@ -215,6 +280,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { chatApi, fileApi, coursewareApi } from '../api'
 import { renderMarkdown } from '../utils/renderMarkdown'
+import FileIcon from '../components/FileIcon.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -224,8 +290,7 @@ const messages = ref([])
 const currentSessionId = ref(null)
 const intentSummary = ref('')
 const inputText = ref('')
-const selectedFile = ref(null)
-const selectedFileName = ref('')
+const uploadedFiles = ref([])
 const messageScrollRef = ref(null)
 const isVoiceRecognizing = ref(false)
 const voiceRecognition = ref(null)
@@ -238,6 +303,45 @@ const loading = ref({
   intent: false,
   courseware: false,
 })
+
+const getFileTypeLabel = (filename) => {
+  const ext = filename.split('.').pop().toLowerCase()
+  const typeMap = {
+    pdf: 'PDF',
+    doc: 'Word',
+    docx: 'Word',
+    ppt: 'PPT',
+    pptx: 'PPT',
+    xls: 'Excel',
+    xlsx: 'Excel',
+    txt: '文本',
+    jpg: '图片',
+    jpeg: '图片',
+    png: '图片',
+    gif: '图片',
+    mp4: '视频',
+    avi: '视频',
+    mp3: '音频',
+    wav: '音频',
+  }
+  return typeMap[ext] || '文件'
+}
+
+const formatFileSize = (bytes) => {
+  if (bytes === 0) return '0 B'
+  const k = 1024
+  const sizes = ['B', 'KB', 'MB', 'GB']
+  const i = Math.floor(Math.log(bytes) / Math.log(k))
+  return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i]
+}
+
+const removeFile = (index) => {
+  uploadedFiles.value.splice(index, 1)
+}
+
+const clearAllFiles = () => {
+  uploadedFiles.value = []
+}
 
 const scrollToBottom = async () => {
   await nextTick()
@@ -304,9 +408,44 @@ const createNewSession = () => {
   router.push({ name: 'Chat' })
 }
 
-const handleFileSelect = (file) => {
-  selectedFile.value = file.raw
-  selectedFileName.value = file.name
+const handleFileSelect = async (file) => {
+  const fileObj = {
+    id: Date.now(),
+    file: file.raw,
+    name: file.name,
+    size: file.size || 0,
+    type: getFileTypeLabel(file.name),
+    progress: 0,
+    status: 'uploading',
+    uploadedId: null,
+  }
+  
+  uploadedFiles.value.push(fileObj)
+  const fileIndex = uploadedFiles.value.length - 1
+
+  const fd = new FormData()
+  fd.append('file', file.raw)
+  fd.append('session_id', currentSessionId.value || '')
+
+  try {
+    const uploadRes = await fileApi.upload(fd, {
+      onUploadProgress: (progressEvent) => {
+        if (progressEvent.total) {
+          uploadedFiles.value[fileIndex].progress = Math.round(
+            (progressEvent.loaded * 100) / progressEvent.total
+          )
+        }
+      }
+    })
+    uploadedFiles.value[fileIndex].uploadedId = uploadRes.data?.id
+    uploadedFiles.value[fileIndex].status = 'success'
+    uploadedFiles.value[fileIndex].progress = 100
+    ElMessage.success(`${file.name} 上传成功`)
+  } catch (error) {
+    uploadedFiles.value[fileIndex].status = 'error'
+    ElMessage.error(`${file.name} 上传失败，请重试`)
+    console.error('上传错误:', error)
+  }
 }
 
 const startVoiceInput = () => {
@@ -361,12 +500,26 @@ const stopVoiceInput = () => {
 
 const handleSend = async () => {
   const content = inputText.value.trim()
-  if (!content) return
+  if (!content && uploadedFiles.value.length === 0) return
 
+  const uploadingFiles = uploadedFiles.value.filter(f => f.status === 'uploading')
+  if (uploadingFiles.length > 0) {
+    ElMessage.warning('有文件正在上传中，请稍候...')
+    return
+  }
+
+  const successFiles = uploadedFiles.value.filter(f => f.status === 'success')
+  
   const userMsg = {
     role: 'user',
     content,
     time: new Date().toLocaleTimeString(),
+    files: successFiles.map(f => ({
+      id: f.uploadedId,
+      name: f.name,
+      size: f.size,
+      type: f.type,
+    })),
   }
   messages.value.push(userMsg)
   inputText.value = ''
@@ -375,22 +528,11 @@ const handleSend = async () => {
   loading.value.send = true
   loading.value.reply = true
 
-  let fileId = null
   try {
-    if (selectedFile.value) {
-    const fd = new FormData()
-    fd.append('file', selectedFile.value)
-    fd.append('session_id', currentSessionId.value || '')
-    const uploadRes = await fileApi.upload(fd)
-    fileId = uploadRes.data?.id
-    selectedFile.value = null
-    selectedFileName.value = ''
-  }
-
     const payload = {
       session_id: currentSessionId.value,
       message: content,
-      file_ids: fileId ? [fileId] : [],
+      file_ids: successFiles.map(f => f.uploadedId).filter(Boolean),
     }
     const res = await chatApi.send(payload)
     const data = res.data || {}
@@ -409,7 +551,8 @@ const handleSend = async () => {
     messages.value.push(assistantMsg)
     await scrollToBottom()
 
-    // 更新教学意图
+    clearAllFiles()
+
     if (data.teaching_intent) {
       const intent = data.teaching_intent
       const parts = []
@@ -879,6 +1022,287 @@ watch(
 
 .typing-dots span:nth-child(2) { animation-delay: 0.2s; }
 .typing-dots span:nth-child(3) { animation-delay: 0.4s; }
+
+/* ── File Preview ── */
+.file-preview-area {
+  padding: 8px 0;
+  border-top: 1px solid var(--border-color);
+}
+
+.file-preview-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+  padding: 0 4px;
+}
+
+.file-count {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.clear-all-btn {
+  padding: 2px 8px;
+  font-size: 11px;
+  color: var(--cinnabar);
+  background: transparent;
+  border: 1px solid var(--cinnabar);
+  border-radius: 4px;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.clear-all-btn:hover {
+  background: var(--cinnabar);
+  color: #fff;
+}
+
+.file-preview-list {
+  display: flex;
+  flex-direction: row;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.file-preview-list::-webkit-scrollbar {
+  height: 4px;
+}
+
+.file-preview-list::-webkit-scrollbar-track {
+  background: var(--bg-overlay);
+  border-radius: 2px;
+}
+
+.file-preview-list::-webkit-scrollbar-thumb {
+  background: var(--border-color);
+  border-radius: 2px;
+}
+
+.file-preview-list::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+.file-preview-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  transition: var(--transition);
+  position: relative;
+  flex-shrink: 0;
+  min-width: 180px;
+  max-width: 240px;
+}
+
+.file-preview-card.upload-success {
+  border-color: var(--jade);
+  background: rgba(91, 140, 90, 0.05);
+}
+
+.file-preview-card.upload-error {
+  border-color: var(--cinnabar);
+  background: rgba(197, 61, 67, 0.05);
+}
+
+.file-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.file-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-black);
+  margin-bottom: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-meta {
+  display: flex;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.file-type {
+  padding: 1px 6px;
+  background: var(--indigo-glow);
+  color: var(--indigo);
+  border-radius: 3px;
+  font-weight: 500;
+  font-size: 10px;
+}
+
+.file-size {
+  color: var(--text-secondary);
+}
+
+.upload-progress {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.progress-bar {
+  flex: 1;
+  height: 3px;
+  background: var(--bg-overlay);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  background: var(--cinnabar);
+  border-radius: 2px;
+  transition: width 0.3s ease;
+}
+
+.progress-text {
+  font-size: 11px;
+  color: var(--text-muted);
+  min-width: 32px;
+  text-align: right;
+}
+
+.upload-status {
+  font-size: 11px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.upload-status.success {
+  color: var(--jade);
+}
+
+.upload-status.error {
+  color: var(--cinnabar);
+}
+
+.file-remove-btn {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  border: none;
+  background: var(--bg-overlay);
+  color: var(--text-muted);
+  border-radius: 50%;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  transition: var(--transition);
+}
+
+.file-remove-btn:hover {
+  background: var(--cinnabar);
+  color: #fff;
+}
+
+/* ── Bubble Files ── */
+.bubble-files {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-color);
+}
+
+.chat-message.user .bubble-files {
+  border-top-color: rgba(255, 255, 255, 0.2);
+}
+
+.bubble-files-header {
+  margin-bottom: 8px;
+}
+
+.bubble-files-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.chat-message.user .bubble-files-title {
+  color: rgba(255, 255, 255, 0.8);
+}
+
+.bubble-files-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bubble-file-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  transition: var(--transition);
+}
+
+.chat-message.user .bubble-file-item {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.bubble-file-item:hover {
+  background: var(--bg-card-hover);
+}
+
+.chat-message.user .bubble-file-item:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.bubble-file-item .file-icon-wrapper {
+  width: 36px;
+  height: 36px;
+}
+
+.bubble-file-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.bubble-file-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-black);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-message.user .bubble-file-name {
+  color: #fff;
+}
+
+.bubble-file-meta {
+  display: flex;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.chat-message.user .bubble-file-meta {
+  color: rgba(255, 255, 255, 0.7);
+}
 
 /* ── Input · 砚台 ── */
 .chat-input {
