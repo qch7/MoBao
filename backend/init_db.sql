@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS chat_messages (
 CREATE TABLE IF NOT EXISTS uploaded_files (
     id                UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id           UUID REFERENCES users(id) ON DELETE CASCADE,
+    session_id        UUID REFERENCES chat_sessions(id) ON DELETE SET NULL,
     filename          VARCHAR(500) NOT NULL,
     file_type         VARCHAR(20) NOT NULL,
     file_path         VARCHAR(1000) NOT NULL,

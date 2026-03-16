@@ -10,7 +10,7 @@ from app.models import (
     ChatSession, ChatMessage, MessageRole,
     TeachingIntent, ChatRequest, ChatResponse
 )
-from app.models.db import DBChatSession, DBChatMessage
+from app.models.db import DBChatSession, DBChatMessage,DBUploadedFile
 from app.services.llm_service import llm_service
 
 logger = logging.getLogger(__name__)
@@ -246,4 +246,21 @@ async def list_sessions(db: AsyncSession, user_id: Optional[_uuid.UUID] = None) 
             "updated_at": s.updated_at.isoformat(),
         }
         for s in sessions
+    ]
+
+async def get_files(db: AsyncSession, session_id: str, user_id: Optional[_uuid.UUID] = None) -> list:
+    """获取会话相关的文件列表"""
+    stmt = select(DBUploadedFile).where(DBUploadedFile.sesson_id == session_id)
+    if user_id:
+        stmt = stmt.where(DBUploadedFile.user_id == user_id)
+    result = await db.execute(stmt)
+    files = result.scalars().all()
+    return [
+        {
+            "id": str(f.id),
+            "filename": f.filename,
+            "file_type": f.file_type,
+            "uploaded_at": f.created_at.isoformat(),
+        }
+        for f in files
     ]
