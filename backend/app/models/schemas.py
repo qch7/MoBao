@@ -76,6 +76,7 @@ class TeachingIntent(BaseModel):
 class UploadedFile(BaseModel):
     """上传的文件信息"""
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    session_id: str
     filename: str
     file_type: FileType
     file_path: str

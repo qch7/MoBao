@@ -378,13 +378,14 @@ const handleSend = async () => {
   let fileId = null
   try {
     if (selectedFile.value) {
-      const fd = new FormData()
-      fd.append('file', selectedFile.value)
-      const uploadRes = await fileApi.upload(fd)
-      fileId = uploadRes.data?.id
-      selectedFile.value = null
-      selectedFileName.value = ''
-    }
+    const fd = new FormData()
+    fd.append('file', selectedFile.value)
+    fd.append('session_id', currentSessionId.value || '')
+    const uploadRes = await fileApi.upload(fd)
+    fileId = uploadRes.data?.id
+    selectedFile.value = null
+    selectedFileName.value = ''
+  }
 
     const payload = {
       session_id: currentSessionId.value,

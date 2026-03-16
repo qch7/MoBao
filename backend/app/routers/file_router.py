@@ -21,6 +21,7 @@ router = APIRouter(prefix="/api/files", tags=["文件管理"])
 async def upload_file(
     file: UploadFile = File(...),
     description: str = Form(""),
+    session_id: str = Form(...),
     user: DBUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -47,6 +48,7 @@ async def upload_file(
         db_file = DBUploadedFile(
             id=uuid.UUID(file_id),
             user_id=user.id,
+            session_id=uuid.UUID(session_id),
             filename=file.filename,
             file_type=file_type.value,
             file_path=save_path,
@@ -59,6 +61,7 @@ async def upload_file(
 
         return {
             "id": file_id,
+            "session_id": session_id,
             "filename": file.filename,
             "file_type": file_type.value,
             "file_size": len(content),
@@ -123,6 +126,7 @@ async def get_uploaded_file(db: AsyncSession, file_id: str) -> Optional[Uploaded
         return None
     return UploadedFile(
         id=str(db_file.id),
+        session_id=str(db_file.session_id),
         filename=db_file.filename,
         file_type=db_file.file_type,
         file_path=db_file.file_path,
