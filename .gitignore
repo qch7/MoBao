@@ -83,11 +83,10 @@ pdf_content.txt
 implementation_plan.md
 task.md
 SKILL.md
-<<<<<<< HEAD
 .claude/
-=======
 
 # 其他
 .vs/
 frontend/.vs/
->>>>>>> 6bdf16b7cddd4fad60b39d3d5c457311378a8a1f
+frontend/package-lock.json
+frontend/package.json

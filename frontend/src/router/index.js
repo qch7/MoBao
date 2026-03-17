@@ -9,7 +9,12 @@ const routes = [
     },
     {
         path: '/',
-        redirect: '/chat',
+        redirect: '/lobby',
+    },
+    {
+        path: '/lobby',
+        name: 'Lobby',
+        component: () => import('../views/LobbyView.vue'),
     },
     {
         path: '/chat',

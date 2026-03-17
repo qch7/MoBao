@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.models import GenerateRequest, ModifyRequest, CoursewareStatus, TeachingIntent
-from app.models.db import DBChatSession, DBCoursewareResult, DBUploadedFile, DBChatMessage, DBUser
+from app.models.db import DBChatSession, DBCoursewareResult, DBUploadedFile, DBChatMessage, DBUser, DBOutputedFile
 from app.services.ppt_generator import ppt_generator_service
 from app.services.word_generator import word_generator_service
 from app.services.game_generator import game_generator_service
@@ -15,6 +15,14 @@ from app.services.auth import get_current_user
 from app.database import get_db
 
 router = APIRouter(prefix="/api/courseware", tags=["课件生成"])
+
+def _safe_getsize(path: str | None) -> int:
+    if not path:
+        return 0
+    try:
+        return os.path.getsize(path)
+    except Exception:
+        return 0
 
 
 @router.post("/generate")
@@ -70,6 +78,15 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
                 intent, str(session.id), reference_summary, rag_context
             )
             db_result.ppt_path = ppt_path
+            db.add(DBOutputedFile(
+                user_id=user.id,
+                session_id=session.id,
+                courseware_id=db_result.id,
+                kind="ppt",
+                filename=os.path.basename(ppt_path),
+                file_path=ppt_path,
+                file_size=_safe_getsize(ppt_path),
+            ))
 
         # 生成Word教案
         if request.generate_word:
@@ -77,6 +94,15 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
                 intent, str(session.id), reference_summary, rag_context
             )
             db_result.word_path = word_path
+            db.add(DBOutputedFile(
+                user_id=user.id,
+                session_id=session.id,
+                courseware_id=db_result.id,
+                kind="word",
+                filename=os.path.basename(word_path),
+                file_path=word_path,
+                file_size=_safe_getsize(word_path),
+            ))
 
         # 生成互动游戏
         if request.generate_game:
@@ -84,6 +110,15 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
                 intent, str(session.id), request.game_type
             )
             db_result.game_path = game_path
+            db.add(DBOutputedFile(
+                user_id=user.id,
+                session_id=session.id,
+                courseware_id=db_result.id,
+                kind="game",
+                filename=os.path.basename(game_path),
+                file_path=game_path,
+                file_size=_safe_getsize(game_path),
+            ))
 
         db_result.status = CoursewareStatus.COMPLETED.value
         await db.flush()
@@ -202,6 +237,15 @@ async def modify_courseware(request: ModifyRequest, user: DBUser = Depends(get_c
                 intent, str(db_result.session_id),
             )
             db_result.ppt_path = ppt_path
+            db.add(DBOutputedFile(
+                user_id=user.id,
+                session_id=db_result.session_id,
+                courseware_id=db_result.id,
+                kind="ppt",
+                filename=os.path.basename(ppt_path),
+                file_path=ppt_path,
+                file_size=_safe_getsize(ppt_path),
+            ))
 
         # 重新生成Word
         if db_result.word_path:
@@ -209,6 +253,15 @@ async def modify_courseware(request: ModifyRequest, user: DBUser = Depends(get_c
                 intent, str(db_result.session_id),
             )
             db_result.word_path = word_path
+            db.add(DBOutputedFile(
+                user_id=user.id,
+                session_id=db_result.session_id,
+                courseware_id=db_result.id,
+                kind="word",
+                filename=os.path.basename(word_path),
+                file_path=word_path,
+                file_size=_safe_getsize(word_path),
+            ))
 
         await db.flush()
 

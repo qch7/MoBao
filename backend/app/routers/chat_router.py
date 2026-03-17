@@ -2,7 +2,7 @@
 import logging
 from fastapi import APIRouter, HTTPException, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models import ChatRequest, ChatResponse
+from app.models import ChatRequest, ChatResponse, ChatSessionUpdateRequest
 from app.models.db import DBUser
 from app.services import graph_dialog_service, dialog_service
 from app.services.auth import get_current_user
@@ -51,6 +51,44 @@ async def get_session(
     if not session:
         raise HTTPException(status_code=404, detail="会话不存在")
     return session
+
+
+@router.patch("/sessions/{session_id}")
+async def update_session(
+    session_id: str,
+    request: ChatSessionUpdateRequest,
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """更新会话（置顶/重命名）"""
+    try:
+        return await dialog_service.update_session(
+            db,
+            session_id,
+            user_id=user.id,
+            title=request.title,
+            is_pinned=request.is_pinned,
+        )
+    except ValueError:
+        raise HTTPException(status_code=400, detail="无效的会话ID")
+    except LookupError:
+        raise HTTPException(status_code=404, detail="会话不存在")
+
+
+@router.delete("/sessions/{session_id}")
+async def delete_session(
+    session_id: str,
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """删除会话"""
+    try:
+        await dialog_service.delete_session(db, session_id, user_id=user.id)
+        return {"message": "deleted"}
+    except ValueError:
+        raise HTTPException(status_code=400, detail="无效的会话ID")
+    except LookupError:
+        raise HTTPException(status_code=404, detail="会话不存在")
 
 
 @router.get("/sessions/{session_id}/intent")

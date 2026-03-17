@@ -52,6 +52,12 @@ class ChatSession(BaseModel):
     updated_at: datetime = Field(default_factory=datetime.now)
 
 
+class ChatSessionUpdateRequest(BaseModel):
+    """更新会话（置顶/重命名等）"""
+    title: Optional[str] = None
+    is_pinned: Optional[bool] = None
+
+
 # ============ 教学意图 ============
 
 class TeachingIntent(BaseModel):
@@ -76,6 +82,7 @@ class TeachingIntent(BaseModel):
 class UploadedFile(BaseModel):
     """上传的文件信息"""
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    session_id: str
     filename: str
     file_type: FileType
     file_path: str
@@ -319,4 +326,3 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserInfo
-

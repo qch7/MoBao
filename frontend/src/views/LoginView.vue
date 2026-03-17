@@ -212,7 +212,7 @@ const handleSubmit = async () => {
       await authStore.register(form.username, form.password, form.displayName)
       ElMessage.success('注册成功')
     }
-    router.push('/chat')
+    router.push('/lobby')
   } catch (e) {
     const msg = e.response?.data?.detail || '操作失败，请重试'
     ElMessage.error(msg)
