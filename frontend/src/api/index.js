@@ -104,6 +104,15 @@ export const profileApi = {
     updateCard: (id, data) => api.put(`/profile/cards/${id}`, data),
     deleteCard: (id) => api.delete(`/profile/cards/${id}`),
     setDefault: (id) => api.put(`/profile/cards/${id}/default`),
+    // API Key 管理
+    getApiKeys: () => api.get('/profile/api-keys'),
+    createApiKey: (data) => api.post('/profile/api-keys', data),
+    updateApiKey: (id, data) => api.put(`/profile/api-keys/${id}`, data),
+    deleteApiKey: (id) => api.delete(`/profile/api-keys/${id}`),
+    activateApiKey: (id) => api.put(`/profile/api-keys/${id}/activate`),
+    uploadAvatar: (formData) => api.post('/profile/avatar', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' }
+    }),
 }
 
 export default api

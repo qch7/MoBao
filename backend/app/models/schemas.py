@@ -223,6 +223,57 @@ class TeacherProfileResponse(BaseModel):
     updated_at: datetime
 
 
+# ============ API 密钥配置 ============
+
+def mask_api_key(key: str) -> str:
+    """脱敏 API Key，仅显示前4后4位"""
+    if not key or len(key) <= 8:
+        return "****"
+    return key[:4] + "****" + key[-4:]
+
+
+class ApiKeyCreate(BaseModel):
+    """创建 API Key 配置"""
+    model_config = {"protected_namespaces": ()}
+    provider: str          # qianwen / deepseek / openai / other
+    provider_name: str     # 显示名称
+    api_key: str = ""
+    base_url: str
+    model_name: str
+    config_type: str = "default"  # default, interviewer, supervisor, architect, rag_agent
+    notes: str = ""
+    is_active: bool = False
+    import_from_id: Optional[str] = None
+
+
+class ApiKeyUpdate(BaseModel):
+    """更新 API Key 配置"""
+    model_config = {"protected_namespaces": ()}
+    provider: str
+    provider_name: str
+    api_key: Optional[str] = None   # None 表示不修改
+    base_url: str
+    model_name: str
+    config_type: Optional[str] = None
+    notes: Optional[str] = None
+
+
+class ApiKeyResponse(BaseModel):
+    """API Key 配置响应（脱敏）"""
+    model_config = {"protected_namespaces": ()}
+    id: str
+    provider: str
+    provider_name: str
+    api_key_masked: str       # 脱敏后的 key
+    base_url: str
+    model_name: str
+    config_type: str
+    notes: str
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
 # ============ 认证 & 用户 ============
 
 class RegisterRequest(BaseModel):
@@ -243,6 +294,7 @@ class UserInfo(BaseModel):
     id: str
     username: str
     display_name: str
+    avatar: Optional[str] = None
 
 
 class UserProfileUpdate(BaseModel):
@@ -251,6 +303,7 @@ class UserProfileUpdate(BaseModel):
     email: str = ""
     phone: str = ""
     bio: str = ""
+    avatar: Optional[str] = None
 
 
 class UserProfile(BaseModel):
@@ -261,6 +314,7 @@ class UserProfile(BaseModel):
     email: str
     phone: str
     bio: str
+    avatar: Optional[str] = None
     teacher_profiles: List[TeacherProfileResponse] = Field(default_factory=list)
 
 

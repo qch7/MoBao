@@ -35,3 +35,4 @@ bcrypt==4.2.0
 aiofiles==24.1.0
 httpx==0.27.0
 jinja2==3.1.4
+minio==7.2.5

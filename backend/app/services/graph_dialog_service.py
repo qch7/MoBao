@@ -14,6 +14,7 @@ from app.models import (
 )
 from app.models.db import DBChatSession, DBChatMessage
 from app.services.dialog_service import get_or_create_session
+from app.services.llm_service import get_active_llm_configs_for_user
 from app.agents import get_graph
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,9 @@ async def process_graph_chat(db: AsyncSession, request: ChatRequest, user_id: Op
         else:
             langchain_messages.append(SystemMessage(content=msg.content))
 
+    # 获取用户专属的所有分板块 LLM 配置字典
+    llm_configs = await get_active_llm_configs_for_user(user_id, db)
+
     # 构建初始状态 SystemState
     initial_state = {
         "messages": langchain_messages,
@@ -66,6 +70,7 @@ async def process_graph_chat(db: AsyncSession, request: ChatRequest, user_id: Op
         "blueprint": {},
         "required_outputs": ["ppt", "doc"],
         "generated_files": {},
+        "llm_configs": llm_configs,
         "next_route": None,
         "error_occurred": False,
     }

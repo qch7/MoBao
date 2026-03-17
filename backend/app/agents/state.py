@@ -44,6 +44,9 @@ class SystemState(TypedDict):
     # 记录已生成文件的路径或状态（使用 merge_dicts reducer 支持并行写入安全合并）
     generated_files: Annotated[Dict[str, str], merge_dicts]
 
+    # 用户特定的各板块 LLM 配置 (为了在 agent 节点中动态实例化)
+    llm_configs: Optional[Dict[str, Dict[str, Any]]]
+
     # Supervisor 路由决策
     next_route: Optional[str]
 

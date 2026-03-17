@@ -46,6 +46,9 @@ class DBUser(Base):
     bio: Mapped[str] = mapped_column(
         Text, nullable=False, default=""
     )
+    avatar: Mapped[str | None] = mapped_column(
+        String(500), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow
     )
@@ -66,6 +69,10 @@ class DBUser(Base):
     teacher_profiles: Mapped[list["DBTeacherProfile"]] = relationship(
         back_populates="user", cascade="all, delete-orphan",
         order_by="DBTeacherProfile.created_at",
+    )
+    api_keys: Mapped[list["DBUserApiKey"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan",
+        order_by="DBUserApiKey.created_at",
     )
 
 
@@ -114,6 +121,57 @@ class DBTeacherProfile(Base):
     # 索引
     __table_args__ = (
         Index("idx_teacher_profiles_user_id", "user_id"),
+    )
+
+
+# ─── 0.6 用户 API Key 配置 ─────────────────────────────────
+
+class DBUserApiKey(Base):
+    __tablename__ = "user_api_keys"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=_new_uuid
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    provider: Mapped[str] = mapped_column(
+        String(50), nullable=False, default=""
+    )
+    provider_name: Mapped[str] = mapped_column(
+        String(100), nullable=False, default=""
+    )
+    api_key: Mapped[str] = mapped_column(
+        String(500), nullable=False, default=""
+    )
+    base_url: Mapped[str] = mapped_column(
+        String(500), nullable=False, default=""
+    )
+    model_name: Mapped[str] = mapped_column(
+        String(100), nullable=False, default=""
+    )
+    config_type: Mapped[str] = mapped_column(
+        String(50), nullable=False, default="default"
+    )
+    notes: Mapped[str] = mapped_column(
+        String(500), nullable=False, default=""
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+    # 关系
+    user: Mapped["DBUser"] = relationship(back_populates="api_keys")
+
+    # 索引
+    __table_args__ = (
+        Index("idx_user_api_keys_user_id", "user_id"),
     )
 
 

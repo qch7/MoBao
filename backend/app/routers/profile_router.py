@@ -1,7 +1,7 @@
 """个人中心 API — 用户资料 & 教师身份卡 CRUD"""
 import logging
 from typing import List
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, UploadFile, File
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,6 +13,9 @@ from app.models.schemas import (
     TeacherProfileResponse,
     UserProfileUpdate,
     UserProfile,
+    ApiKeyCreate,
+    ApiKeyUpdate,
+    ApiKeyResponse,
 )
 from app.services.auth import get_current_user
 
@@ -28,6 +31,7 @@ def _profile_to_response(p: DBTeacherProfile) -> TeacherProfileResponse:
         id=str(p.id),
         name=p.name,
         grade=p.grade,
+        
         subject=p.subject,
         gender=p.gender,
         age=p.age,
@@ -62,6 +66,7 @@ async def get_profile(
         email=user.email,
         phone=user.phone,
         bio=user.bio,
+        avatar=user.avatar,
         teacher_profiles=[_profile_to_response(p) for p in profiles],
     )
 
@@ -95,6 +100,44 @@ async def update_profile(
         email=user.email,
         phone=user.phone,
         bio=user.bio,
+        avatar=user.avatar,
+        teacher_profiles=[_profile_to_response(p) for p in profiles],
+    )
+
+
+@router.post("/avatar", response_model=UserProfile)
+async def upload_avatar(
+    file: UploadFile = File(...),
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """上传用户头像"""
+    from app.services.minio_service import minio_service
+    
+    avatar_url = await minio_service.upload_avatar(str(user.id), file)
+    if not avatar_url:
+        raise HTTPException(status_code=500, detail="头像上传失败")
+        
+    user.avatar = avatar_url
+    await db.flush()
+    
+    # 返回完整资料
+    result = await db.execute(
+        select(DBTeacherProfile)
+        .where(DBTeacherProfile.user_id == user.id)
+        .order_by(DBTeacherProfile.created_at)
+    )
+    profiles = result.scalars().all()
+
+    logger.info(f"用户 {user.username} 更新了头像")
+    return UserProfile(
+        id=str(user.id),
+        username=user.username,
+        display_name=user.display_name,
+        email=user.email,
+        phone=user.phone,
+        bio=user.bio,
+        avatar=user.avatar,
         teacher_profiles=[_profile_to_response(p) for p in profiles],
     )
 
@@ -265,3 +308,170 @@ async def set_default_card(
 
     logger.info(f"用户 {user.username} 设置默认身份卡: {profile.name}")
     return _profile_to_response(profile)
+
+
+# ─── API Key 管理 ─────────────────────────────────────────
+
+def _apikey_to_response(k) -> ApiKeyResponse:
+    from app.models.schemas import mask_api_key
+    return ApiKeyResponse(
+        id=str(k.id),
+        provider=k.provider,
+        provider_name=k.provider_name,
+        api_key_masked=mask_api_key(k.api_key),
+        base_url=k.base_url,
+        model_name=k.model_name,
+        config_type=k.config_type,
+        notes=k.notes,
+        is_active=k.is_active,
+        created_at=k.created_at,
+        updated_at=k.updated_at,
+    )
+
+
+@router.get("/api-keys", response_model=List[ApiKeyResponse])
+async def list_api_keys(
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """获取当前用户所有 API Key 配置（脱敏）"""
+    from app.models.db import DBUserApiKey
+    result = await db.execute(
+        select(DBUserApiKey)
+        .where(DBUserApiKey.user_id == user.id)
+        .order_by(DBUserApiKey.is_active.desc(), DBUserApiKey.updated_at.desc())
+    )
+    keys = result.scalars().all()
+    return [_apikey_to_response(k) for k in keys]
+
+
+@router.post("/api-keys", status_code=201)
+async def create_api_key(
+    req: ApiKeyCreate,
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """新增 API Key 配置"""
+    from app.models.db import DBUserApiKey
+    # 如果设为激活，先取消相同 config_type 下其他激活
+    if req.is_active:
+        await db.execute(
+            update(DBUserApiKey)
+            .where(DBUserApiKey.user_id == user.id, DBUserApiKey.config_type == req.config_type)
+            .values(is_active=False)
+        )
+
+    api_key_val = req.api_key
+    if req.import_from_id:
+        result = await db.execute(
+            select(DBUserApiKey)
+            .where(DBUserApiKey.id == req.import_from_id, DBUserApiKey.user_id == user.id)
+        )
+        existing_key = result.scalar_one_or_none()
+        if existing_key:
+            api_key_val = existing_key.api_key
+
+    if not api_key_val:
+        raise HTTPException(status_code=400, detail="API Key 不能为空")
+
+    key = DBUserApiKey(
+        user_id=user.id,
+        provider=req.provider,
+        provider_name=req.provider_name,
+        api_key=api_key_val,
+        base_url=req.base_url,
+        model_name=req.model_name,
+        config_type=req.config_type,
+        notes=req.notes,
+        is_active=req.is_active,
+    )
+    db.add(key)
+    await db.flush()
+
+    logger.info(f"用户 {user.username} 创建 API Key 配置: {req.provider_name}")
+    return _apikey_to_response(key)
+
+
+@router.put("/api-keys/{key_id}")
+async def update_api_key(
+    key_id: str,
+    req: ApiKeyUpdate,
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """更新 API Key 配置"""
+    from app.models.db import DBUserApiKey
+    result = await db.execute(
+        select(DBUserApiKey)
+        .where(DBUserApiKey.id == key_id, DBUserApiKey.user_id == user.id)
+    )
+    key = result.scalar_one_or_none()
+    if not key:
+        raise HTTPException(status_code=404, detail="API Key 配置不存在")
+
+    key.provider = req.provider
+    key.provider_name = req.provider_name
+    key.base_url = req.base_url
+    key.model_name = req.model_name
+    if req.config_type is not None:
+        key.config_type = req.config_type
+    if req.notes is not None:
+        key.notes = req.notes
+    if req.api_key is not None:
+        key.api_key = req.api_key
+    await db.flush()
+
+    logger.info(f"用户 {user.username} 更新 API Key 配置: {req.provider_name}")
+    return _apikey_to_response(key)
+
+
+@router.delete("/api-keys/{key_id}", status_code=204)
+async def delete_api_key(
+    key_id: str,
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """删除 API Key 配置"""
+    from app.models.db import DBUserApiKey
+
+    result = await db.execute(
+        select(DBUserApiKey)
+        .where(DBUserApiKey.id == key_id, DBUserApiKey.user_id == user.id)
+    )
+    key = result.scalar_one_or_none()
+    if not key:
+        raise HTTPException(status_code=404, detail="API Key 配置不存在")
+
+    await db.delete(key)
+    await db.flush()
+    logger.info(f"用户 {user.username} 删除 API Key 配置: {key_id}")
+
+
+@router.put("/api-keys/{key_id}/activate")
+async def activate_api_key(
+    key_id: str,
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """设为当前激活的 API Key 配置"""
+    from app.models.db import DBUserApiKey
+
+    result = await db.execute(
+        select(DBUserApiKey)
+        .where(DBUserApiKey.id == key_id, DBUserApiKey.user_id == user.id)
+    )
+    key = result.scalar_one_or_none()
+    if not key:
+        raise HTTPException(status_code=404, detail="API Key 配置不存在")
+
+    # 取消其他激活（同类型）
+    await db.execute(
+        update(DBUserApiKey)
+        .where(DBUserApiKey.user_id == user.id, DBUserApiKey.config_type == key.config_type)
+        .values(is_active=False)
+    )
+    key.is_active = True
+    await db.flush()
+
+    logger.info(f"用户 {user.username} 激活 API Key 配置: {key.provider_name}")
+    return _apikey_to_response(key)
