@@ -190,6 +190,7 @@ class DBUploadedFile(Base):
         nullable=True,
     )
     sesson_id: Mapped[uuid.UUID | None] = mapped_column(
+    session_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("chat_sessions.id", ondelete="SET NULL"),
         nullable=True,
