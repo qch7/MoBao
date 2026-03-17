@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     APP_VERSION: str = "1.0.0"
     DEBUG: bool = False
 
-    # 大模型供应商 (deepseek / qianwen / openai / other)
+    # 大模型供应商 (deepseek / qianwen / openai / doubao / kimi / siliconflow / minimax / other)
     LLM_PROVIDER: str = "qianwen"
 
     # 大模型配置 (支持 OpenAI 兼容接口)
@@ -40,6 +40,24 @@ class Settings(BaseSettings):
     EMBEDDING_BASE_URL: Optional[str] = None
     EMBEDDING_MODEL: str = "text-embedding-v3"
     EMBEDDING_DIMENSIONS: int = 1024  # text-embedding-v3 默认维度
+
+    # 图像模型配置
+    IMAGE_API_KEY: Optional[str] = None
+    IMAGE_BASE_URL: Optional[str] = None
+    IMAGE_MODEL: str = "wanx-v1"
+    IMAGE_PROVIDER: str = "qianwen"
+
+    # 视频模型配置
+    VIDEO_API_KEY: Optional[str] = None
+    VIDEO_BASE_URL: Optional[str] = None
+    VIDEO_MODEL: str = ""
+    VIDEO_PROVIDER: str = ""
+
+    # 音频模型配置
+    AUDIO_API_KEY: Optional[str] = None
+    AUDIO_BASE_URL: Optional[str] = None
+    AUDIO_MODEL: str = ""
+    AUDIO_PROVIDER: str = ""
 
     # RAG 配置
     CHUNK_SIZE: int = 512

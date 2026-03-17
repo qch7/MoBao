@@ -33,37 +33,35 @@ def _build_graph():
     builder.add_node("doc_generator", doc_generator_node)
 
     # 2. 条件路由：Supervisor → 下一个节点
-    def router(state: SystemState) -> str:
+    def router(state: SystemState):
         next_node = state.get("next_route", "interviewer")
         if next_node in ("interviewer", "rag_agent", "architect"):
             return next_node
+        if next_node == "generate":
+            required = state.get("required_outputs", ["ppt", "doc"])
+            targets = []
+            if "ppt" in required:
+                targets.append("ppt_generator")
+            if "doc" in required:
+                targets.append("doc_generator")
+            return targets if targets else [END]
         return END
 
     builder.add_edge(START, "supervisor")
     builder.add_conditional_edges("supervisor", router)
 
-    # 各支路完成后结束
+    # rag_agent 是内部处理节点，处理完后回到 supervisor 继续决策
+    builder.add_edge("rag_agent", "supervisor")
+
+    # 用户交互节点完成后结束本轮（等待用户下一条消息）
     builder.add_edge("interviewer", END)
-    builder.add_edge("rag_agent", END)
-
-    # Architect → 并行 fan-out 到生成器
-    def route_generators(state: SystemState) -> list[str]:
-        required = state.get("required_outputs", ["ppt", "doc"])
-        targets = []
-        if "ppt" in required:
-            targets.append("ppt_generator")
-        if "doc" in required:
-            targets.append("doc_generator")
-        # 空列表时必须显式走向 END，否则图会挂起
-        return targets if targets else [END]
-
-    builder.add_conditional_edges("architect", route_generators)
+    builder.add_edge("architect", END)
     builder.add_edge("ppt_generator", END)
     builder.add_edge("doc_generator", END)
 
-    # 编译
+    # 编译（设置递归上限防止无限循环）
     compiled = builder.compile()
-    logger.info("LangGraph workflow compiled successfully")
+    logger.info("LangGraph workflow compiled successfully (with rag_agent loop)")
     return compiled
 
 
@@ -73,3 +71,4 @@ def get_graph():
     if _compiled_graph is None:
         _compiled_graph = _build_graph()
     return _compiled_graph
+

@@ -49,6 +49,7 @@ async def process_graph_chat(db: AsyncSession, request: ChatRequest, user_id: Op
     db_messages = result.scalars().all()
 
     langchain_messages = []
+    all_file_ids = []
     for msg in db_messages:
         if msg.role == MessageRole.USER.value:
             langchain_messages.append(HumanMessage(content=msg.content))
@@ -56,6 +57,9 @@ async def process_graph_chat(db: AsyncSession, request: ChatRequest, user_id: Op
             langchain_messages.append(AIMessage(content=msg.content))
         else:
             langchain_messages.append(SystemMessage(content=msg.content))
+        # 收集整个会话中所有消息的附件 file_id
+        if msg.attachments:
+            all_file_ids.extend(msg.attachments)
 
     # 获取用户专属的所有分板块 LLM 配置字典
     llm_configs = await get_active_llm_configs_for_user(user_id, db)
@@ -67,18 +71,19 @@ async def process_graph_chat(db: AsyncSession, request: ChatRequest, user_id: Op
         "session_id": str(session.id),
         "teacher_intent": session.teaching_intent or {},
         "rag_context": session.rag_context or "",
-        "blueprint": {},
+        "blueprint": session.blueprint or {},
         "required_outputs": ["ppt", "doc"],
         "generated_files": {},
         "llm_configs": llm_configs,
         "next_route": None,
         "error_occurred": False,
+        "file_ids": all_file_ids,
     }
 
     # 3. 运行 LangGraph 智能总路线
     app_graph = get_graph()
     try:
-        final_state = await app_graph.ainvoke(initial_state)
+        final_state = await app_graph.ainvoke(initial_state, {"recursion_limit": 10})
     except Exception as e:
         logger.error(f"LangGraph execution failed: {e}")
         raise
@@ -105,14 +110,17 @@ async def process_graph_chat(db: AsyncSession, request: ChatRequest, user_id: Op
         )
         db.add(assistant_msg)
 
-    # 更新会话的教学意图和 RAG 上下文（如果已被节点更新）
+    # 更新会话的教学意图、RAG 上下文和蓝图（如果已被节点更新）
     new_intent_dict = final_state.get("teacher_intent", {})
     new_rag_context = final_state.get("rag_context", "")
+    new_blueprint = final_state.get("blueprint", {})
     update_values = {}
     if new_intent_dict:
         update_values["teaching_intent"] = new_intent_dict
     if new_rag_context:
         update_values["rag_context"] = new_rag_context
+    if new_blueprint:
+        update_values["blueprint"] = new_blueprint
     if update_values:
         await db.execute(
             update(DBChatSession)
