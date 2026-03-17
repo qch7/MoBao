@@ -233,6 +233,7 @@ class ApiKeyCreate(BaseModel):
     api_key: str = ""
     base_url: str
     model_name: str
+    model_type: str = "text"      # text, image, video, audio, embedding
     config_type: str = "default"  # default, interviewer, supervisor, architect, rag_agent
     notes: str = ""
     is_active: bool = False
@@ -247,6 +248,7 @@ class ApiKeyUpdate(BaseModel):
     api_key: Optional[str] = None   # None 表示不修改
     base_url: str
     model_name: str
+    model_type: Optional[str] = None
     config_type: Optional[str] = None
     notes: Optional[str] = None
 
@@ -260,6 +262,7 @@ class ApiKeyResponse(BaseModel):
     api_key_masked: str       # 脱敏后的 key
     base_url: str
     model_name: str
+    model_type: str
     config_type: str
     notes: str
     is_active: bool

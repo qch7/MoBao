@@ -321,6 +321,7 @@ def _apikey_to_response(k) -> ApiKeyResponse:
         api_key_masked=mask_api_key(k.api_key),
         base_url=k.base_url,
         model_name=k.model_name,
+        model_type=k.model_type,
         config_type=k.config_type,
         notes=k.notes,
         is_active=k.is_active,
@@ -353,11 +354,15 @@ async def create_api_key(
 ):
     """新增 API Key 配置"""
     from app.models.db import DBUserApiKey
-    # 如果设为激活，先取消相同 config_type 下其他激活
+    # 如果设为激活，先取消相同 config_type 和 model_type 下其他激活
     if req.is_active:
         await db.execute(
             update(DBUserApiKey)
-            .where(DBUserApiKey.user_id == user.id, DBUserApiKey.config_type == req.config_type)
+            .where(
+                DBUserApiKey.user_id == user.id, 
+                DBUserApiKey.config_type == req.config_type,
+                DBUserApiKey.model_type == req.model_type
+            )
             .values(is_active=False)
         )
 
@@ -381,6 +386,7 @@ async def create_api_key(
         api_key=api_key_val,
         base_url=req.base_url,
         model_name=req.model_name,
+        model_type=req.model_type,
         config_type=req.config_type,
         notes=req.notes,
         is_active=req.is_active,
@@ -413,6 +419,8 @@ async def update_api_key(
     key.provider_name = req.provider_name
     key.base_url = req.base_url
     key.model_name = req.model_name
+    if req.model_type is not None:
+        key.model_type = req.model_type
     if req.config_type is not None:
         key.config_type = req.config_type
     if req.notes is not None:
@@ -464,10 +472,14 @@ async def activate_api_key(
     if not key:
         raise HTTPException(status_code=404, detail="API Key 配置不存在")
 
-    # 取消其他激活（同类型）
+    # 取消其他激活（同类别同类型）
     await db.execute(
         update(DBUserApiKey)
-        .where(DBUserApiKey.user_id == user.id, DBUserApiKey.config_type == key.config_type)
+        .where(
+            DBUserApiKey.user_id == user.id, 
+            DBUserApiKey.config_type == key.config_type,
+            DBUserApiKey.model_type == key.model_type
+        )
         .values(is_active=False)
     )
     key.is_active = True

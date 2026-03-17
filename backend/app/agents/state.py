@@ -53,3 +53,7 @@ class SystemState(TypedDict):
     # 错误标记（任意节点异常时置为 True）
     error_occurred: bool
 
+    # 当前消息附带的文件 ID 列表（用于 Supervisor 判断是否需要走 RAG）
+    file_ids: Optional[List[str]]
+
+
