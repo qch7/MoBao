@@ -52,9 +52,10 @@ export const chatApi = {
 
 // 文件相关API
 export const fileApi = {
-    upload: (formData) => api.post('/files/upload', formData, {
+    upload: (formData, config = {}) => api.post('/files/upload', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
         timeout: 300000,
+        ...config,
     }),
     getInfo: (id) => api.get(`/files/${id}`),
     getContent: (id) => api.get(`/files/${id}/content`),

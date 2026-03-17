@@ -189,11 +189,10 @@ class DBUploadedFile(Base):
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=True,
     )
-    sesson_id: Mapped[uuid.UUID | None] = mapped_column(
-    session_id: Mapped[uuid.UUID | None] = mapped_column(
+    session_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("chat_sessions.id", ondelete="SET NULL"),
-        nullable=True,
+        ForeignKey("chat_sessions.id", ondelete="CASCADE"),
+        nullable=False,
     )
     filename: Mapped[str] = mapped_column(String(500), nullable=False)
     file_type: Mapped[str] = mapped_column(String(20), nullable=False)
