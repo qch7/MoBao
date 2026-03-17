@@ -1,6 +1,8 @@
 """文件上传/下载 API（MinIO 持久化版）"""
 import os
 import uuid
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends, Query
+from fastapi.responses import FileResponse
 import tempfile
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends
 from fastapi.responses import StreamingResponse
@@ -18,11 +20,18 @@ from app.database import get_db
 
 router = APIRouter(prefix="/api/files", tags=["文件管理"])
 
+def _parse_uuid(value: str, *, field_name: str = "id") -> uuid.UUID:
+    try:
+        return uuid.UUID(value)
+    except Exception:
+        raise HTTPException(status_code=400, detail=f"无效的 {field_name}")
+
 
 @router.post("/upload")
 async def upload_file(
     file: UploadFile = File(...),
     description: str = Form(""),
+    session_id: str = Form(...),
     user: DBUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -61,6 +70,7 @@ async def upload_file(
         db_file = DBUploadedFile(
             id=uuid.UUID(file_id),
             user_id=user.id,
+            session_id=uuid.UUID(session_id),
             filename=file.filename,
             file_type=file_type.value,
             file_path=object_name,
@@ -73,6 +83,7 @@ async def upload_file(
 
         return {
             "id": file_id,
+            "session_id": session_id,
             "filename": file.filename,
             "file_type": file_type.value,
             "file_size": len(content),
@@ -83,10 +94,52 @@ async def upload_file(
         raise HTTPException(status_code=500, detail=f"文件上传失败: {str(e)}")
 
 
+@router.get("/batch")
+async def get_files_batch(
+    ids: str = Query("", description="逗号分隔的文件ID列表"),
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """批量获取文件信息（用于对话历史附件渲染）"""
+    raw_ids = [s.strip() for s in (ids or "").split(",") if s.strip()]
+    if not raw_ids:
+        return []
+
+    file_ids: list[uuid.UUID] = []
+    for fid in raw_ids:
+        try:
+            file_ids.append(uuid.UUID(fid))
+        except Exception:
+            continue
+
+    if not file_ids:
+        return []
+
+    result = await db.execute(
+        select(DBUploadedFile).where(
+            DBUploadedFile.user_id == user.id,
+            DBUploadedFile.id.in_(file_ids),
+        )
+    )
+    files = result.scalars().all()
+    return [
+        {
+            "id": str(f.id),
+            "session_id": str(f.session_id),
+            "filename": f.filename,
+            "file_type": f.file_type,
+            "file_size": f.file_size,
+            "description": f.description,
+            "created_at": f.created_at.isoformat(),
+        }
+        for f in files
+    ]
+
+
 @router.get("/{file_id}")
 async def get_file_info(file_id: str, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """获取文件信息"""
-    db_file = await _get_db_file(db, file_id)
+    db_file = await _get_db_file(db, file_id, user_id=user.id)
     if not db_file:
         raise HTTPException(status_code=404, detail="文件不存在")
     return {
@@ -103,7 +156,7 @@ async def get_file_info(file_id: str, user: DBUser = Depends(get_current_user), 
 @router.get("/{file_id}/content")
 async def get_file_content(file_id: str, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     """获取文件解析后的文本内容"""
-    db_file = await _get_db_file(db, file_id)
+    db_file = await _get_db_file(db, file_id, user_id=user.id)
     if not db_file:
         raise HTTPException(status_code=404, detail="文件不存在")
     return {"content": db_file.extracted_content}
@@ -114,7 +167,7 @@ async def download_file(file_id: str, user: DBUser = Depends(get_current_user), 
     """下载原始文件（从 MinIO 获取）"""
     from app.services.minio_service import minio_service
 
-    db_file = await _get_db_file(db, file_id)
+    db_file = await _get_db_file(db, file_id, user_id=user.id)
     if not db_file:
         raise HTTPException(status_code=404, detail="文件不存在")
 
@@ -130,10 +183,19 @@ async def download_file(file_id: str, user: DBUser = Depends(get_current_user), 
     )
 
 
-async def _get_db_file(db: AsyncSession, file_id: str) -> Optional[DBUploadedFile]:
+async def _get_db_file(
+    db: AsyncSession,
+    file_id: str,
+    *,
+    user_id: Optional[uuid.UUID] = None,
+) -> Optional[DBUploadedFile]:
     """从数据库获取文件记录"""
+    parsed_id = _parse_uuid(file_id, field_name="file_id")
+    stmt = select(DBUploadedFile).where(DBUploadedFile.id == parsed_id)
+    if user_id:
+        stmt = stmt.where(DBUploadedFile.user_id == user_id)
     result = await db.execute(
-        select(DBUploadedFile).where(DBUploadedFile.id == file_id)
+        stmt
     )
     return result.scalar_one_or_none()
 
@@ -145,6 +207,7 @@ async def get_uploaded_file(db: AsyncSession, file_id: str) -> Optional[Uploaded
         return None
     return UploadedFile(
         id=str(db_file.id),
+        session_id=str(db_file.session_id),
         filename=db_file.filename,
         file_type=db_file.file_type,
         file_path=db_file.file_path,

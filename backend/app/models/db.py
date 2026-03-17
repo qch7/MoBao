@@ -60,6 +60,9 @@ class DBUser(Base):
     uploaded_files: Mapped[list["DBUploadedFile"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
+    outputed_files: Mapped[list["DBOutputedFile"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
     knowledge_documents: Mapped[list["DBKnowledgeDocument"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
@@ -190,6 +193,8 @@ class DBChatSession(Base):
     )
     teaching_intent: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     rag_context: Mapped[str | None] = mapped_column(Text, nullable=True, default="")
+    is_pinned: Mapped[bool] = mapped_column(Boolean, default=False)
+    pinned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow
     )
@@ -247,6 +252,11 @@ class DBUploadedFile(Base):
         ForeignKey("users.id", ondelete="CASCADE"),
         nullable=True,
     )
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("chat_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
     filename: Mapped[str] = mapped_column(String(500), nullable=False)
     file_type: Mapped[str] = mapped_column(String(20), nullable=False)
     file_path: Mapped[str] = mapped_column(String(1000), nullable=False)
@@ -259,6 +269,41 @@ class DBUploadedFile(Base):
 
     # 关系
     user: Mapped["DBUser | None"] = relationship(back_populates="uploaded_files")
+
+
+# ─── 3.5 产出文件 ─────────────────────────────────────────
+
+class DBOutputedFile(Base):
+    __tablename__ = "outputed_files"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=_new_uuid
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("chat_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    courseware_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("courseware_results.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)
+    filename: Mapped[str] = mapped_column(String(500), nullable=False)
+    file_path: Mapped[str] = mapped_column(String(1000), nullable=False)
+    file_size: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow
+    )
+
+    # 关系
+    user: Mapped["DBUser | None"] = relationship(back_populates="outputed_files")
 
 
 # ─── 4. 课件生成结果 ──────────────────────────────────────
