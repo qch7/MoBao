@@ -26,17 +26,27 @@ def _parse_uuid(value: str, *, field_name: str = "id") -> uuid.UUID:
         raise HTTPException(status_code=400, detail=f"无效的 {field_name}")
 
 
+from typing import Optional
+from app.models.db import DBChatSession
+
 @router.post("/upload")
 async def upload_file(
     file: UploadFile = File(...),
     description: str = Form(""),
-    session_id: str = Form(...),
+    session_id: Optional[str] = Form(None),
     user: DBUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """上传参考资料文件"""
     try:
         from app.services.minio_service import minio_service
+
+        # 如果没有提供 session_id，则创建一个新会话
+        if not session_id:
+            new_session = DBChatSession(user_id=user.id, title="新课件对话")
+            db.add(new_session)
+            await db.flush()
+            session_id = str(new_session.id)
 
         # 读取文件内容
         content = await file.read()
