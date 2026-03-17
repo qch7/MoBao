@@ -56,7 +56,9 @@
           <div v-if="recentFiles.length > 0" class="files-list">
             <div v-for="file in recentFiles" :key="file.id" class="file-item">
               <div class="file-info">
-                <span class="file-icon">{{ getFileIcon(file.file_type) }}</span>
+                <div class="file-icon">
+                  <FileIcon :filename="file.filename" />
+                </div>
                 <div class="file-details">
                   <span class="file-name">{{ file.filename }}</span>
                   <span class="file-size">{{ formatFileSize(file.file_size) }}</span>
@@ -70,6 +72,34 @@
           <div v-else class="empty-state">
             <p>暂无文件记录</p>
             <router-link to="/knowledge" class="btn btn-sm btn-primary">上传文件</router-link>
+          </div>
+        </div>
+
+        <!-- 最近产出 -->
+        <div class="workspace-card card anim-4">
+          <div class="card-header">
+            <h3 class="serif">最近产出</h3>
+            <router-link to="/preview" class="view-all-link">查看全部</router-link>
+          </div>
+          <div v-if="recentProducedFiles.length > 0" class="files-list">
+            <div v-for="item in recentProducedFiles" :key="item.download_url" class="file-item">
+              <div class="file-info">
+                <div class="file-icon">
+                  <FileIcon :filename="item.filename" />
+                </div>
+                <div class="file-details">
+                  <span class="file-name">{{ item.filename }}</span>
+                  <span class="file-size">{{ formatTime(item.created_at) }}</span>
+                </div>
+              </div>
+              <div class="file-actions">
+                <a :href="item.download_url" class="btn-text" target="_blank">下载</a>
+              </div>
+            </div>
+          </div>
+          <div v-else class="empty-state">
+            <p>暂无产出记录</p>
+            <router-link to="/chat" class="btn btn-sm btn-primary">先完成对话</router-link>
           </div>
         </div>
       </section>
@@ -146,25 +176,22 @@
 
 <script setup>
 import { ref, onMounted } from 'vue'
-import { chatApi } from '../api'
+import { workspaceApi } from '../api'
+import { formatFileSize } from '../utils/fileDisplay'
+import FileIcon from '../components/FileIcon.vue'
 
 // 响应式数据
 const recentSession = ref(null)
 const recentFiles = ref([])
+const recentProducedFiles = ref([])
 
 // 加载最近数据
 const loadRecentData = async () => {
   try {
-    // 获取最近的对话
-    const { data: sessions } = await chatApi.getSessions()
-    if (sessions?.length) {
-      // 按更新时间排序，取最近的一个
-      const sortedSessions = sessions.sort((a, b) => 
-        new Date(b.updated_at || b.created_at).getTime() - new Date(a.updated_at || a.created_at).getTime()
-      )
-      recentSession.value = sortedSessions[0]
-    }
-    recentFiles.value = [] // 清空模拟数据
+    const { data } = await workspaceApi.recent()
+    recentSession.value = data?.session || null
+    recentFiles.value = data?.uploaded_files || []
+    recentProducedFiles.value = data?.produced_files || []
   } catch (error) {
     console.error('加载最近数据失败:', error)
   }
@@ -174,27 +201,6 @@ const loadRecentData = async () => {
 const formatTime = (timeString) => {
   if (!timeString) return '未知时间'
   return new Date(timeString).toLocaleString('zh-CN')
-}
-
-// 格式化文件大小
-const formatFileSize = (size) => {
-  if (!size) return '0 B'
-  const units = ['B', 'KB', 'MB']
-  let index = 0
-  while (size >= 1024 && index < 2) {
-    size /= 1024
-    index++
-  }
-  return `${size.toFixed(index ? 1 : 0)} ${units[index]}`
-}
-
-// 获取文件图标
-const getFileIcon = (fileType) => {
-  const iconMap = {
-    docx: '📄', pptx: '📊', pdf: '📋', xlsx: '📈', txt: '📝',
-    jpg: '🖼️', png: '🖼️', gif: '🎞️'
-  }
-  return iconMap[fileType?.toLowerCase()] || '📁'
 }
 
 // 组件挂载时加载数据

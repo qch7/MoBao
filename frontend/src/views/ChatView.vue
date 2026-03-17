@@ -335,6 +335,19 @@ const formatFileSize = (bytes) => {
   return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i]
 }
 
+const formatMessageTime = (timestamp) => {
+  if (!timestamp) return ''
+  const date = new Date(timestamp)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleTimeString()
+}
+
+const toArray = (value) => {
+  if (Array.isArray(value)) return value
+  if (!value) return []
+  return [value]
+}
+
 const removeFile = (index) => {
   uploadedFiles.value.splice(index, 1)
 }
@@ -372,7 +385,47 @@ const fetchSessionDetail = async (id) => {
       chatApi.getSession(id),
       chatApi.getIntent(id).catch(() => null),
     ])
-    messages.value = msgRes.data?.messages || []
+    const rawMessages = msgRes.data?.messages || []
+    console.log('原始消息数据:', msgRes)
+    const normalizedMessages = rawMessages.map((m) => ({
+      id: m.id,
+      role: m.role,
+      content: m.content,
+      time: m.time || formatMessageTime(m.timestamp),
+      attachments: toArray(m.attachments),
+      files: toArray(m.files),
+    }))
+
+    const fileIds = [
+      ...new Set(
+        normalizedMessages
+          .flatMap((m) => m.attachments || [])
+          .filter(Boolean)
+      )
+    ]
+
+    if (fileIds.length > 0) {
+      const fileRes = await fileApi.getBatch(fileIds).catch(() => ({ data: [] }))
+      const fileList = fileRes.data || []
+      const fileMap = new Map(fileList.map((f) => [f.id, f]))
+      normalizedMessages.forEach((m) => {
+        if (m.files && m.files.length > 0) return
+        m.files = (m.attachments || []).map((fid) => {
+          const f = fileMap.get(fid)
+          if (!f) {
+            return { id: fid, name: fid, size: 0, type: '文件' }
+          }
+          return {
+            id: f.id,
+            name: f.filename,
+            size: f.file_size ?? 0,
+            type: f.file_type || getFileTypeLabel(f.filename),
+          }
+        })
+      })
+    }
+
+    messages.value = normalizedMessages
     // intent 接口返回的是原始 TeachingIntent 对象，与 sendMessage 一致
     if (intentRes?.data) {
       const intent = intentRes.data
@@ -422,10 +475,11 @@ const handleFileSelect = async (file) => {
   
   uploadedFiles.value.push(fileObj)
   const fileIndex = uploadedFiles.value.length - 1
-
   const fd = new FormData()
   fd.append('file', file.raw)
-  fd.append('session_id', currentSessionId.value || '')
+  if (currentSessionId.value) {
+    fd.append('session_id', currentSessionId.value)
+  }
 
   try {
     const uploadRes = await fileApi.upload(fd, {
@@ -441,6 +495,14 @@ const handleFileSelect = async (file) => {
     uploadedFiles.value[fileIndex].status = 'success'
     uploadedFiles.value[fileIndex].progress = 100
     ElMessage.success(`${file.name} 上传成功`)
+
+    // 如果当前还没有会话（新建页直接上传），则以上传接口创建的会话为准，
+    // 确保后续 send 时 file_ids 会挂到同一个 session 下。
+    if (!currentSessionId.value && uploadRes.data?.session_id) {
+      currentSessionId.value = uploadRes.data.session_id
+      router.push({ name: 'ChatSession', params: { sessionId: uploadRes.data.session_id } })
+      fetchSessions()
+    }
   } catch (error) {
     uploadedFiles.value[fileIndex].status = 'error'
     ElMessage.error(`${file.name} 上传失败，请重试`)
@@ -523,6 +585,7 @@ const handleSend = async () => {
   }
   messages.value.push(userMsg)
   inputText.value = ''
+  clearAllFiles()
   await scrollToBottom()
 
   loading.value.send = true
@@ -551,7 +614,6 @@ const handleSend = async () => {
     messages.value.push(assistantMsg)
     await scrollToBottom()
 
-    clearAllFiles()
 
     if (data.teaching_intent) {
       const intent = data.teaching_intent

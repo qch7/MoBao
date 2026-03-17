@@ -50,12 +50,22 @@ export const chatApi = {
     getIntent: (id) => api.get(`/chat/sessions/${id}/intent`), // 仅获取数据库意图使用普通路由即可
 }
 
+// 工作台相关API
+export const workspaceApi = {
+    recent: () => api.get('/workspace/recent'),
+    getSession: (id) => api.get(`/workspace/sessions/${id}`),
+    getFiles: (sessionId) => api.get(`/workspace/files/${sessionId}`),
+}
+
 // 文件相关API
 export const fileApi = {
     upload: (formData, config = {}) => api.post('/files/upload', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
         timeout: 300000,
         ...config,
+    }),
+    getBatch: (ids = []) => api.get('/files/batch', {
+        params: { ids: Array.isArray(ids) ? ids.join(',') : String(ids || '') },
     }),
     getInfo: (id) => api.get(`/files/${id}`),
     getContent: (id) => api.get(`/files/${id}/content`),

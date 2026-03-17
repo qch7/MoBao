@@ -10,6 +10,7 @@
 -- ========================================
 -- DROP TABLE IF EXISTS knowledge_chunks CASCADE;
 -- DROP TABLE IF EXISTS knowledge_documents CASCADE;
+-- DROP TABLE IF EXISTS outputed_files CASCADE;
 -- DROP TABLE IF EXISTS courseware_results CASCADE;
 -- DROP TABLE IF EXISTS chat_messages CASCADE;
 -- DROP TABLE IF EXISTS uploaded_files CASCADE;
@@ -69,7 +70,7 @@ CREATE TABLE IF NOT EXISTS uploaded_files (
     extracted_content TEXT DEFAULT '',
     created_at        TIMESTAMPTZ DEFAULT NOW()
 );
-
+ALTER TABLE uploaded_files ADD COLUMN IF NOT EXISTS session_id UUID REFERENCES chat_sessions(id) ON DELETE CASCADE;
 -- 4. 课件生成结果表
 CREATE TABLE IF NOT EXISTS courseware_results (
     id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -81,6 +82,19 @@ CREATE TABLE IF NOT EXISTS courseware_results (
     ppt_outline   JSONB,
     lesson_plan   JSONB,
     error_message TEXT,
+    created_at    TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 4.5 产出文件表（记录每次生成的具体文件）
+CREATE TABLE IF NOT EXISTS outputed_files (
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id       UUID REFERENCES users(id) ON DELETE CASCADE,
+    session_id    UUID NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+    courseware_id UUID REFERENCES courseware_results(id) ON DELETE SET NULL,
+    kind          VARCHAR(20) NOT NULL, -- ppt/word/game/other
+    filename      VARCHAR(500) NOT NULL,
+    file_path     VARCHAR(1000) NOT NULL,
+    file_size     INTEGER DEFAULT 0,
     created_at    TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -115,9 +129,11 @@ ALTER TABLE teacher_profiles ADD COLUMN IF NOT EXISTS region VARCHAR(100) NOT NU
 -- ========================================
 CREATE INDEX IF NOT EXISTS idx_messages_session_time ON chat_messages(session_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_courseware_session ON courseware_results(session_id);
+CREATE INDEX IF NOT EXISTS idx_outputed_files_session_time ON outputed_files(session_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_updated ON chat_sessions(updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON chat_sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_chunks_doc_id ON knowledge_chunks(doc_id);
 CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
 CREATE INDEX IF NOT EXISTS idx_uploaded_files_user ON uploaded_files(user_id);
+CREATE INDEX IF NOT EXISTS idx_outputed_files_user ON outputed_files(user_id);
 CREATE INDEX IF NOT EXISTS idx_knowledge_docs_user ON knowledge_documents(user_id);

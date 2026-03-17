@@ -43,6 +43,7 @@ from app.models.db import (  # noqa: F401
     DBChatSession,
     DBChatMessage,
     DBUploadedFile,
+    DBOutputedFile,
     DBCoursewareResult,
     DBKnowledgeDocument,
     DBKnowledgeChunk,
