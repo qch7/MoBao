@@ -1,15 +1,14 @@
 """文件上传/下载 API（MinIO 持久化版）"""
 import os
 import uuid
-from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends, Query
-from fastapi.responses import FileResponse
 import tempfile
-from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends
-from fastapi.responses import StreamingResponse
+import io
 from typing import Optional
+
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends, Query
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-import io
 
 from app.models import UploadedFile
 from app.models.db import DBUploadedFile, DBUser
@@ -150,6 +149,7 @@ async def get_file_info(file_id: str, user: DBUser = Depends(get_current_user), 
         "file_size": db_file.file_size,
         "description": db_file.description,
         "created_at": db_file.created_at.isoformat(),
+        "session_id": str(db_file.session_id),
     }
 
 
