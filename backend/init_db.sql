@@ -41,11 +41,15 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
     title            VARCHAR(255) NOT NULL DEFAULT '新课件对话',
     teaching_intent  JSONB,
     rag_context      TEXT DEFAULT '',
+    is_pinned        BOOLEAN DEFAULT FALSE,
+    pinned_at        TIMESTAMPTZ,
     created_at       TIMESTAMPTZ DEFAULT NOW(),
     updated_at       TIMESTAMPTZ DEFAULT NOW()
 );
 
 ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS rag_context TEXT DEFAULT '';
+ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS is_pinned BOOLEAN DEFAULT FALSE;
+ALTER TABLE chat_sessions ADD COLUMN IF NOT EXISTS pinned_at TIMESTAMPTZ;
 
 -- 2. 对话消息表
 CREATE TABLE IF NOT EXISTS chat_messages (
@@ -132,6 +136,7 @@ CREATE INDEX IF NOT EXISTS idx_courseware_session ON courseware_results(session_
 CREATE INDEX IF NOT EXISTS idx_outputed_files_session_time ON outputed_files(session_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_updated ON chat_sessions(updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON chat_sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_pinned ON chat_sessions(is_pinned, pinned_at DESC, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_chunks_doc_id ON knowledge_chunks(doc_id);
 CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
 CREATE INDEX IF NOT EXISTS idx_uploaded_files_user ON uploaded_files(user_id);

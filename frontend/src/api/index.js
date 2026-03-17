@@ -48,6 +48,8 @@ export const chatApi = {
     getSessions: () => api.get('/agent/chat/sessions'),
     getSession: (id) => api.get(`/agent/chat/sessions/${id}`),
     getIntent: (id) => api.get(`/chat/sessions/${id}/intent`), // 仅获取数据库意图使用普通路由即可
+    updateSession: (id, data) => api.patch(`/agent/chat/sessions/${id}`, data),
+    deleteSession: (id) => api.delete(`/agent/chat/sessions/${id}`),
 }
 
 // 工作台相关API

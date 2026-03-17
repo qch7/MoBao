@@ -14,6 +14,7 @@ from app.models.schemas import (  # noqa: F401
     CoursewareStatus,
     ChatMessage,
     ChatSession,
+    ChatSessionUpdateRequest,
     TeachingIntent,
     UploadedFile,
     SlideContent,

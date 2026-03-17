@@ -42,12 +42,36 @@
             <div class="session-marker"></div>
             <div class="session-info">
               <div class="session-title">
-                {{ s.title || '未命名卷宗' }}
+                <span class="session-title-text">{{ s.title || '未命名卷宗' }}</span>
+                <span v-if="s.is_pinned" class="pin-badge">置顶</span>
               </div>
               <div class="session-meta">
                 <span>{{ s.updated_at || s.created_at || '方才' }}</span>
                 <span class="tag" v-if="s.stage">{{ s.stage }}</span>
               </div>
+            </div>
+            <div class="session-actions" @click.stop>
+              <el-dropdown
+                trigger="click"
+                @command="(cmd) => handleSessionCommand(cmd, s)"
+              >
+                <el-button
+                  text
+                  size="small"
+                  class="session-more-btn"
+                  :icon="MoreFilled"
+                  @click.stop
+                />
+                <template #dropdown>
+                  <el-dropdown-menu>
+                    <el-dropdown-item command="togglePin">
+                      {{ s.is_pinned ? '取消置顶' : '置顶' }}
+                    </el-dropdown-item>
+                    <el-dropdown-item command="rename">重命名</el-dropdown-item>
+                    <el-dropdown-item command="delete" divided class="danger-item">删除</el-dropdown-item>
+                  </el-dropdown-menu>
+                </template>
+              </el-dropdown>
             </div>
           </div>
         </el-scrollbar>
@@ -277,7 +301,8 @@
 <script setup>
 import { onMounted, ref, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { MoreFilled } from '@element-plus/icons-vue'
 import { chatApi, fileApi, coursewareApi } from '../api'
 import { renderMarkdown } from '../utils/renderMarkdown'
 import FileIcon from '../components/FileIcon.vue'
@@ -459,6 +484,56 @@ const createNewSession = () => {
   messages.value = []
   intentSummary.value = ''
   router.push({ name: 'Chat' })
+}
+
+const handleSessionCommand = async (command, session) => {
+  if (!session?.id) return
+  try {
+    if (command === 'togglePin') {
+      await chatApi.updateSession(session.id, { is_pinned: !session.is_pinned })
+      await fetchSessions()
+      return
+    }
+
+    if (command === 'rename') {
+      const { value } = await ElMessageBox.prompt(
+        '请输入新的卷宗名称',
+        '重命名',
+        {
+          confirmButtonText: '确定',
+          cancelButtonText: '取消',
+          inputValue: session.title || '',
+          inputValidator: (val) => (val && val.trim().length > 0) || '名称不能为空',
+        }
+      )
+      const title = value?.trim()
+      if (!title) return
+      await chatApi.updateSession(session.id, { title })
+      await fetchSessions()
+      ElMessage.success('已重命名')
+      return
+    }
+
+    if (command === 'delete') {
+      await ElMessageBox.confirm(
+        '删除后将无法恢复，是否继续？',
+        '删除卷宗',
+        {
+          type: 'warning',
+          confirmButtonText: '删除',
+          cancelButtonText: '取消',
+        }
+      )
+      await chatApi.deleteSession(session.id)
+      if (currentSessionId.value === session.id) {
+        createNewSession()
+      }
+      await fetchSessions()
+      ElMessage.success('已删除')
+    }
+  } catch (e) {
+    // 用户取消时 ElMessageBox 会抛异常，这里静默即可
+  }
 }
 
 const handleFileSelect = async (file) => {
@@ -754,7 +829,7 @@ watch(
 
 .session-item {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 10px;
   padding: 10px 12px;
   border-radius: var(--radius-md);
@@ -762,6 +837,11 @@ watch(
   transition: var(--transition);
   margin-bottom: 4px;
   border: 1px solid transparent;
+}
+
+.session-info {
+  flex: 1;
+  min-width: 0;
 }
 
 .session-marker {
@@ -792,10 +872,42 @@ watch(
 }
 
 .session-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   font-size: 13px;
   font-weight: 500;
   margin-bottom: 3px;
   color: var(--ink-black);
+}
+
+.session-title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pin-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(217, 72, 15, 0.12);
+  color: var(--cinnabar);
+  font-size: 10px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.session-actions {
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.session-more-btn {
+  color: var(--text-muted);
+}
+
+.session-actions :deep(.danger-item) {
+  color: var(--cinnabar);
 }
 
 .session-meta {

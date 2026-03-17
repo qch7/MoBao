@@ -135,6 +135,8 @@ class DBChatSession(Base):
     )
     teaching_intent: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     rag_context: Mapped[str | None] = mapped_column(Text, nullable=True, default="")
+    is_pinned: Mapped[bool] = mapped_column(Boolean, default=False)
+    pinned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow
     )

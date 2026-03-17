@@ -1,6 +1,7 @@
 """对话管理服务 - 多轮对话与教学意图提取（PostgreSQL 持久化版）"""
 import logging
 import uuid as _uuid
+from datetime import datetime, timezone
 from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update
@@ -14,6 +15,9 @@ from app.models.db import DBChatSession, DBChatMessage,DBUploadedFile
 from app.services.llm_service import llm_service
 
 logger = logging.getLogger(__name__)
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
 
 SYSTEM_PROMPT = """你是一位专业的AI教学助手，名叫"教学智能体"。你的核心任务是通过多轮对话深入理解教师的教学思路，并协助生成高质量的课件。
 
@@ -104,6 +108,13 @@ async def process_chat(db: AsyncSession, request: ChatRequest, user_id: Optional
     )
     db.add(user_msg)
     await db.flush()
+
+    # 更新会话更新时间（子表插入不会自动触发 onupdate）
+    await db.execute(
+        update(DBChatSession)
+        .where(DBChatSession.id == session.id)
+        .values(updated_at=_utcnow())
+    )
 
     # 构建LLM消息列表（从数据库加载历史消息）
     result = await db.execute(
@@ -234,7 +245,11 @@ async def get_session(db: AsyncSession, session_id: str, user_id: Optional[_uuid
 
 async def list_sessions(db: AsyncSession, user_id: Optional[_uuid.UUID] = None) -> list:
     """列出用户的会话"""
-    stmt = select(DBChatSession).order_by(DBChatSession.updated_at.desc())
+    stmt = select(DBChatSession).order_by(
+        DBChatSession.is_pinned.desc(),
+        DBChatSession.pinned_at.desc().nulls_last(),
+        DBChatSession.updated_at.desc(),
+    )
     if user_id:
         stmt = stmt.where(DBChatSession.user_id == user_id)
     result = await db.execute(stmt)
@@ -244,9 +259,81 @@ async def list_sessions(db: AsyncSession, user_id: Optional[_uuid.UUID] = None) 
             "id": str(s.id),
             "title": s.title,
             "updated_at": s.updated_at.isoformat(),
+            "is_pinned": bool(getattr(s, "is_pinned", False)),
         }
         for s in sessions
     ]
+
+
+async def update_session(
+    db: AsyncSession,
+    session_id: str,
+    *,
+    user_id: _uuid.UUID,
+    title: Optional[str] = None,
+    is_pinned: Optional[bool] = None,
+) -> dict:
+    """更新会话（置顶/重命名）"""
+    try:
+        parsed_id = _uuid.UUID(session_id)
+    except Exception:
+        raise ValueError("invalid_session_id")
+
+    result = await db.execute(
+        select(DBChatSession).where(
+            DBChatSession.id == parsed_id,
+            DBChatSession.user_id == user_id,
+        )
+    )
+    session = result.scalar_one_or_none()
+    if not session:
+        raise LookupError("session_not_found")
+
+    values = {}
+    if title is not None:
+        values["title"] = title.strip()
+    if is_pinned is not None:
+        values["is_pinned"] = bool(is_pinned)
+        values["pinned_at"] = _utcnow() if is_pinned else None
+    if values:
+        values["updated_at"] = _utcnow()
+        await db.execute(
+            update(DBChatSession)
+            .where(DBChatSession.id == parsed_id)
+            .values(**values)
+        )
+        await db.flush()
+
+    return {
+        "id": str(session.id),
+        "title": values.get("title", session.title),
+        "is_pinned": values.get("is_pinned", getattr(session, "is_pinned", False)),
+    }
+
+
+async def delete_session(
+    db: AsyncSession,
+    session_id: str,
+    *,
+    user_id: _uuid.UUID,
+) -> None:
+    """删除会话（级联删除消息/附件记录由 DB 约束负责）"""
+    try:
+        parsed_id = _uuid.UUID(session_id)
+    except Exception:
+        raise ValueError("invalid_session_id")
+
+    result = await db.execute(
+        select(DBChatSession).where(
+            DBChatSession.id == parsed_id,
+            DBChatSession.user_id == user_id,
+        )
+    )
+    session = result.scalar_one_or_none()
+    if not session:
+        raise LookupError("session_not_found")
+    await db.delete(session)
+    await db.flush()
 
 async def get_files(db: AsyncSession, session_id: str, user_id: Optional[_uuid.UUID] = None) -> list:
     """获取会话相关的文件列表"""

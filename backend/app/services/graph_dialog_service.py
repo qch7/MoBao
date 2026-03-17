@@ -1,6 +1,7 @@
 """LangGraph 驱动的多智能体对话交互服务"""
 import logging
 import uuid as _uuid
+from datetime import datetime, timezone
 from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update
@@ -30,6 +31,13 @@ async def process_graph_chat(db: AsyncSession, request: ChatRequest, user_id: Op
     )
     db.add(user_msg)
     await db.flush()
+
+    # 更新会话更新时间（子表插入不会自动触发 onupdate）
+    await db.execute(
+        update(DBChatSession)
+        .where(DBChatSession.id == session.id)
+        .values(updated_at=datetime.now(timezone.utc))
+    )
 
     # 2. 准备 LangGraph 初始 State
     result = await db.execute(
