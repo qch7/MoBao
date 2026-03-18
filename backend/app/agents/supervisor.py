@@ -33,6 +33,15 @@ async def supervisor_node(state: SystemState) -> dict:
     file_ids = state.get("file_ids", [])
     rag_context = state.get("rag_context", "")
     blueprint = state.get("blueprint", {})
+
+    # New attachments in the current turn should always be parsed first.
+    # rag_agent will clear file_ids after consumption, so this does not loop.
+    if file_ids:
+        logger.info(
+            "Supervisor routing decision: rag_agent (deterministic: current turn has %s file attachments)",
+            len(file_ids),
+        )
+        return {"next_route": "rag_agent"}
     
     parser = PydanticOutputParser(pydantic_object=RouteResponse)
     
