@@ -49,7 +49,6 @@ async def process_graph_chat(db: AsyncSession, request: ChatRequest, user_id: Op
     db_messages = result.scalars().all()
 
     langchain_messages = []
-    all_file_ids = []
     for msg in db_messages:
         if msg.role == MessageRole.USER.value:
             langchain_messages.append(HumanMessage(content=msg.content))
@@ -57,9 +56,6 @@ async def process_graph_chat(db: AsyncSession, request: ChatRequest, user_id: Op
             langchain_messages.append(AIMessage(content=msg.content))
         else:
             langchain_messages.append(SystemMessage(content=msg.content))
-        # 收集整个会话中所有消息的附件 file_id
-        if msg.attachments:
-            all_file_ids.extend(msg.attachments)
 
     # 获取用户专属的所有分板块 LLM 配置字典
     llm_configs = await get_active_llm_configs_for_user(user_id, db)
@@ -77,7 +73,7 @@ async def process_graph_chat(db: AsyncSession, request: ChatRequest, user_id: Op
         "llm_configs": llm_configs,
         "next_route": None,
         "error_occurred": False,
-        "file_ids": all_file_ids,
+        "file_ids": request.file_ids or [],
     }
 
     # 3. 运行 LangGraph 智能总路线
