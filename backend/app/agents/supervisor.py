@@ -101,3 +101,8 @@ async def supervisor_node(state: SystemState) -> dict:
         next_step = "interviewer"
 
     return {"next_route": next_step}
+            updates["final_reply"] = decision.final_reply
+    else:
+        updates["next_route"] = decision.target_agent
+
+    return updates

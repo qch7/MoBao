@@ -151,9 +151,8 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
         }
 
     except Exception as e:
-        db_result.status = CoursewareStatus.FAILED.value
-        db_result.error_message = str(e)
-        await db.flush()
+        await db.rollback()
+        logger.error(f"课件生成失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"课件生成失败: {str(e)}")
 
 

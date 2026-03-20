@@ -41,7 +41,6 @@ CODEX_PPT_PROMPT = """请在当前目录下生成一个名为 `{js_filename}` �
 5. 每页添加页脚（课程名 + 页码），使用 warnIfSlideHasOverlaps 和 warnIfSlideElementsOutOfBounds 检查布局
 6. 最后使用 `pptx.writeFile({{ fileName: "{pptx_filename}" }})` 保存
 7. 总页数 10-20 页为宜
-8. 只生成 JS 文件，不要修改其他任何文件
 """
 
 
