@@ -97,14 +97,18 @@ async def process_graph_chat(db: AsyncSession, request: ChatRequest, user_id: Op
         )
         db.add(assistant_msg)
 
-    # 更新会话的教学意图和 RAG 上下文（如果已被节点更新）
+    # 更新会话的教学意图、RAG 上下文和大纲蓝图（如果已被节点更新）
     new_intent_dict = final_state.get("teacher_intent", {})
     new_rag_context = final_state.get("rag_context", "")
+    new_blueprint = final_state.get("blueprint", {})
     update_values = {}
     if new_intent_dict:
         update_values["teaching_intent"] = new_intent_dict
     if new_rag_context:
         update_values["rag_context"] = new_rag_context
+    if new_blueprint:
+        update_values["blueprint"] = new_blueprint
+    
     if update_values:
         await db.execute(
             update(DBChatSession)
