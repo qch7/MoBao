@@ -12,12 +12,17 @@
 
     <!-- 配置板块 Tab 导航 -->
     <div class="config-tabs">
-      <button
-        v-for="ctype in configTypes" :key="ctype.id"
-        class="config-tab" :class="{ active: activeConfigType === ctype.id }"
-        @click="activeConfigType = ctype.id"
-      >
+      <button v-for="ctype in activeConfigTypeOptions" :key="ctype.id" class="config-tab"
+        :class="{ active: activeConfigType === ctype.id }" @click="activeConfigType = ctype.id">
         {{ ctype.name }}
+      </button>
+    </div>
+
+    <!-- 模型类型 Tab 导航 -->
+    <div class="config-tabs sub-tabs">
+      <button v-for="mtype in DISPLAY_ORDER" :key="mtype" class="config-tab sub-tab"
+        :class="{ active: activeModelType === mtype }" @click="activeModelType = mtype">
+        {{ modelTypeName(mtype) }}
       </button>
     </div>
 
@@ -27,23 +32,23 @@
     </div>
 
     <!-- 空状态 -->
-    <div v-if="!loading && currentApiKeys.length === 0" class="empty-state">
-      <p class="empty-text">该板块尚未配置任何 API Key</p>
-      <p class="empty-hint">添加大模型供应商的 API Key 以在该场景下使用自定义模型配置</p>
-      <p class="empty-hint">未配置时将自动回退使用默认配置</p>
+    <div v-if="!loading && displayedApiKeys.length === 0" class="empty-state">
+      <p class="empty-text">当前类型尚未配置任何 API Key</p>
+      <p class="empty-hint">添加相应供应商的配置以使用自定义模型</p>
+      <p class="empty-hint">未配置时将自动回退使用总默认配置</p>
     </div>
 
     <!-- API Key 列表 -->
     <div v-else class="key-list">
-      <div
-        v-for="key in currentApiKeys" :key="key.id"
-        class="key-card" :class="{ active: key.is_active }"
-      >
+      <div v-for="key in displayedApiKeys" :key="key.id" class="key-card" :class="{ active: key.is_active }">
         <div class="key-card-header">
           <div class="provider-badge" :class="key.provider" v-html="providerIcon(key.provider)">
           </div>
           <div class="key-info">
-            <span class="key-provider-name">{{ key.provider_name }}</span>
+            <span class="key-provider-name">
+              {{ key.provider_name }}
+              <span class="type-badge">{{ modelTypeName(key.model_type) }}</span>
+            </span>
             <span class="key-model">{{ key.model_name }}</span>
           </div>
           <span v-if="key.is_active" class="active-badge">当前使用</span>
@@ -71,11 +76,7 @@
         </div>
 
         <div class="key-card-actions">
-          <button
-            v-if="!key.is_active"
-            class="btn btn-ghost btn-sm"
-            @click="handleActivate(key)"
-          >
+          <button v-if="!key.is_active" class="btn btn-ghost btn-sm" @click="handleActivate(key)">
             设为使用
           </button>
           <button class="btn btn-ghost btn-sm" @click="openEditModal(key)">
@@ -99,18 +100,41 @@
 
           <div class="modal-body">
             <!-- 从默认配置导入 -->
-            <div v-if="modalMode === 'create' && activeConfigType !== 'default' && defaultApiKeys.length > 0" class="form-group">
+            <div v-if="modalMode === 'create' && activeConfigType !== 'default' && defaultApiKeys.length > 0"
+              class="form-group">
               <label class="form-label">从默认配置快速导入</label>
               <div class="import-actions">
-                <button
-                  v-for="dk in defaultApiKeys" :key="dk.id"
-                  class="btn btn-ghost btn-sm import-btn"
-                  @click="importFromDefault(dk)"
-                  type="button"
-                >
+                <button v-for="dk in defaultApiKeys" :key="dk.id" class="btn btn-ghost btn-sm import-btn"
+                  @click="importFromDefault(dk)" type="button">
                   <span class="provider-option-icon" v-html="providerIcon(dk.provider)"></span>
                   {{ dk.provider_name }} <span class="import-btn-model">({{ dk.model_name }})</span>
+                  <span class="type-badge">{{ modelTypeName(dk.model_type) }}</span>
                   <span v-if="dk.is_active" class="active-tag-sm">当前使用</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 模型类型选择 -->
+            <div v-if="modalMode === 'create'" class="form-group config-tabs inline-tabs">
+              <button class="config-tab" :class="{ active: form.modelCategory === 'text' }"
+                @click="form.modelCategory = 'text'; form.model_type = 'text'; selectFirstPreset()" type="button">
+                文本模型
+              </button>
+              <button class="config-tab" :class="{ active: form.modelCategory === 'multimodal' }"
+                @click="form.modelCategory = 'multimodal'; form.model_type = 'image'; selectFirstPreset()"
+                type="button">
+                多模态模型
+              </button>
+            </div>
+
+            <div v-if="form.modelCategory === 'multimodal' || (modalMode === 'edit' && form.model_type !== 'text')"
+              class="form-group">
+              <label class="form-label">多模态类别</label>
+              <div class="config-tabs inline-tabs">
+                <button v-for="mt in multimodalModelTypes" :key="mt.id" class="config-tab"
+                  :class="{ active: form.model_type === mt.id }" @click="form.model_type = mt.id; selectFirstPreset()"
+                  type="button">
+                  {{ mt.name }}
                 </button>
               </div>
             </div>
@@ -119,12 +143,8 @@
             <div class="form-group">
               <label class="form-label">供应商</label>
               <div class="provider-selector">
-                <button
-                  v-for="p in presets" :key="p.provider"
-                  class="provider-option"
-                  :class="{ selected: form.provider === p.provider }"
-                  @click="selectPreset(p)"
-                >
+                <button v-for="p in currentAvailablePresets" :key="p.provider" class="provider-option"
+                  :class="{ selected: form.provider === p.provider }" @click="selectPreset(p)" type="button">
                   <span class="provider-option-icon" v-html="p.icon"></span>
                   {{ p.name }}
                 </button>
@@ -134,33 +154,20 @@
             <!-- 自定义供应商名 -->
             <div v-if="form.provider === 'other'" class="form-group">
               <label class="form-label">供应商名称</label>
-              <input
-                v-model="form.provider_name"
-                class="form-input"
-                placeholder="例如：Anthropic Claude"
-              />
+              <input v-model="form.provider_name" class="form-input" placeholder="例如：Anthropic Claude" />
             </div>
 
             <!-- API Key -->
             <div class="form-group">
               <div class="form-label-row">
                 <label class="form-label">API Key</label>
-                <a
-                  v-if="currentPreset?.website"
-                  :href="currentPreset.website"
-                  target="_blank"
-                  class="provider-link"
-                >
+                <a v-if="currentPreset?.website" :href="currentPreset.website" target="_blank" class="provider-link">
                   去官网获取 <span class="icon-link">↗</span>
                 </a>
               </div>
               <div class="input-with-toggle">
-                <input
-                  v-model="form.api_key"
-                  :type="showKey ? 'text' : 'password'"
-                  class="form-input"
-                  :placeholder="modalMode === 'edit' ? '留空则不修改' : (form.import_from_id ? '已导入 (直接保存,或输入新Key覆盖)' : 'sk-xxxxxxxx')"
-                />
+                <input v-model="form.api_key" :type="showKey ? 'text' : 'password'" class="form-input"
+                  :placeholder="modalMode === 'edit' ? '留空则不修改' : (form.import_from_id ? '已导入 (直接保存,或输入新Key覆盖)' : 'sk-xxxxxxxx')" />
                 <button class="toggle-btn" @click="showKey = !showKey" type="button">
                   {{ showKey ? '隐藏' : '显示' }}
                 </button>
@@ -170,29 +177,17 @@
             <!-- Base URL -->
             <div class="form-group">
               <label class="form-label">Base URL</label>
-              <input
-                v-model="form.base_url"
-                class="form-input"
-                placeholder="https://api.example.com/v1"
-              />
+              <input v-model="form.base_url" class="form-input" placeholder="https://api.example.com/v1" />
             </div>
 
             <!-- 模型名称 -->
             <div class="form-group">
               <label class="form-label">模型名称</label>
-              <input
-                v-model="form.model_name"
-                class="form-input"
-                placeholder="例如：qwen-plus"
-              />
+              <input v-model="form.model_name" class="form-input" placeholder="例如：qwen-plus" />
               <div v-if="currentPreset?.models" class="model-hints">
                 <span class="hint-label">推荐：</span>
-                <button
-                  v-for="m in currentPreset.models" :key="m"
-                  class="model-hint-tag"
-                  @click="form.model_name = m"
-                  type="button"
-                >
+                <button v-for="m in currentPreset.models" :key="m" class="model-hint-tag" @click="form.model_name = m"
+                  type="button">
                   {{ m }}
                 </button>
               </div>
@@ -201,11 +196,7 @@
             <!-- 备注 -->
             <div class="form-group">
               <label class="form-label">备注</label>
-              <input
-                v-model="form.notes"
-                class="form-input"
-                placeholder="例如：公司专用账号"
-              />
+              <input v-model="form.notes" class="form-input" placeholder="例如：公司专用账号" />
             </div>
           </div>
 
@@ -225,10 +216,18 @@
 import { ref, computed, onMounted } from 'vue'
 import { profileApi } from '../../api'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { llmProviderPresets as presets, llmConfigTypes as configTypes } from '../../config/llmProviders'
+import { llmProviderPresets as textPresets, llmConfigTypes as configTypes } from '../../config/llmProviders'
+import { multimodalPresets, multimodalModelTypes } from '../../config/multimodal'
 
 // ─── 数据 ────────────────────────────────────────
 const activeConfigType = ref('default')
+const activeModelType = ref('text')
+
+// Filter out multimodal options from base config if only 'text' makes sense for agents
+// But currently, agents might need both text and other models (like image generation).
+const activeConfigTypeOptions = computed(() => {
+  return configTypes
+})
 
 const currentConfigTypeData = computed(() =>
   configTypes.find(t => t.id === activeConfigType.value)
@@ -242,8 +241,14 @@ const currentApiKeys = computed(() => {
   })
 })
 
+const DISPLAY_ORDER = ['text', 'image', 'video', 'audio', 'embedding']
+
+const displayedApiKeys = computed(() => {
+  return currentApiKeys.value.filter(k => (k.model_type || 'text') === activeModelType.value)
+})
+
 const defaultApiKeys = computed(() => {
-  const keys = apiKeys.value.filter(k => k.config_type === 'default')
+  const keys = apiKeys.value.filter(k => k.config_type === 'default' && (k.model_type || 'text') === form.value.model_type)
   return keys.sort((a, b) => {
     if (a.is_active !== b.is_active) return a.is_active ? -1 : 1
     return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
@@ -269,6 +274,8 @@ const showKey = ref(false)
 const modalMode = ref('create')
 const editingId = ref(null)
 const form = ref({
+  modelCategory: 'text',  // UI toggle state
+  model_type: 'text',     // API field
   provider: 'qianwen',
   provider_name: '通义千问',
   api_key: '',
@@ -279,18 +286,40 @@ const form = ref({
   import_from_id: null,
 })
 
+const currentAvailablePresets = computed(() => {
+  if (form.value.modelCategory === 'text') {
+    return textPresets
+  }
+  return multimodalPresets.filter(p => p.model_type === form.value.model_type)
+})
+
 const currentPreset = computed(() =>
-  presets.find(p => p.provider === form.value.provider)
+  currentAvailablePresets.value.find(p => p.provider === form.value.provider)
 )
 
+// ─── 显示格式化 ──────────────────────────────
+function modelTypeName(typeId) {
+  if (!typeId || typeId === 'text') return '文本模型'
+  const mt = multimodalModelTypes.find(t => t.id === typeId)
+  return mt ? mt.name : typeId
+}
+
 // ─── 供应商图标 & 官网 ──────────────────────────────
+function getPresetConfig(provider, model_type) {
+  if (model_type === 'text' || !model_type) {
+    return textPresets.find(p => p.provider === provider)
+  }
+  return multimodalPresets.find(p => p.provider === provider && p.model_type === model_type)
+}
+
 function providerIcon(provider) {
-  const preset = presets.find(p => p.provider === provider)
+  // Simplistic fallback ignoring type for list view icon lookup
+  let preset = textPresets.find(p => p.provider === provider) || multimodalPresets.find(p => p.provider === provider)
   return preset?.icon || '…'
 }
 
 function getWebsite(provider) {
-  const preset = presets.find(p => p.provider === provider)
+  let preset = textPresets.find(p => p.provider === provider) || multimodalPresets.find(p => p.provider === provider)
   return preset?.website || ''
 }
 
@@ -316,15 +345,18 @@ function openCreateModal() {
   editingId.value = null
   showKey.value = false
   form.value = {
-    provider: 'qianwen',
-    provider_name: '通义千问',
+    modelCategory: activeModelType.value === 'text' ? 'text' : 'multimodal',
+    model_type: activeModelType.value,
+    provider: '',
+    provider_name: '',
     api_key: '',
-    base_url: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    model_name: 'qwen-plus',
+    base_url: '',
+    model_name: '',
     config_type: activeConfigType.value,
     notes: '',
     import_from_id: null,
   }
+  selectFirstPreset()
   showModal.value = true
 }
 
@@ -333,6 +365,8 @@ function openEditModal(key) {
   editingId.value = key.id
   showKey.value = false
   form.value = {
+    modelCategory: key.model_type === 'text' ? 'text' : 'multimodal',
+    model_type: key.model_type || 'text',
     provider: key.provider,
     provider_name: key.provider_name,
     api_key: '',
@@ -351,6 +385,24 @@ function selectPreset(preset) {
   form.value.base_url = preset.base_url
   form.value.model_name = preset.default_model
   form.value.import_from_id = null
+  // Do not alter model_type on preset select unless specified by preset itself (for multimodal forms)
+  if (preset.model_type) {
+    form.value.model_type = preset.model_type;
+  }
+}
+
+function selectFirstPreset() {
+  if (currentAvailablePresets.value.length > 0) {
+    selectPreset(currentAvailablePresets.value[0])
+  } else {
+    // Fallback to custom if no presets for this category
+    selectPreset({
+      provider: 'other',
+      name: '自定义',
+      base_url: '',
+      default_model: '',
+    })
+  }
 }
 
 // ─── 提交表单 ───────────────────────────────────
@@ -377,6 +429,7 @@ async function handleSubmit() {
         api_key: form.value.api_key,
         base_url: form.value.base_url,
         model_name: form.value.model_name,
+        model_type: form.value.model_type,
         config_type: form.value.config_type,
         notes: form.value.notes,
         import_from_id: form.value.import_from_id,
@@ -389,6 +442,7 @@ async function handleSubmit() {
         provider_name: form.value.provider_name,
         base_url: form.value.base_url,
         model_name: form.value.model_name,
+        model_type: form.value.model_type,
         config_type: form.value.config_type,
         notes: form.value.notes,
       }
@@ -453,90 +507,156 @@ async function handleDelete(key) {
 .card::before {
   content: '';
   position: absolute;
-  top: 0; left: 24px; right: 24px;
+  top: 0;
+  left: 24px;
+  right: 24px;
   height: 1px;
   background: linear-gradient(90deg, transparent, var(--amber), transparent);
   opacity: 0;
   transition: opacity 0.4s ease;
 }
 
-.card:hover { border-color: var(--border-strong); box-shadow: var(--shadow-md); }
-.card:hover::before { opacity: 0.6; }
+.card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-md);
+}
+
+.card:hover::before {
+  opacity: 0.6;
+}
 
 .card-title {
-  display: flex; align-items: center; gap: 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   font-family: var(--font-display);
-  font-size: 16px; font-weight: 700;
-  letter-spacing: 2px; margin-bottom: 20px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  margin-bottom: 20px;
   color: var(--ink-black);
 }
 
 .card-title .icon-seal {
-  width: 24px; height: 24px;
-  border: 2px solid var(--cinnabar); border-radius: 3px;
-  display: inline-flex; align-items: center; justify-content: center;
-  font-size: 11px; color: var(--cinnabar);
-  font-weight: 700; transform: rotate(-3deg);
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--cinnabar);
+  border-radius: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: var(--cinnabar);
+  font-weight: 700;
+  transform: rotate(-3deg);
 }
 
-.card-title-actions { margin-left: auto; }
+.card-title-actions {
+  margin-left: auto;
+}
 
 /* ===== Tab ===== */
 .config-tabs {
-  display: flex; gap: 8px; margin-bottom: 20px;
+  display: flex;
+  gap: 8px;
+  margin-bottom: 20px;
   border-bottom: 1.5px solid var(--border-color);
-  padding-bottom: 8px; overflow-x: auto;
+  padding-bottom: 8px;
+  overflow-x: auto;
 }
 
 .config-tab {
-  background: none; border: none; padding: 6px 16px;
-  font-family: var(--font-display); font-size: 14px;
-  font-weight: 600; color: var(--text-muted);
-  cursor: pointer; border-radius: 6px;
-  transition: all 0.3s ease; white-space: nowrap;
+  background: none;
+  border: none;
+  padding: 6px 16px;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+  border-radius: 6px;
+  transition: all 0.3s ease;
+  white-space: nowrap;
 }
 
-.config-tab:hover { color: var(--ink-black); background: var(--bg-body); }
+.config-tab:hover {
+  color: var(--ink-black);
+  background: var(--bg-body);
+}
+
 .config-tab.active {
-  color: var(--cinnabar); background: rgba(191,72,46,0.06);
+  color: var(--cinnabar);
+  background: rgba(191, 72, 46, 0.06);
 }
 
 .config-desc {
-  font-size: 12px; color: var(--text-muted);
+  font-size: 12px;
+  color: var(--text-muted);
   margin-bottom: 20px;
-  display: flex; align-items: center; gap: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   padding: 8px 12px;
   background: var(--bg-body);
-  border-radius: 6px; border: 1px dashed var(--border-color);
+  border-radius: 6px;
+  border: 1px dashed var(--border-color);
 }
 
 .config-desc .icon-seal {
-  width: 16px; height: 16px; font-size: 9px;
+  width: 16px;
+  height: 16px;
+  font-size: 9px;
 }
 
 /* ===== 空状态 ===== */
 .empty-state {
-  text-align: center; padding: 40px 20px;
+  text-align: center;
+  padding: 40px 20px;
 }
 
-.empty-icon { font-size: 48px; margin-bottom: 12px; }
+.empty-icon {
+  font-size: 48px;
+  margin-bottom: 12px;
+}
 
 .empty-text {
   font-family: var(--font-display);
-  font-size: 16px; font-weight: 700;
+  font-size: 16px;
+  font-weight: 700;
   letter-spacing: 2px;
   color: var(--text-muted);
   margin-bottom: 8px;
 }
 
 .empty-hint {
-  font-size: 13px; color: var(--text-muted);
-  letter-spacing: 1px; line-height: 1.6;
+  font-size: 13px;
+  color: var(--text-muted);
+  letter-spacing: 1px;
+  line-height: 1.6;
 }
 
 /* ===== Key 卡片列表 ===== */
 .key-list {
-  display: flex; flex-direction: column; gap: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sub-tabs {
+  margin-bottom: 24px;
+  border-bottom: none;
+  gap: 12px;
+}
+
+.sub-tab {
+  font-size: 13px;
+  padding: 4px 12px;
+  border-radius: 20px;
+  border: 1px solid var(--border-color);
+}
+
+.sub-tab.active {
+  border-color: var(--cinnabar);
 }
 
 .key-card {
@@ -549,34 +669,44 @@ async function handleDelete(key) {
 
 .key-card:hover {
   border-color: var(--border-strong);
-  box-shadow: 0 2px 12px rgba(0,0,0,0.06);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.06);
 }
 
 .key-card.active {
   border-color: var(--cinnabar);
-  background: linear-gradient(135deg, rgba(191,72,46,0.03), rgba(191,72,46,0.01));
+  background: linear-gradient(135deg, rgba(191, 72, 46, 0.03), rgba(191, 72, 46, 0.01));
 }
 
 .key-card.active::after {
   content: '';
-  position: absolute; top: 0; left: 24px; right: 24px;
+  position: absolute;
+  top: 0;
+  left: 24px;
+  right: 24px;
   height: 2px;
   background: linear-gradient(90deg, transparent, var(--cinnabar), transparent);
   border-radius: 2px;
 }
 
 .key-card-header {
-  display: flex; align-items: center; gap: 12px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   margin-bottom: 14px;
 }
 
 .provider-badge {
-  width: 36px; height: 36px;
+  width: 36px;
+  height: 36px;
   border-radius: 8px;
-  display: flex; align-items: center; justify-content: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   font-family: var(--font-display);
-  font-weight: 900; font-size: 22px;
-  color: var(--text-primary); flex-shrink: 0;
+  font-weight: 900;
+  font-size: 22px;
+  color: var(--text-primary);
+  flex-shrink: 0;
   background: var(--bg-body);
   border: 1px solid var(--border-color);
 }
@@ -586,17 +716,21 @@ async function handleDelete(key) {
 }
 
 .key-info {
-  display: flex; flex-direction: column; gap: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .key-provider-name {
   font-family: var(--font-display);
-  font-size: 15px; font-weight: 700;
+  font-size: 15px;
+  font-weight: 700;
   letter-spacing: 1px;
 }
 
 .key-model {
-  font-size: 12px; color: var(--text-muted);
+  font-size: 12px;
+  color: var(--text-muted);
   font-family: 'SF Mono', 'Cascadia Code', monospace;
 }
 
@@ -606,22 +740,29 @@ async function handleDelete(key) {
   background: var(--cinnabar);
   color: #fff;
   border-radius: 20px;
-  font-size: 11px; font-weight: 700;
+  font-size: 11px;
+  font-weight: 700;
   letter-spacing: 1px;
 }
 
 .key-card-body {
-  display: flex; flex-direction: column; gap: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   margin-bottom: 14px;
 }
 
 .key-detail {
-  display: flex; align-items: center; gap: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .key-label {
-  font-size: 12px; color: var(--text-muted);
-  min-width: 60px; letter-spacing: 1px;
+  font-size: 12px;
+  color: var(--text-muted);
+  min-width: 60px;
+  letter-spacing: 1px;
 }
 
 .key-value {
@@ -658,39 +799,53 @@ async function handleDelete(key) {
   padding: 0;
   font-family: var(--font-body);
 }
+
 .key-value.link:hover {
   text-decoration: underline;
 }
 
 .key-card-actions {
-  display: flex; gap: 8px;
+  display: flex;
+  gap: 8px;
   border-top: 1px solid var(--border-color);
   padding-top: 12px;
 }
 
 /* ===== 按钮 ===== */
 .btn {
-  border: none; padding: 8px 24px;
+  border: none;
+  padding: 8px 24px;
   border-radius: var(--radius-sm, 6px);
   font-family: var(--font-body);
-  font-weight: 700; font-size: 13px;
-  cursor: pointer; transition: var(--transition);
+  font-weight: 700;
+  font-size: 13px;
+  cursor: pointer;
+  transition: var(--transition);
   letter-spacing: 2px;
 }
 
-.btn-primary { background: var(--cinnabar); color: #fff; }
+.btn-primary {
+  background: var(--cinnabar);
+  color: #fff;
+}
+
 .btn-primary:hover:not(:disabled) {
   background: var(--cinnabar-light);
   transform: translateY(-1px);
   box-shadow: 0 4px 16px var(--cinnabar-glow);
 }
-.btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
 
 .btn-ghost {
   background: transparent;
   border: 1.5px solid var(--border-strong);
   color: var(--text-primary);
 }
+
 .btn-ghost:hover {
   border-color: var(--indigo);
   color: var(--indigo);
@@ -702,64 +857,93 @@ async function handleDelete(key) {
   border: 1.5px solid var(--border-strong);
   color: var(--text-muted);
 }
+
 .btn-danger-ghost:hover {
   border-color: #ef4444;
   color: #ef4444;
-  background: rgba(239,68,68,0.05);
+  background: rgba(239, 68, 68, 0.05);
 }
 
-.btn-sm { padding: 4px 14px; font-size: 11px; letter-spacing: 1px; }
+.btn-sm {
+  padding: 4px 14px;
+  font-size: 11px;
+  letter-spacing: 1px;
+}
 
 /* ===== 弹窗 ===== */
 .modal-mask {
-  position: fixed; inset: 0;
-  background: rgba(0,0,0,0.45);
-  display: flex; align-items: center; justify-content: center;
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
   z-index: 2000;
   animation: fadeIn 0.2s ease;
 }
 
 .modal-container {
-  background: #f7f3ed; /* Completely opaque background */
+  background: #f7f3ed;
+  /* Completely opaque background */
   border-radius: var(--radius-lg, 16px);
-  width: 520px; max-width: 90vw;
-  max-height: 85vh; overflow-y: auto;
-  box-shadow: 0 24px 64px rgba(0,0,0,0.2);
+  width: 520px;
+  max-width: 90vw;
+  max-height: 85vh;
+  overflow-y: auto;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.2);
   border: 1px solid var(--border-color);
   animation: slideUp 0.3s ease;
 }
 
 .modal-header {
-  display: flex; align-items: center; gap: 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   padding: 24px 28px 0;
   font-family: var(--font-display);
-  font-size: 18px; font-weight: 700;
+  font-size: 18px;
+  font-weight: 700;
   letter-spacing: 2px;
 }
 
 .modal-header .icon-seal {
-  width: 28px; height: 28px;
-  border: 2px solid var(--cinnabar); border-radius: 4px;
-  display: inline-flex; align-items: center; justify-content: center;
-  font-size: 13px; color: var(--cinnabar);
-  font-weight: 700; transform: rotate(-3deg);
+  width: 28px;
+  height: 28px;
+  border: 2px solid var(--cinnabar);
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: var(--cinnabar);
+  font-weight: 700;
+  transform: rotate(-3deg);
 }
 
-.modal-body { padding: 20px 28px; }
+.modal-body {
+  padding: 20px 28px;
+}
+
 .modal-footer {
   padding: 16px 28px 24px;
-  display: flex; justify-content: flex-end; gap: 12px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
 }
 
 /* ===== 表单 ===== */
-.form-group { margin-bottom: 18px; }
+.form-group {
+  margin-bottom: 18px;
+}
 
 .form-label {
   display: block;
   font-family: var(--font-display);
-  font-size: 13px; font-weight: 700;
+  font-size: 13px;
+  font-weight: 700;
   letter-spacing: 2px;
-  margin-bottom: 8px; color: var(--ink-black);
+  margin-bottom: 8px;
+  color: var(--ink-black);
 }
 
 .form-label-row {
@@ -795,7 +979,8 @@ async function handleDelete(key) {
 }
 
 .form-input {
-  width: 100%; box-sizing: border-box;
+  width: 100%;
+  box-sizing: border-box;
   padding: 10px 14px;
   border: 1.5px solid var(--border-color);
   border-radius: var(--radius-sm, 6px);
@@ -821,15 +1006,22 @@ async function handleDelete(key) {
 }
 
 .toggle-btn {
-  position: absolute; right: 8px; top: 50%;
+  position: absolute;
+  right: 8px;
+  top: 50%;
   transform: translateY(-50%);
-  background: none; border: none;
-  font-size: 12px; color: var(--text-muted);
-  cursor: pointer; letter-spacing: 1px;
+  background: none;
+  border: none;
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+  letter-spacing: 1px;
   font-weight: 600;
 }
 
-.toggle-btn:hover { color: var(--cinnabar); }
+.toggle-btn:hover {
+  color: var(--cinnabar);
+}
 
 /* ===== 供应商选择器 ===== */
 .provider-selector {
@@ -839,14 +1031,18 @@ async function handleDelete(key) {
 }
 
 .provider-option {
-  display: flex; flex-direction: column;
-  align-items: center; gap: 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
   padding: 12px 8px;
   border: 1.5px solid var(--border-color);
   border-radius: var(--radius-sm, 6px);
   background: var(--bg-body);
-  cursor: pointer; transition: all 0.3s ease;
-  font-size: 12px; font-weight: 600;
+  cursor: pointer;
+  transition: all 0.3s ease;
+  font-size: 12px;
+  font-weight: 600;
   letter-spacing: 1px;
   color: var(--text-muted);
 }
@@ -859,16 +1055,21 @@ async function handleDelete(key) {
 .provider-option.selected {
   border-color: var(--cinnabar);
   color: var(--cinnabar);
-  background: rgba(191,72,46,0.04);
+  background: rgba(191, 72, 46, 0.04);
 }
 
 .provider-option-icon {
-  width: 32px; height: 32px;
+  width: 32px;
+  height: 32px;
   border-radius: 6px;
-  display: flex; align-items: center; justify-content: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   font-family: var(--font-display);
-  font-weight: 900; font-size: 20px;
-  background: var(--bg-body); color: var(--text-primary);
+  font-weight: 900;
+  font-size: 20px;
+  background: var(--bg-body);
+  color: var(--text-primary);
   border: 1px solid var(--border-color);
   transition: all 0.3s ease;
 }
@@ -890,12 +1091,16 @@ async function handleDelete(key) {
 
 /* ===== 模型推荐 ===== */
 .model-hints {
-  display: flex; align-items: center; gap: 6px;
-  margin-top: 8px; flex-wrap: wrap;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  flex-wrap: wrap;
 }
 
 .hint-label {
-  font-size: 12px; color: var(--text-muted);
+  font-size: 12px;
+  color: var(--text-muted);
   letter-spacing: 1px;
 }
 
@@ -914,43 +1119,84 @@ async function handleDelete(key) {
 .model-hint-tag:hover {
   border-color: var(--cinnabar);
   color: var(--cinnabar);
-  background: rgba(191,72,46,0.04);
+  background: rgba(191, 72, 46, 0.04);
 }
 
 /* ===== 动画 ===== */
 @keyframes fadeIn {
-  from { opacity: 0; } to { opacity: 1; }
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
 }
 
 @keyframes slideUp {
-  from { opacity: 0; transform: translateY(20px); }
-  to { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 @keyframes fadeInUp {
-  from { opacity: 0; transform: translateY(24px); }
-  to { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
-.anim-1 { animation: fadeInUp 0.6s 0.05s ease both; }
+.anim-1 {
+  animation: fadeInUp 0.6s 0.05s ease both;
+}
 
 /* ===== 导入 ===== */
 .import-actions {
-  display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
 }
+
 .import-btn {
-  display: flex; align-items: center; gap: 6px; padding: 6px 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
 }
+
 .import-btn .provider-option-icon {
-  width: 20px; height: 20px; font-size: 14px; border: none; background: transparent;
+  width: 20px;
+  height: 20px;
+  font-size: 14px;
+  border: none;
+  background: transparent;
 }
+
 .import-btn-model {
   font-family: 'SF Mono', 'Cascadia Code', monospace;
   font-size: 11px;
   color: var(--text-muted);
   font-weight: normal;
 }
+
 .active-tag-sm {
-  background: var(--cinnabar); color: #fff; border-radius: 12px; padding: 2px 6px; font-size: 10px; font-weight: 700;
+  background: var(--cinnabar);
+  color: #fff;
+  border-radius: 12px;
+  padding: 2px 6px;
+  font-size: 10px;
+  font-weight: 700;
 }
 </style>

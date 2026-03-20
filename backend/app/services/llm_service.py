@@ -142,8 +142,10 @@ llm_service = LLMService()
 
 async def get_active_llm_configs_for_user(user_id, db) -> Dict[str, Dict[str, str]]:
     """获取用户所有处于激活状态的 LLM 配置
-    
-    返回字典格式：{ config_type: { api_key, base_url, model, provider } }
+
+    返回扁平字典，Agent 可直接通过 llm_configs.get("supervisor") 获取文本模型配置。
+    - text 类型:  configs["supervisor"]  = { api_key, base_url, model, provider }
+    - 多模态类型: configs["default:image"] = { api_key, base_url, model, provider }
     """
     from sqlalchemy import select
     from app.models.db import DBUserApiKey
@@ -156,15 +158,24 @@ async def get_active_llm_configs_for_user(user_id, db) -> Dict[str, Dict[str, st
 
     configs = {}
     for key in active_keys:
-        configs[key.config_type] = {
+        entry = {
             "api_key": key.api_key,
             "base_url": key.base_url,
             "model": key.model_name,
-            "provider": key.provider
+            "provider": key.provider,
         }
+
+        if key.model_type == "text":
+            # 文本模型直接用 config_type 做 key，如 "default", "supervisor"
+            flat_key = key.config_type
+        else:
+            # 多模态模型用复合 key，如 "default:image", "default:embedding"
+            flat_key = f"{key.config_type}:{key.model_type}"
+
+        configs[flat_key] = entry
         logger.info(
-            f"加载用户 LLM 配置 | 类型: {key.config_type} | 供应商: {key.provider_name} | "
-            f"模型: {key.model_name}"
+            f"加载用户 LLM 配置 | key: {flat_key} | "
+            f"供应商: {key.provider_name} | 模型: {key.model_name}"
         )
 
     return configs

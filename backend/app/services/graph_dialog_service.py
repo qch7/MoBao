@@ -1,6 +1,7 @@
 """LangGraph 驱动的多智能体对话交互服务"""
 import logging
 import uuid as _uuid
+from datetime import datetime, timezone
 from typing import Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update
@@ -32,6 +33,13 @@ async def process_graph_chat(db: AsyncSession, request: ChatRequest, user_id: Op
     db.add(user_msg)
     await db.flush()
 
+    # 更新会话更新时间（子表插入不会自动触发 onupdate）
+    await db.execute(
+        update(DBChatSession)
+        .where(DBChatSession.id == session.id)
+        .values(updated_at=datetime.now(timezone.utc))
+    )
+
     # 2. 准备 LangGraph 初始 State
     result = await db.execute(
         select(DBChatMessage)
@@ -59,18 +67,19 @@ async def process_graph_chat(db: AsyncSession, request: ChatRequest, user_id: Op
         "session_id": str(session.id),
         "teacher_intent": session.teaching_intent or {},
         "rag_context": session.rag_context or "",
-        "blueprint": {},
+        "blueprint": session.blueprint or {},
         "required_outputs": ["ppt", "doc"],
         "generated_files": {},
         "llm_configs": llm_configs,
         "next_route": None,
         "error_occurred": False,
+        "file_ids": request.file_ids or [],
     }
 
     # 3. 运行 LangGraph 智能总路线
     app_graph = get_graph()
     try:
-        final_state = await app_graph.ainvoke(initial_state)
+        final_state = await app_graph.ainvoke(initial_state, {"recursion_limit": 10})
     except Exception as e:
         logger.error(f"LangGraph execution failed: {e}")
         raise

@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from app.config import settings
 from app.database import init_db
-from app.routers import chat_router, graph_chat_router, file_router, courseware_router, knowledge_router, auth_router, profile_router
+from app.routers import chat_router, graph_chat_router, file_router, courseware_router, knowledge_router, auth_router, profile_router,workspace_router
 
 import sys
 
@@ -99,6 +99,7 @@ app.include_router(graph_chat_router.router) # 新增基于 LangGraph 的路由
 app.include_router(file_router.router)
 app.include_router(courseware_router.router)
 app.include_router(knowledge_router.router)
+app.include_router(workspace_router.router)
 
 # 挂载静态文件（生成的课件）
 app.mount("/outputs", StaticFiles(directory=settings.OUTPUT_DIR), name="outputs")

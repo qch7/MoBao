@@ -50,16 +50,18 @@ def _build_graph():
     builder.add_edge(START, "supervisor")
     builder.add_conditional_edges("supervisor", router)
 
-    # 各支路完成后结束
+    # rag_agent 是内部处理节点，处理完后回到 supervisor 继续决策
+    builder.add_edge("rag_agent", "supervisor")
+
+    # 用户交互节点完成后结束本轮（等待用户下一条消息）
     builder.add_edge("interviewer", END)
-    builder.add_edge("rag_agent", END)
     builder.add_edge("architect", END)
     builder.add_edge("ppt_generator", END)
     builder.add_edge("doc_generator", END)
 
-    # 编译
+    # 编译（设置递归上限防止无限循环）
     compiled = builder.compile()
-    logger.info("LangGraph workflow compiled successfully")
+    logger.info("LangGraph workflow compiled successfully (with rag_agent loop)")
     return compiled
 
 
@@ -69,3 +71,4 @@ def get_graph():
     if _compiled_graph is None:
         _compiled_graph = _build_graph()
     return _compiled_graph
+
