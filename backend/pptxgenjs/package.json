@@ -1,0 +1,10 @@
+{
+  "name": "fwwb-pptxgenjs",
+  "private": true,
+  "version": "1.0.0",
+  "type": "commonjs",
+  "description": "pptxgenjs runtime for Codex-generated PPT scripts",
+  "dependencies": {
+    "pptxgenjs": "^3.12.0"
+  }
+}

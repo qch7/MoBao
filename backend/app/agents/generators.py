@@ -2,6 +2,7 @@ import logging
 
 from app.agents.state import SystemState
 from app.models.schemas import TeachingIntent
+from app.services.codex_ppt_generator import codex_ppt_generator_service
 from app.services.ppt_generator import ppt_generator_service
 from app.services.word_generator import word_generator_service
 
@@ -9,47 +10,57 @@ logger = logging.getLogger(__name__)
 
 
 async def ppt_generator_node(state: SystemState) -> dict:
-    """
-    PPT 生成器：根据意图与上下文本生成物理 PPTX 文件
-    """
+    """Generate PPT output, preferring the Codex pipeline and falling back to python-pptx."""
     intent_dict = state.get("teacher_intent", {})
     intent = TeachingIntent(**intent_dict)
     session_id = state.get("session_id", "default_session")
     rag_context = state.get("rag_context", "")
-    
+    blueprint = state.get("blueprint", {})
+
     try:
-        # 调用已经由旧逻辑搭建好的物理文件生成服务
+        output_path = await codex_ppt_generator_service.generate(
+            intent=intent,
+            session_id=session_id,
+            rag_context=rag_context,
+            blueprint=blueprint,
+        )
+        logger.info("Codex PPT generation succeeded: %s", output_path)
+        return {"generated_files": {"ppt": output_path}}
+    except Exception as codex_err:
+        logger.warning(
+            "Codex PPT generation failed, falling back to python-pptx. Error: %s",
+            codex_err,
+            exc_info=True,
+        )
+
+    try:
         output_path = await ppt_generator_service.generate(
             intent=intent,
             session_id=session_id,
-            rag_context=rag_context
+            rag_context=rag_context,
         )
-        return {
-            "generated_files": {"ppt": output_path}
-        }
-    except Exception as e:
-        logger.error(f"PPT generation failed: {e}", exc_info=True)
+        logger.info("Fallback PPT generation succeeded: %s", output_path)
+        return {"generated_files": {"ppt": output_path}}
+    except Exception as exc:
+        logger.error("PPT generation failed (both Codex and fallback): %s", exc, exc_info=True)
         return {}
 
 
 async def doc_generator_node(state: SystemState) -> dict:
-    """
-    教案生成器：生成详细 Word 文档
-    """
+    """Generate a Word teaching plan."""
     intent_dict = state.get("teacher_intent", {})
     intent = TeachingIntent(**intent_dict)
     session_id = state.get("session_id", "default_session")
     rag_context = state.get("rag_context", "")
-    
+
     try:
         output_path = await word_generator_service.generate(
             intent=intent,
             session_id=session_id,
-            rag_context=rag_context
+            rag_context=rag_context,
         )
-        return {
-            "generated_files": {"doc": output_path}
-        }
-    except Exception as e:
-        logger.error(f"Doc generation failed: {e}", exc_info=True)
+        logger.info("Word generation succeeded: %s", output_path)
+        return {"generated_files": {"doc": output_path}}
+    except Exception as exc:
+        logger.error("Doc generation failed: %s", exc, exc_info=True)
         return {}

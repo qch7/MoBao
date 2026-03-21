@@ -1,4 +1,5 @@
 """课件生成 API（PostgreSQL 持久化版）"""
+import logging
 import os
 from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import FileResponse
@@ -7,12 +8,15 @@ from sqlalchemy import select
 
 from app.models import GenerateRequest, ModifyRequest, CoursewareStatus, TeachingIntent
 from app.models.db import DBChatSession, DBCoursewareResult, DBUploadedFile, DBChatMessage, DBUser, DBOutputedFile
+from app.services.codex_ppt_generator import codex_ppt_generator_service
 from app.services.ppt_generator import ppt_generator_service
 from app.services.word_generator import word_generator_service
 from app.services.game_generator import game_generator_service
 from app.services.rag_service import rag_service
 from app.services.auth import get_current_user
 from app.database import get_db
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/courseware", tags=["课件生成"])
 
@@ -72,11 +76,21 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
         query = f"{intent.subject} {intent.topic} " + " ".join(intent.knowledge_points)
         rag_context = await rag_service.get_augmented_context(db, query)
 
-        # 生成PPT
+        # 生成PPT（优先 Codex，fallback python-pptx）
         if request.generate_ppt:
-            ppt_path = await ppt_generator_service.generate(
-                intent, str(session.id), reference_summary, rag_context
-            )
+            try:
+                ppt_path = await codex_ppt_generator_service.generate(
+                    intent=intent, 
+                    session_id=str(session.id), 
+                    reference_summary=reference_summary, 
+                    rag_context=rag_context,
+                    blueprint=session.blueprint
+                )
+            except Exception as codex_err:
+                logger.warning(f"Codex PPT 生成失败，回退到 python-pptx: {codex_err}")
+                ppt_path = await ppt_generator_service.generate(
+                    intent, str(session.id), reference_summary, rag_context
+                )
             db_result.ppt_path = ppt_path
             db.add(DBOutputedFile(
                 user_id=user.id,
@@ -91,7 +105,11 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
         # 生成Word教案
         if request.generate_word:
             word_path = await word_generator_service.generate(
-                intent, str(session.id), reference_summary, rag_context
+                intent=intent, 
+                session_id=str(session.id), 
+                reference_summary=reference_summary, 
+                rag_context=rag_context,
+                blueprint=session.blueprint
             )
             db_result.word_path = word_path
             db.add(DBOutputedFile(
@@ -133,9 +151,8 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
         }
 
     except Exception as e:
-        db_result.status = CoursewareStatus.FAILED.value
-        db_result.error_message = str(e)
-        await db.flush()
+        await db.rollback()
+        logger.error(f"课件生成失败: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"课件生成失败: {str(e)}")
 
 
@@ -231,11 +248,19 @@ async def modify_courseware(request: ModifyRequest, user: DBUser = Depends(get_c
     intent = TeachingIntent(**intent_data)
 
     try:
-        # 重新生成PPT
+        # 重新生成PPT（优先 Codex，fallback python-pptx）
         if db_result.ppt_path:
-            ppt_path = await ppt_generator_service.generate(
-                intent, str(db_result.session_id),
-            )
+            try:
+                ppt_path = await codex_ppt_generator_service.generate(
+                    intent=intent, 
+                    session_id=str(db_result.session_id),
+                    blueprint=session.blueprint
+                )
+            except Exception as codex_err:
+                logger.warning(f"Codex PPT 修改生成失败，回退: {codex_err}")
+                ppt_path = await ppt_generator_service.generate(
+                    intent, str(db_result.session_id),
+                )
             db_result.ppt_path = ppt_path
             db.add(DBOutputedFile(
                 user_id=user.id,
@@ -250,7 +275,9 @@ async def modify_courseware(request: ModifyRequest, user: DBUser = Depends(get_c
         # 重新生成Word
         if db_result.word_path:
             word_path = await word_generator_service.generate(
-                intent, str(db_result.session_id),
+                intent=intent, 
+                session_id=str(db_result.session_id),
+                blueprint=session.blueprint
             )
             db_result.word_path = word_path
             db.add(DBOutputedFile(

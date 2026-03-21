@@ -401,3 +401,99 @@ class DBKnowledgeChunk(Base):
     __table_args__ = (
         Index("idx_chunks_doc_id", "doc_id"),
     )
+
+# ─── 9 RAG 知识库-PDF ──────────────────────────────────────
+
+class DBRAGDocument(Base):
+    """PDF 文档主表"""
+    __tablename__ = "documents"
+
+    id: Mapped[int] = mapped_column(
+        Integer, primary_key=True, autoincrement=True
+    )
+    file_name: Mapped[str] = mapped_column(
+        String(255), nullable=False
+    )
+    file_path: Mapped[str] = mapped_column(
+        String(512), nullable=False, unique=True
+    )
+    total_pages: Mapped[int | None] = mapped_column(
+        Integer, nullable=True
+    )
+
+    # 关系
+    pages: Mapped[list["DBRAGPage"]] = relationship(
+        back_populates="document",
+        cascade="all, delete-orphan",
+        order_by="DBRAGPage.page_num",
+    )
+
+
+class DBRAGPage(Base):
+    """PDF 页面表"""
+    __tablename__ = "pages"
+
+    id: Mapped[int] = mapped_column(
+        Integer, primary_key=True, autoincrement=True
+    )
+    doc_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("documents.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    page_num: Mapped[int] = mapped_column(
+        Integer, nullable=False
+    )
+    image_path: Mapped[str | None] = mapped_column(
+        String(512), nullable=True
+    )
+    ocr_text: Mapped[str | None] = mapped_column(
+        Text, nullable=True
+    )
+    create_time: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow
+    )
+
+    # 关系
+    document: Mapped["DBRAGDocument"] = relationship(
+        back_populates="pages"
+    )
+
+    patches: Mapped[list["DBRAGPagePatch"]] = relationship(
+        back_populates="page",
+        cascade="all, delete-orphan",
+    )
+
+    # 索引：每个文档内页码唯一
+    __table_args__ = (
+        Index("idx_pages_doc_id_page_num", "doc_id", "page_num", unique=True),
+    )
+
+
+class DBRAGPagePatch(Base):
+    """图像块向量表（pgvector）"""
+    __tablename__ = "page_patches"
+
+    id: Mapped[int] = mapped_column(
+        Integer, primary_key=True, autoincrement=True
+    )
+    page_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("pages.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    patch_idx: Mapped[int] = mapped_column(
+        Integer, nullable=False
+    )
+    embedding: Mapped[list[float]] = mapped_column(
+        Vector(128), nullable=False
+    )
+
+    # 关系
+    page: Mapped["DBRAGPage"] = relationship(back_populates="patches")
+
+    # 索引：每个页面内图像块索引唯一
+    __table_args__ = (
+        Index("idx_page_patches_page_id_patch_idx", "page_id", "patch_idx", unique=True),
+        Index("idx_page_patches_embedding", "embedding", postgresql_using="ivfflat"),
+    )

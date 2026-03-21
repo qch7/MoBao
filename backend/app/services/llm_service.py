@@ -12,7 +12,7 @@ class LLMService:
     """大语言模型服务，支持所有 OpenAI 兼容 API（DeepSeek / 通义千问 / GLM 等）"""
 
     # 已知支持 response_format=json_object 的模型前缀
-    _JSON_MODE_SUPPORTED = ("deepseek", "gpt-4", "gpt-3.5", "qwen-max", "qwen-plus", "glm-4.7")
+    _JSON_MODE_SUPPORTED = ("deepseek", "gpt-4", "gpt-3.5", "qwen-max", "qwen-plus", "qwen3", "glm-4.7")
 
     def __init__(self, api_key: str = None, base_url: str = None, model: str = None, provider: str = None):
         """初始化 LLM 服务
@@ -54,6 +54,26 @@ class LLMService:
     ) -> str:
         """发送对话请求，返回完整响应"""
         try:
+            has_image_payload = False
+            for message in messages:
+                content = message.get("content")
+                if isinstance(content, list):
+                    for item in content:
+                        if isinstance(item, dict) and item.get("type") in ("image_url", "input_image"):
+                            has_image_payload = True
+                            break
+                if has_image_payload:
+                    break
+
+            logger.info(
+                "LLM chat request | provider=%s | model=%s | base_url=%s | message_count=%s | has_image_payload=%s | response_format=%s",
+                self.provider,
+                self.model,
+                self.client.base_url,
+                len(messages),
+                has_image_payload,
+                bool(response_format),
+            )
             kwargs = {
                 "model": self.model,
                 "messages": messages,
@@ -64,7 +84,15 @@ class LLMService:
                 kwargs["response_format"] = response_format
 
             response = await self.client.chat.completions.create(**kwargs)
-            return response.choices[0].message.content
+            content = response.choices[0].message.content
+            logger.info(
+                "LLM chat response | provider=%s | model=%s | result_length=%s | preview=%s",
+                self.provider,
+                self.model,
+                len(content or ""),
+                (content or "")[:200],
+            )
+            return content
         except Exception as e:
             logger.error(f"LLM调用失败 [{self.provider}/{self.model}]: {e}")
             raise
