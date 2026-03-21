@@ -13,7 +13,7 @@ from app.models.db import DBUploadedFile
 logger = logging.getLogger(__name__)
 
 
-class InformationRetrievalService:
+class AgentRetrievalToolset:
     def _score_file_match(self, file: DBUploadedFile, query: str) -> int:
         if not query:
             return 1
@@ -35,7 +35,7 @@ class InformationRetrievalService:
         file_ids: Iterable[str] | None = None,
     ) -> str:
         logger.info(
-            "Information retrieval started | tool=search_uploaded_files | session_id=%s | query=%s | limit=%s | file_ids=%s",
+            "Agent retrieval started | tool=search_uploaded_files | session_id=%s | query=%s | limit=%s | file_ids=%s",
             session_id,
             query,
             limit,
@@ -46,7 +46,7 @@ class InformationRetrievalService:
                 parsed_session_id = uuid.UUID(str(session_id))
             except Exception:
                 logger.warning(
-                    "Information retrieval aborted | tool=search_uploaded_files | reason=invalid_session_id | session_id=%s",
+                    "Agent retrieval aborted | tool=search_uploaded_files | reason=invalid_session_id | session_id=%s",
                     session_id,
                 )
                 return "当前会话 ID 无效，无法检索上传文件。"
@@ -65,7 +65,7 @@ class InformationRetrievalService:
             files = result.scalars().all()
 
         if not files:
-            logger.info("Information retrieval finished | tool=search_uploaded_files | matched_files=0")
+            logger.info("Agent retrieval finished | tool=search_uploaded_files | matched_files=0")
             return "当前会话还没有可供检索的已解析文件。"
 
         ranked_files = sorted(files, key=lambda item: self._score_file_match(item, query), reverse=True)
@@ -82,7 +82,7 @@ class InformationRetrievalService:
             selected = [file for file in ranked_files if file.extracted_content][:limit]
         if not selected:
             logger.info(
-                "Information retrieval finished | tool=search_uploaded_files | selected_files=0 | parsed_files=%s",
+                "Agent retrieval finished | tool=search_uploaded_files | selected_files=0 | parsed_files=%s",
                 len(files),
             )
             return "文件已上传，但还没有可用的解析文本。"
@@ -101,17 +101,17 @@ class InformationRetrievalService:
 
         output = "\n\n".join(snippets)
         logger.info(
-            "Information retrieval finished | tool=search_uploaded_files | selected_files=%s | result_length=%s",
+            "Agent retrieval finished | tool=search_uploaded_files | selected_files=%s | result_length=%s",
             len(selected),
             len(output),
         )
         return output
 
     async def web_search(self, query: str) -> str:
-        logger.info("Information retrieval started | tool=web_search | query=%s", query)
+        logger.info("Agent retrieval started | tool=web_search | query=%s", query)
         if not settings.SERPAPI_API_KEY:
             logger.warning(
-                "Information retrieval skipped | tool=web_search | reason=missing_serpapi_key"
+                "Agent retrieval skipped | tool=web_search | reason=missing_serpapi_key"
             )
             return "未配置 SERPAPI_API_KEY，暂时无法进行网页搜索。"
         try:
@@ -122,7 +122,7 @@ class InformationRetrievalService:
             result = await asyncio.to_thread(search.run, query)
             final_result = result or "网页搜索未返回有效结果。"
             logger.info(
-                "Information retrieval finished | tool=web_search | result_length=%s | result_preview=%s",
+                "Agent retrieval finished | tool=web_search | result_length=%s | result_preview=%s",
                 len(final_result),
                 final_result[:200],
             )
@@ -132,4 +132,4 @@ class InformationRetrievalService:
             return f"网页搜索失败：{exc}"
 
 
-information_retrieval_service = InformationRetrievalService()
+agent_retrieval_toolset = AgentRetrievalToolset()

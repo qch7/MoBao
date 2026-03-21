@@ -3,9 +3,10 @@ from typing import Literal
 
 from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.prompts import ChatPromptTemplate
-from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field
 
+from app.agents.llm import create_agent_llm
+from app.agents.prompt_loader import load_prompt_section
 from app.agents.state import SystemState
 
 logger = logging.getLogger(__name__)
@@ -39,45 +40,16 @@ async def supervisor_node(state: SystemState) -> dict:
                 "Answer the user's question or clarify missing teaching intent",
                 "Decide whether we can move to blueprint design",
             ],
-            "next_best_action": "先读取当前上传材料，再决定是否继续澄清或进入蓝图设计。",
+            "next_best_action": "先读取当前上传材料，再决定是继续澄清还是进入蓝图设计。",
             "user_confirmation_required": False,
         }
 
     parser = PydanticOutputParser(pydantic_object=RouteResponse)
-
-    llm_configs = state.get("llm_configs", {})
-    llm_config = llm_configs.get("supervisor") or llm_configs.get("default") or {}
-    from app.config import settings
-
-    llm = ChatOpenAI(
-        temperature=settings.LLM_TEMPERATURE,
-        model_name=llm_config.get("model", settings.LLM_MODEL),
-        api_key=llm_config.get("api_key", settings.LLM_API_KEY),
-        base_url=llm_config.get("base_url", settings.LLM_BASE_URL),
-    )
+    llm = create_agent_llm(state, "supervisor")
 
     prompt = ChatPromptTemplate.from_messages(
         [
-            (
-                "system",
-                """You are the orchestration supervisor for a teaching-design agent.
-
-Available routes:
-- interviewer: clarify the teacher's request, answer questions, or use tools to inspect uploaded material
-- architect: design or revise a teaching blueprint
-- generate: generate outputs after the blueprint is confirmed
-- finish: stop and wait
-
-Rules:
-1. If user intent is incomplete or they are asking questions, use interviewer.
-2. If the request is to design or revise a plan/blueprint, use architect.
-3. If a blueprint already exists and the user confirms to proceed, use generate.
-4. Otherwise finish.
-
-Return strict JSON only.
-{format_instructions}
-""",
-            ),
+            ("system", load_prompt_section("supervisor.system")),
             ("placeholder", "{messages}"),
             (
                 "user",

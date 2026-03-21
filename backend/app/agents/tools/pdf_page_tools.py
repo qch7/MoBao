@@ -36,7 +36,7 @@ class PDFPageSearchResult:
         }
 
 
-class PDFPageSearchService:
+class PDFPageToolset:
     def __init__(self) -> None:
         self._model_cache: dict[str, Any] = {}
         self._processor_cache: dict[str, Any] = {}
@@ -56,7 +56,7 @@ class PDFPageSearchService:
     def _get_model_path(self) -> str:
         if settings.PDF_SEARCH_MODEL_PATH:
             return settings.PDF_SEARCH_MODEL_PATH
-        return str(Path(__file__).resolve().parents[1] / "test" / "rag" / "colqwen2-v1.0-merged")
+        return str(Path(__file__).resolve().parents[2] / "test" / "rag" / "colqwen2-v1.0-merged")
 
     def _connect(self):
         conn = psycopg2.connect(**self._build_sync_db_config())
@@ -235,7 +235,7 @@ class PDFPageSearchService:
         patch_limit: int = 1000,
     ) -> str:
         logger.info(
-            "Information retrieval started | tool=search_pdf_pages | query=%s | top_k=%s | grade=%s | subject=%s | prefer_vector=%s",
+            "Agent retrieval started | tool=search_pdf_pages | query=%s | top_k=%s | grade=%s | subject=%s | prefer_vector=%s",
             query,
             top_k,
             grade,
@@ -286,7 +286,7 @@ class PDFPageSearchService:
         }
         output = json.dumps(payload, ensure_ascii=False, indent=2)
         logger.info(
-            "Information retrieval finished | tool=search_pdf_pages | result_count=%s | result_preview=%s",
+            "Agent retrieval finished | tool=search_pdf_pages | result_count=%s | result_preview=%s",
             len(results),
             output[:300],
         )
@@ -294,7 +294,7 @@ class PDFPageSearchService:
 
     async def inspect_pdf_page_image(self, image_path: str) -> str:
         logger.info(
-            "Information retrieval started | tool=inspect_pdf_page_image | image_path=%s",
+            "Agent retrieval started | tool=inspect_pdf_page_image | image_path=%s",
             image_path,
         )
         if not image_path:
@@ -303,11 +303,11 @@ class PDFPageSearchService:
             return f"Image inspection failed: file not found: {image_path}"
         result = await file_parser_service.parse_file(image_path, FileType.IMAGE)
         logger.info(
-            "Information retrieval finished | tool=inspect_pdf_page_image | result_length=%s | result_preview=%s",
+            "Agent retrieval finished | tool=inspect_pdf_page_image | result_length=%s | result_preview=%s",
             len(result),
             result[:200],
         )
         return result
 
 
-pdf_page_search_service = PDFPageSearchService()
+pdf_page_toolset = PDFPageToolset()
