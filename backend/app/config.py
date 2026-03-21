@@ -63,6 +63,8 @@ class Settings(BaseSettings):
     CHUNK_SIZE: int = 512
     CHUNK_OVERLAP: int = 50
     RAG_TOP_K: int = 5
+    PDF_SEARCH_MODEL_PATH: Optional[str] = None
+    SERPAPI_API_KEY: Optional[str] = None
 
     # 文件存储
     UPLOAD_DIR: str = "./data/uploads"

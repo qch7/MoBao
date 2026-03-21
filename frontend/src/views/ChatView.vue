@@ -129,6 +129,23 @@
                 <div v-else class="bubble-content">
                   <p>{{ typeof msg.content === 'string' ? msg.content : msg.content?.text }}</p>
                 </div>
+                <div
+                  v-if="msg.role === 'assistant' && ((msg.toolSources && msg.toolSources.length) || msg.toolSummary)"
+                  class="bubble-tools"
+                >
+                  <div v-if="msg.toolSources && msg.toolSources.length" class="bubble-tool-tags">
+                    <span
+                      v-for="tool in msg.toolSources"
+                      :key="tool"
+                      class="bubble-tool-tag"
+                    >
+                      {{ toolLabelMap[tool] || tool }}
+                    </span>
+                  </div>
+                  <div v-if="msg.toolSummary" class="bubble-tool-summary">
+                    {{ msg.toolSummary }}
+                  </div>
+                </div>
                 <div v-if="msg.files && msg.files.length > 0" class="bubble-files">
                   <div class="bubble-files-header">
                     <span class="bubble-files-title">📎 附件 ({{ msg.files.length }})</span>
@@ -270,6 +287,15 @@
               <p class="intent-text">{{ intentSummary }}</p>
               <div class="intent-seal">意</div>
             </div>
+            <div v-if="agentStage || nextBestAction || latestToolSummary" class="intent-card agent-tools-panel">
+              <h4 class="serif">Agent 状态</h4>
+              <p v-if="agentStage" class="intent-text">阶段：{{ agentStage }}</p>
+              <p v-if="nextBestAction" class="intent-text">下一步：{{ nextBestAction }}</p>
+              <p v-if="latestToolSummary" class="agent-tool-summary">{{ latestToolSummary }}</p>
+              <div v-if="latestToolSources.length" class="bubble-tool-tags">
+                <span v-for="tool in latestToolSources" :key="tool" class="bubble-tool-tag">{{ toolLabelMap[tool] || tool }}</span>
+              </div>
+            </div>
             <el-empty
               v-else
               description="完成一轮描述后，系统会自动析取教学意图"
@@ -314,6 +340,10 @@ const sessions = ref([])
 const messages = ref([])
 const currentSessionId = ref(null)
 const intentSummary = ref('')
+const agentStage = ref('')
+const nextBestAction = ref('')
+const latestToolSummary = ref('')
+const latestToolSources = ref([])
 const inputText = ref('')
 const uploadedFiles = ref([])
 const messageScrollRef = ref(null)
@@ -328,6 +358,13 @@ const loading = ref({
   intent: false,
   courseware: false,
 })
+
+const toolLabelMap = {
+  search_uploaded_files: '附件检索',
+  web_search: '网页搜索',
+  search_pdf_pages: 'PDF检索',
+  inspect_pdf_page_image: '页面读图',
+}
 
 const getFileTypeLabel = (filename) => {
   const ext = filename.split('.').pop().toLowerCase()
@@ -371,6 +408,13 @@ const toArray = (value) => {
   if (Array.isArray(value)) return value
   if (!value) return []
   return [value]
+}
+
+const updateAgentState = (data = {}) => {
+  agentStage.value = data.current_stage || ''
+  nextBestAction.value = data.next_best_action || ''
+  latestToolSummary.value = data.tool_summary || ''
+  latestToolSources.value = Array.isArray(data.tool_sources) ? data.tool_sources : []
 }
 
 const removeFile = (index) => {
@@ -419,6 +463,8 @@ const fetchSessionDetail = async (id) => {
       time: m.time || formatMessageTime(m.timestamp),
       attachments: toArray(m.attachments),
       files: toArray(m.files),
+      toolSources: toArray(m.tool_sources),
+      toolSummary: m.tool_summary || '',
     }))
 
     const fileIds = [
@@ -463,6 +509,7 @@ const fetchSessionDetail = async (id) => {
     } else {
       intentSummary.value = ''
     }
+    updateAgentState(msgRes.data || {})
     await scrollToBottom()
   } catch (e) {
     ElMessage.error('获取卷宗详情失败')
@@ -483,6 +530,10 @@ const createNewSession = () => {
   currentSessionId.value = null
   messages.value = []
   intentSummary.value = ''
+  agentStage.value = ''
+  nextBestAction.value = ''
+  latestToolSummary.value = ''
+  latestToolSources.value = []
   router.push({ name: 'Chat' })
 }
 
@@ -685,6 +736,8 @@ const handleSend = async () => {
       role: 'assistant',
       content: data.message || '课件智能体已收到你的需求，并正在进行分析与规划。',
       time: new Date().toLocaleTimeString(),
+      toolSources: Array.isArray(data.tool_sources) ? data.tool_sources : [],
+      toolSummary: data.tool_summary || '',
     }
     messages.value.push(assistantMsg)
     await scrollToBottom()
@@ -699,6 +752,7 @@ const handleSend = async () => {
       if (intent.duration) parts.push(`时长: ${intent.duration}`)
       intentSummary.value = parts.join(' | ') || ''
     }
+    updateAgentState(data)
   } catch (e) {
     ElMessage.error('发送消息失败，请稍后重试')
   } finally {
@@ -1608,6 +1662,41 @@ watch(
   color: var(--text-secondary);
   margin-bottom: 12px;
   line-height: 1.6;
+}
+
+.bubble-tools {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--ink-faint);
+}
+
+.bubble-tool-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.bubble-tool-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(84, 107, 146, 0.12);
+  color: #546b92;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.bubble-tool-summary,
+.agent-tool-summary {
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--text-secondary);
+}
+
+.agent-tools-panel {
+  margin-top: 12px;
 }
 
 @media (max-width: 1200px) {

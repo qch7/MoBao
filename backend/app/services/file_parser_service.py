@@ -1,18 +1,44 @@
-"""多模态文件解析服务 - PDF/Word/PPT/图片/视频解析"""
+"""Multimodal file parsing service: PDF/Word/PPT/Text/Image/Video."""
 import os
 import logging
-from typing import Optional
-from app.models import FileType, UploadedFile
+from typing import Any, Optional
+
+from openai import AsyncOpenAI
+
 from app.config import settings
+from app.models import FileType
 
 logger = logging.getLogger(__name__)
 
 
+def _looks_like_image_generation_model(model_name: str) -> bool:
+    lowered = (model_name or "").lower()
+    return any(token in lowered for token in ("wanx", "flux", "sdxl", "stable-diffusion"))
+
+
+def _looks_like_multimodal_chat_model(model_name: str) -> bool:
+    lowered = (model_name or "").lower()
+    return any(
+        token in lowered
+        for token in (
+            "gpt-4o",
+            "gpt-4.1",
+            "qwen-vl",
+            "vl-",
+            "vision",
+            "glm-4.1v",
+            "glm-4v",
+            "qwen3.5",
+            "qwen-plus",
+            "qwen-max",
+        )
+    )
+
+
 class FileParserService:
-    """多模态文件解析服务"""
+    """Parse uploaded files into text or multimodal summaries."""
 
     def detect_file_type(self, filename: str) -> FileType:
-        """根据文件扩展名检测文件类型"""
         ext = os.path.splitext(filename)[1].lower()
         type_map = {
             ".pdf": FileType.PDF,
@@ -38,8 +64,54 @@ class FileParserService:
         }
         return type_map.get(ext, FileType.OTHER)
 
-    async def parse_file(self, file_path: str, file_type: FileType) -> str:
-        """解析文件，提取文本内容"""
+    def choose_image_llm_config(self, llm_configs: Optional[dict[str, dict[str, Any]]] = None) -> dict[str, Any]:
+        llm_configs = llm_configs or {}
+
+        # Prefer dedicated image config only if it is really a multimodal chat model.
+        preferred_keys = ["default:image", "interviewer", "default", "architect", "supervisor"]
+        for key in preferred_keys:
+            cfg = llm_configs.get(key)
+            if not cfg:
+                continue
+            model_name = cfg.get("model", "")
+            if _looks_like_image_generation_model(model_name):
+                logger.info(
+                    "Image parser skipped config | key=%s | model=%s | reason=image_generation_model",
+                    key,
+                    model_name,
+                )
+                continue
+            if _looks_like_multimodal_chat_model(model_name):
+                logger.info(
+                    "Image parser selected user config | key=%s | provider=%s | model=%s | base_url=%s",
+                    key,
+                    cfg.get("provider", ""),
+                    model_name,
+                    cfg.get("base_url", ""),
+                )
+                return cfg
+
+        fallback = {
+            "provider": settings.LLM_PROVIDER,
+            "model": settings.LLM_MODEL,
+            "api_key": settings.LLM_API_KEY,
+            "base_url": settings.LLM_BASE_URL,
+        }
+        logger.info(
+            "Image parser falling back to global config | provider=%s | model=%s | base_url=%s",
+            fallback["provider"],
+            fallback["model"],
+            fallback["base_url"],
+        )
+        return fallback
+
+    async def parse_file(
+        self,
+        file_path: str,
+        file_type: FileType,
+        llm_config: Optional[dict[str, Any]] = None,
+        llm_configs: Optional[dict[str, dict[str, Any]]] = None,
+    ) -> str:
         parsers = {
             FileType.PDF: self._parse_pdf,
             FileType.WORD: self._parse_word,
@@ -50,11 +122,10 @@ class FileParserService:
         }
         parser = parsers.get(file_type)
         if parser:
-            return await parser(file_path)
-        return f"[不支持的文件类型: {file_type}]"
+            return await parser(file_path, llm_config=llm_config, llm_configs=llm_configs)
+        return f"[Unsupported file type: {file_type}]"
 
-    async def _parse_text(self, file_path: str) -> str:
-        """解析纯文本文件（txt/md/csv/json/xml）"""
+    async def _parse_text(self, file_path: str, **_: Any) -> str:
         try:
             for encoding in ["utf-8", "gbk", "gb2312", "latin-1"]:
                 try:
@@ -62,51 +133,45 @@ class FileParserService:
                         return f.read()
                 except UnicodeDecodeError:
                     continue
-            return "[文本文件编码无法识别]"
+            return "[Text encoding could not be recognized]"
         except Exception as e:
-            logger.error(f"文本文件解析失败: {e}")
-            return f"[文本解析失败: {str(e)}]"
+            logger.error("Text parsing failed: %s", e)
+            return f"[Text parsing failed: {e}]"
 
-    async def _parse_pdf(self, file_path: str) -> str:
-        """解析PDF文件"""
+    async def _parse_pdf(self, file_path: str, **_: Any) -> str:
         try:
             import pdfplumber
+
             text_parts = []
             with pdfplumber.open(file_path) as pdf:
                 for i, page in enumerate(pdf.pages):
                     page_text = page.extract_text()
                     if page_text:
-                        text_parts.append(f"[第{i+1}页]\n{page_text}")
-
-                    # 提取表格
+                        text_parts.append(f"[Page {i + 1}]\n{page_text}")
                     tables = page.extract_tables()
                     for j, table in enumerate(tables):
-                        table_text = "\n".join(
-                            [" | ".join([cell or "" for cell in row]) for row in table]
-                        )
-                        text_parts.append(f"[第{i+1}页-表格{j+1}]\n{table_text}")
-
+                        table_text = "\n".join([" | ".join([cell or "" for cell in row]) for row in table])
+                        text_parts.append(f"[Page {i + 1} Table {j + 1}]\n{table_text}")
             return "\n\n".join(text_parts)
         except Exception as e:
-            logger.error(f"PDF解析失败: {e}")
-            # 降级使用 PyMuPDF
+            logger.error("PDF parsing failed: %s", e)
             try:
                 import fitz
+
                 doc = fitz.open(file_path)
                 text = "\n\n".join([page.get_text() for page in doc])
                 doc.close()
                 return text
             except Exception as e2:
-                logger.error(f"PDF降级解析也失败: {e2}")
-                return f"[PDF解析失败: {str(e)}]"
+                logger.error("PDF fallback parsing failed: %s", e2)
+                return f"[PDF parsing failed: {e}]"
 
-    async def _parse_word(self, file_path: str) -> str:
-        """解析Word文档"""
+    async def _parse_word(self, file_path: str, **_: Any) -> str:
         try:
             from docx import Document
+
             doc = Document(file_path)
             parts = []
-
             for para in doc.paragraphs:
                 if para.text.strip():
                     style_name = para.style.name if para.style else ""
@@ -115,27 +180,23 @@ class FileParserService:
                         parts.append(f"{'#' * int(level if level.isdigit() else 1)} {para.text}")
                     else:
                         parts.append(para.text)
-
-            # 提取表格
             for i, table in enumerate(doc.tables):
                 rows = []
                 for row in table.rows:
                     cells = [cell.text.strip() for cell in row.cells]
                     rows.append(" | ".join(cells))
-                parts.append(f"[表格{i+1}]\n" + "\n".join(rows))
-
+                parts.append(f"[Table {i + 1}]\n" + "\n".join(rows))
             return "\n\n".join(parts)
         except Exception as e:
-            logger.error(f"Word解析失败: {e}")
-            return f"[Word解析失败: {str(e)}]"
+            logger.error("Word parsing failed: %s", e)
+            return f"[Word parsing failed: {e}]"
 
-    async def _parse_ppt(self, file_path: str) -> str:
-        """解析PPT文件"""
+    async def _parse_ppt(self, file_path: str, **_: Any) -> str:
         try:
             from pptx import Presentation
+
             prs = Presentation(file_path)
             parts = []
-
             for i, slide in enumerate(prs.slides):
                 slide_texts = []
                 for shape in slide.shapes:
@@ -144,84 +205,136 @@ class FileParserService:
                             if para.text.strip():
                                 slide_texts.append(para.text)
                 if slide_texts:
-                    parts.append(f"[幻灯片{i+1}]\n" + "\n".join(slide_texts))
-
+                    parts.append(f"[Slide {i + 1}]\n" + "\n".join(slide_texts))
             return "\n\n".join(parts)
         except Exception as e:
-            logger.error(f"PPT解析失败: {e}")
-            return f"[PPT解析失败: {str(e)}]"
+            logger.error("PPT parsing failed: %s", e)
+            return f"[PPT parsing failed: {e}]"
 
-    async def _parse_image(self, file_path: str) -> str:
-        """解析图片 - 返回图片描述（需要多模态模型）"""
+    async def _parse_image(
+        self,
+        file_path: str,
+        llm_config: Optional[dict[str, Any]] = None,
+        llm_configs: Optional[dict[str, dict[str, Any]]] = None,
+        **_: Any,
+    ) -> str:
         try:
             import base64
-            from app.services.llm_service import llm_service
 
+            selected_config = llm_config or self.choose_image_llm_config(llm_configs)
             with open(file_path, "rb") as f:
-                image_data = base64.b64encode(f.read()).decode()
+                raw_bytes = f.read()
+                image_data = base64.b64encode(raw_bytes).decode()
 
             ext = os.path.splitext(file_path)[1].lower().replace(".", "")
             mime_type = f"image/{ext}" if ext != "jpg" else "image/jpeg"
+            model_name = selected_config.get("model", settings.LLM_MODEL)
+            provider = selected_config.get("provider", settings.LLM_PROVIDER)
+            base_url = selected_config.get("base_url", settings.LLM_BASE_URL)
+            api_key = selected_config.get("api_key", settings.LLM_API_KEY)
 
-            # 使用多模态大模型分析图片
+            logger.info(
+                "Image parsing request prepared | file=%s | bytes=%s | mime_type=%s | provider=%s | model=%s | base_url=%s",
+                os.path.basename(file_path),
+                len(raw_bytes),
+                mime_type,
+                provider,
+                model_name,
+                base_url,
+            )
+
+            client = AsyncOpenAI(api_key=api_key, base_url=base_url)
             messages = [
                 {
                     "role": "user",
                     "content": [
-                        {"type": "text", "text": "请详细描述这张图片的内容，如果包含文字请提取出来。如果是教学相关的图片，请分析其中的知识点。"},
-                        {"type": "image_url", "image_url": {"url": f"data:{mime_type};base64,{image_data}"}},
+                        {
+                            "type": "text",
+                            "text": "请详细描述这张图片的内容。如果图片包含文字，请提取文字。如果是教学相关图片，请说明学科、知识点、图表或题目内容。",
+                        },
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": f"data:{mime_type};base64,{image_data}"},
+                        },
                     ],
                 }
             ]
-            result = await llm_service.chat(messages)
+
+            logger.info(
+                "Image parsing LLM request sending | model=%s | has_image=%s | content_parts=%s",
+                model_name,
+                True,
+                len(messages[0]["content"]),
+            )
+            response = await client.chat.completions.create(
+                model=model_name,
+                messages=messages,
+                temperature=settings.LLM_TEMPERATURE,
+                max_tokens=settings.LLM_MAX_TOKENS,
+            )
+            result = response.choices[0].message.content or ""
+            logger.info(
+                "Image parsing LLM response received | model=%s | result_length=%s | result_preview=%s",
+                model_name,
+                len(result),
+                result[:200],
+            )
             return f"[图片分析]\n{result}"
         except Exception as e:
-            logger.error(f"图片解析失败: {e}")
-            return f"[图片文件: {os.path.basename(file_path)}]"
+            logger.error("Image parsing failed | file=%s | error=%s", os.path.basename(file_path), e, exc_info=True)
+            return f"[图片解析失败: {e}]"
 
-    async def _parse_video(self, file_path: str) -> str:
-        """解析视频 - 提取关键帧并分析"""
+    async def _parse_video(
+        self,
+        file_path: str,
+        llm_config: Optional[dict[str, Any]] = None,
+        llm_configs: Optional[dict[str, dict[str, Any]]] = None,
+        **_: Any,
+    ) -> str:
         try:
             import subprocess
-            import base64
             import tempfile
 
-            # 使用ffmpeg提取关键帧（每30秒一帧）
             with tempfile.TemporaryDirectory() as tmpdir:
                 output_pattern = os.path.join(tmpdir, "frame_%04d.jpg")
                 cmd = [
-                    "ffmpeg", "-i", file_path,
-                    "-vf", "fps=1/30,scale=640:-1",
-                    "-q:v", "3",
-                    "-frames:v", "10",
+                    "ffmpeg",
+                    "-i",
+                    file_path,
+                    "-vf",
+                    "fps=1/30,scale=640:-1",
+                    "-q:v",
+                    "3",
+                    "-frames:v",
+                    "10",
                     output_pattern,
-                    "-y", "-loglevel", "quiet"
+                    "-y",
+                    "-loglevel",
+                    "quiet",
                 ]
                 subprocess.run(cmd, timeout=60)
 
-                # 获取提取的帧文件
-                frames = sorted([
-                    os.path.join(tmpdir, f) for f in os.listdir(tmpdir)
-                    if f.endswith(".jpg")
-                ])
-
+                frames = sorted(
+                    [
+                        os.path.join(tmpdir, f)
+                        for f in os.listdir(tmpdir)
+                        if f.endswith(".jpg")
+                    ]
+                )
                 if not frames:
-                    return "[视频关键帧提取失败]"
+                    return "[Video keyframe extraction failed]"
 
-                # 分析前几帧
                 descriptions = []
                 for i, frame_path in enumerate(frames[:5]):
-                    desc = await self._parse_image(frame_path)
-                    descriptions.append(f"[关键帧{i+1}] {desc}")
-
+                    desc = await self._parse_image(frame_path, llm_config=llm_config, llm_configs=llm_configs)
+                    descriptions.append(f"[Keyframe {i + 1}] {desc}")
                 return "\n\n".join(descriptions)
         except FileNotFoundError:
-            logger.warning("ffmpeg 未安装，无法处理视频")
-            return "[视频处理需要安装ffmpeg]"
+            logger.warning("ffmpeg is not installed; video parsing unavailable")
+            return "[Video parsing requires ffmpeg]"
         except Exception as e:
-            logger.error(f"视频解析失败: {e}")
-            return f"[视频解析失败: {str(e)}]"
+            logger.error("Video parsing failed: %s", e)
+            return f"[Video parsing failed: {e}]"
 
 
-# 全局实例
 file_parser_service = FileParserService()

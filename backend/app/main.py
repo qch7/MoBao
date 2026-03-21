@@ -7,6 +7,7 @@ from fastapi.staticfiles import StaticFiles
 from app.config import settings
 from app.database import init_db
 from app.routers import chat_router, graph_chat_router, file_router, courseware_router, knowledge_router, auth_router, profile_router,workspace_router
+from app.services.pdf_page_search_service import pdf_page_search_service
 
 import sys
 
@@ -27,6 +28,7 @@ async def lifespan(application: FastAPI):
     """应用生命周期：启动时初始化数据库 + 创建默认管理员"""
     await init_db()
     await seed_admin_user()
+    await pdf_page_search_service.preload_model()
     yield
 
 

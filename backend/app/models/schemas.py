@@ -158,6 +158,14 @@ class ChatResponse(BaseModel):
     teaching_intent: Optional[TeachingIntent] = None
     is_intent_complete: bool = False
     suggested_actions: List[str] = Field(default_factory=list)
+    current_stage: str = ""
+    next_best_action: str = ""
+    plan_steps: List[str] = Field(default_factory=list)
+    missing_fields: List[str] = Field(default_factory=list)
+    user_confirmation_required: bool = False
+    generated_files: Dict[str, str] = Field(default_factory=dict)
+    tool_summary: str = ""
+    tool_sources: List[str] = Field(default_factory=list)
 
 
 class GenerateRequest(BaseModel):

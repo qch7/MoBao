@@ -1,53 +1,54 @@
+import logging
 from typing import Literal
+
+from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field
-from langchain_core.output_parsers import PydanticOutputParser
-import logging
 
 from app.agents.state import SystemState
 
 logger = logging.getLogger(__name__)
 
 
-# 定义路由枚举
 class RouteResponse(BaseModel):
-    """主管节点的路由决策"""
-    next_node: Literal["interviewer", "rag_agent", "architect", "generate", "finish"] = Field(
-        description="下一步要流转的节点:\n"
-                    "- interviewer: 需要向教师提问澄清需求，或处于闲聊/问诊阶段\n"
-                    "- rag_agent: 教师提供了外部资料，需要提取和解析\n"
-                    "- architect: 意图基本明确，要求设计大纲/蓝图（注意：此时不直接生成课件）\n"
-                    "- generate: 教师确认大纲无误，明确要求开始生成课件（如“开始生成”、“没问题”等确认语境）\n"
-                    "- finish: 任务结束，返回最终结果"
+    next_node: Literal["interviewer", "architect", "generate", "finish"] = Field(
+        description="The next node to execute."
     )
-    reasoning: str = Field(description="做出此路由决定的推理过程")
+    reasoning: str = Field(description="Why this route is chosen.")
 
 
 async def supervisor_node(state: SystemState) -> dict:
-    """
-    主管 Agent：负责评估当前状态并决定下一步操作
-    """
     messages = state.get("messages", [])
     current_input = state.get("current_input", "")
-    file_ids = state.get("file_ids", [])
-    rag_context = state.get("rag_context", "")
-    blueprint = state.get("blueprint", {})
+    file_ids = state.get("file_ids", []) or []
+    blueprint = state.get("blueprint", {}) or {}
+    teacher_intent = state.get("teacher_intent", {}) or {}
 
-    # New attachments in the current turn should always be parsed first.
-    # rag_agent will clear file_ids after consumption, so this does not loop.
     if file_ids:
         logger.info(
-            "Supervisor routing decision: rag_agent (deterministic: current turn has %s file attachments)",
+            "Supervisor routing decision: interviewer (current turn has %s file attachments; file tool will handle them)",
             len(file_ids),
         )
-        return {"next_route": "rag_agent"}
-    
+        return {
+            "next_route": "interviewer",
+            "current_stage": "clarifying",
+            "route_reason": "Current turn includes uploaded files; interviewer should decide whether to inspect them.",
+            "plan_steps": [
+                "Read the newly uploaded material",
+                "Answer the user's question or clarify missing teaching intent",
+                "Decide whether we can move to blueprint design",
+            ],
+            "next_best_action": "先读取当前上传材料，再决定是否继续澄清或进入蓝图设计。",
+            "user_confirmation_required": False,
+        }
+
     parser = PydanticOutputParser(pydantic_object=RouteResponse)
-    
+
     llm_configs = state.get("llm_configs", {})
     llm_config = llm_configs.get("supervisor") or llm_configs.get("default") or {}
     from app.config import settings
+
     llm = ChatOpenAI(
         temperature=settings.LLM_TEMPERATURE,
         model_name=llm_config.get("model", settings.LLM_MODEL),
@@ -55,54 +56,79 @@ async def supervisor_node(state: SystemState) -> dict:
         base_url=llm_config.get("base_url", settings.LLM_BASE_URL),
     )
 
-    # 构建状态提示，让 Supervisor 感知已有成果
-    state_hints = []
-    if file_ids:
-        state_hints.append(f"【附件信息】当前用户消息附带了 {len(file_ids)} 个文件附件。如果这些文件尚未被解析，应路由到 rag_agent。")
-    if rag_context:
-        state_hints.append("【已有参考资料】系统已通过 rag_agent 读取并解析了参考资料，无需再次路由到 rag_agent。应该继续对话或设计大纲。")
-    if blueprint:
-        state_hints.append(f"【已有蓝图】大纲「{blueprint.get('title', '')}」已设计完成。如果教师确认无误，可路由到 generate；如有修改意见，可路由到 architect 重新设计。")
+    prompt = ChatPromptTemplate.from_messages(
+        [
+            (
+                "system",
+                """You are the orchestration supervisor for a teaching-design agent.
 
-    state_hint_str = "\n".join(state_hints) if state_hints else ""
-    
-    prompt = ChatPromptTemplate.from_messages([
-        ("system", """你是一个"多模态AI互动式教学智能体"的主管（Supervisor）。
-你需要根据教师当前的输入和整个对话历史，决定下一步的工作流。
+Available routes:
+- interviewer: clarify the teacher's request, answer questions, or use tools to inspect uploaded material
+- architect: design or revise a teaching blueprint
+- generate: generate outputs after the blueprint is confirmed
+- finish: stop and wait
 
-你的下属（可路由节点）有：
-1. interviewer：负责在缺少必要信息（如教学目标、受众）时向老师发问，澄清需求。也负责回答用户的普通问题。
-2. rag_agent：当老师**新上传了文件**且尚未被解析时，负责去解析资料。注意：如果资料已经被解析过（见下方状态信息），不要重复路由到此节点。
-3. architect：当老师的意图已经足够清晰，或者老师要求"设计课件大纲"时，去设计大纲。注意：此时仅生成大纲供用户审核，不直接生成文件。
-4. generate：当老师确认大纲无误，明确要求"开始生成"、或表示"没问题"时，选择此节点以实际开始生成课件。
-5. finish：如果只是普通的寒暄结束，或者暂时没有可以执行的动作，回到用户等待。
+Rules:
+1. If user intent is incomplete or they are asking questions, use interviewer.
+2. If the request is to design or revise a plan/blueprint, use architect.
+3. If a blueprint already exists and the user confirms to proceed, use generate.
+4. Otherwise finish.
 
-""" + state_hint_str + """
+Return strict JSON only.
+{format_instructions}
+""",
+            ),
+            ("placeholder", "{messages}"),
+            (
+                "user",
+                "current_input={current_input}\n"
+                "has_blueprint={has_blueprint}\n"
+                "intent_complete={intent_complete}\n",
+            ),
+        ]
+    )
 
-请思考后选择一个最合适的节点。
-
-{format_instructions}"""),
-        ("placeholder", "{messages}"),
-        ("user", "最新输入: {current_input}")
-    ])
-    
     chain = prompt | llm | parser
-    
-    try:
-        decision = await chain.ainvoke({
-            "messages": messages, 
+    result = await chain.ainvoke(
+        {
+            "messages": messages,
             "current_input": current_input,
-            "format_instructions": parser.get_format_instructions()
-        })
-        next_step = decision.next_node
-        logger.info(f"Supervisor routing decision: {next_step} (reasoning: {decision.reasoning})")
-    except Exception as e:
-        logger.error(f"Supervisor routing failed: {e}", exc_info=True)
-        next_step = "interviewer"
+            "has_blueprint": bool(blueprint),
+            "intent_complete": bool(teacher_intent.get("is_complete")),
+            "format_instructions": parser.get_format_instructions(),
+        }
+    )
 
-    return {"next_route": next_step}
-            updates["final_reply"] = decision.final_reply
-    else:
-        updates["next_route"] = decision.target_agent
+    route = result.next_node
+    stage = {
+        "interviewer": "clarifying",
+        "architect": "designing",
+        "generate": "generating",
+        "finish": state.get("current_stage", "clarifying") or "clarifying",
+    }.get(route, "clarifying")
+    next_best_action = {
+        "interviewer": "继续澄清需求或回答资料相关问题。",
+        "architect": "整理教学蓝图与内容结构。",
+        "generate": "开始生成课件产物。",
+        "finish": "等待老师下一步指令。",
+    }.get(route, "")
+    plan_steps = {
+        "interviewer": ["补齐缺失信息", "结合资料回答问题", "判断是否进入设计"],
+        "architect": ["整理目标与约束", "设计蓝图", "等待老师确认"],
+        "generate": ["读取蓝图", "执行产物生成", "返回结果摘要"],
+        "finish": ["等待下一轮输入"],
+    }.get(route, ["等待下一轮输入"])
 
-    return updates
+    logger.info(
+        "Supervisor routing decision: %s (reasoning: %s)",
+        route,
+        result.reasoning,
+    )
+    return {
+        "next_route": route,
+        "current_stage": stage,
+        "route_reason": result.reasoning,
+        "plan_steps": plan_steps,
+        "next_best_action": next_best_action,
+        "user_confirmation_required": route == "generate",
+    }

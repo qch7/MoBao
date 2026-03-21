@@ -19,6 +19,19 @@ logger = logging.getLogger(__name__)
 def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
+
+def _derive_session_title(session: DBChatSession) -> str:
+    """Derive a readable session title from teaching intent when available."""
+    intent = session.teaching_intent or {}
+    subject = intent.get("subject") or ""
+    topic = intent.get("topic") or ""
+    grade_level = intent.get("grade_level") or ""
+
+    parts = [part for part in [grade_level, subject, topic] if part]
+    if parts:
+        return " - ".join(parts)[:255]
+    return session.title or "新建对话"
+
 SYSTEM_PROMPT = """你是一位专业的AI教学助手，名叫"教学智能体"。你的核心任务是通过多轮对话深入理解教师的教学思路，并协助生成高质量的课件。
 
 【你的工作流程】
@@ -260,6 +273,11 @@ async def list_sessions(db: AsyncSession, user_id: Optional[_uuid.UUID] = None) 
             "title": s.title,
             "updated_at": s.updated_at.isoformat(),
             "is_pinned": bool(getattr(s, "is_pinned", False)),
+            "stage": (
+                "designing"
+                if s.blueprint
+                else "clarifying"
+            ),
         }
         for s in sessions
     ]

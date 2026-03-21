@@ -94,7 +94,11 @@ async def architect_node(state: SystemState) -> dict:
 
         return {
             "blueprint": blueprint_data,
-            "messages": [AIMessage(content=md_content)]
+            "messages": [AIMessage(content=md_content)],
+            "current_stage": "designing",
+            "plan_steps": ["整理需求", "产出教学蓝图", "等待老师确认"],
+            "next_best_action": "请老师确认蓝图，确认后即可进入生成。",
+            "user_confirmation_required": True,
         }
     except Exception as e:
         logger.error(f"Architect node failed: {e}", exc_info=True)
