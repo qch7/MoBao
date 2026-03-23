@@ -1,4 +1,5 @@
 import logging
+from typing import List
 
 from langgraph.graph import END, START, StateGraph
 
@@ -6,42 +7,68 @@ from app.agents.state import SystemState
 
 logger = logging.getLogger(__name__)
 
+# Node identifiers kept as constants for reuse and easier extension.
+NODE_SUPERVISOR = "supervisor"
+NODE_INTERVIEWER = "interviewer"
+NODE_ARCHITECT = "architect"
+NODE_PPT_GENERATOR = "ppt_generator"
+NODE_DOC_GENERATOR = "doc_generator"
+
+# Routing constants
+DEFAULT_ROUTE = NODE_INTERVIEWER
+ROUTE_GENERATE = "generate"
+OUTPUT_PPT = "ppt"
+OUTPUT_DOC = "doc"
+
 _compiled_graph = None
 
 
+def _register_nodes(builder: StateGraph) -> None:
+    """Attach all workflow nodes to the graph builder."""
+    from app.agents.ArchitectAgent.architect import architect_node
+    from app.agents.GeneratorsAgent import doc_generator_node, ppt_generator_node
+    from app.agents.ChatAgent.interviewer import interviewer_node
+    from app.agents.SupervisorAgent.supervisor import supervisor_node
+
+    builder.add_node(NODE_SUPERVISOR, supervisor_node)
+    builder.add_node(NODE_INTERVIEWER, interviewer_node)
+    builder.add_node(NODE_ARCHITECT, architect_node)
+    builder.add_node(NODE_PPT_GENERATOR, ppt_generator_node)
+    builder.add_node(NODE_DOC_GENERATOR, doc_generator_node)
+
+
+def _route_from_supervisor(state: SystemState):
+    """Decide next node(s) based on supervisor output without altering behavior."""
+    next_node = state.get("next_route", DEFAULT_ROUTE)
+    if next_node in (NODE_INTERVIEWER, NODE_ARCHITECT):
+        return next_node
+
+    if next_node == ROUTE_GENERATE:
+        required: List[str] = state.get("required_outputs", [OUTPUT_PPT, OUTPUT_DOC])
+        required = required or []
+        targets = []
+        if OUTPUT_PPT in required:
+            targets.append(NODE_PPT_GENERATOR)
+        if OUTPUT_DOC in required:
+            targets.append(NODE_DOC_GENERATOR)
+        return targets if targets else [END]
+
+    return END
+
+
+def _register_edges(builder: StateGraph) -> None:
+    builder.add_edge(START, NODE_SUPERVISOR)
+    builder.add_conditional_edges(NODE_SUPERVISOR, _route_from_supervisor)
+    builder.add_edge(NODE_INTERVIEWER, END)
+    builder.add_edge(NODE_ARCHITECT, END)
+    builder.add_edge(NODE_PPT_GENERATOR, END)
+    builder.add_edge(NODE_DOC_GENERATOR, END)
+
+
 def _build_graph():
-    from app.agents.architect import architect_node
-    from app.agents.generators import doc_generator_node, ppt_generator_node
-    from app.agents.interviewer import interviewer_node
-    from app.agents.supervisor import supervisor_node
-
     builder = StateGraph(SystemState)
-    builder.add_node("supervisor", supervisor_node)
-    builder.add_node("interviewer", interviewer_node)
-    builder.add_node("architect", architect_node)
-    builder.add_node("ppt_generator", ppt_generator_node)
-    builder.add_node("doc_generator", doc_generator_node)
-
-    def router(state: SystemState):
-        next_node = state.get("next_route", "interviewer")
-        if next_node in ("interviewer", "architect"):
-            return next_node
-        if next_node == "generate":
-            required = state.get("required_outputs", ["ppt", "doc"])
-            targets = []
-            if "ppt" in required:
-                targets.append("ppt_generator")
-            if "doc" in required:
-                targets.append("doc_generator")
-            return targets if targets else [END]
-        return END
-
-    builder.add_edge(START, "supervisor")
-    builder.add_conditional_edges("supervisor", router)
-    builder.add_edge("interviewer", END)
-    builder.add_edge("architect", END)
-    builder.add_edge("ppt_generator", END)
-    builder.add_edge("doc_generator", END)
+    _register_nodes(builder)
+    _register_edges(builder)
 
     compiled = builder.compile()
     logger.info("LangGraph workflow compiled successfully")

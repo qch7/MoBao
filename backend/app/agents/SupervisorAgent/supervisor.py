@@ -5,8 +5,8 @@ from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from pydantic import BaseModel, Field
 
-from app.agents.llm import create_agent_llm
-from app.agents.prompt_loader import load_prompt_section
+from app.agents.tools.llm import create_agent_llm
+from app.agents.tools.prompt_loader import load_prompt_section
 from app.agents.state import SystemState
 
 logger = logging.getLogger(__name__)
