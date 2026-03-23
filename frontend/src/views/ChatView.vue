@@ -18,9 +18,11 @@
         </div>
 
         <el-scrollbar class="session-list">
-          <el-empty
+          <EmptyStateArt
             v-if="sessions.length === 0 && !loading.sessions"
-            description="暂无卷宗，先从右侧提笔开始"
+            size="compact"
+            :show-image="false"
+            :description="'\u6682\u65e0\u5377\u5b97\uff0c\u5148\u4ece\u53f3\u4fa7\u63d0\u7b14\u5f00\u59cb\u3002'"
           />
           <el-skeleton
             v-else-if="loading.sessions"
@@ -41,37 +43,39 @@
           >
             <div class="session-marker"></div>
             <div class="session-info">
-              <div class="session-title">
-                <span class="session-title-text">{{ s.title || '未命名卷宗' }}</span>
-                <span v-if="s.is_pinned" class="pin-badge">置顶</span>
+              <div class="session-head">
+                <div class="session-title">
+                  <span class="session-title-text">{{ s.title || '未命名卷宗' }}</span>
+                  <span v-if="s.is_pinned" class="pin-badge">置顶</span>
+                </div>
+                <div class="session-actions" @click.stop>
+                  <el-dropdown
+                    trigger="click"
+                    @command="(cmd) => handleSessionCommand(cmd, s)"
+                  >
+                    <el-button
+                      text
+                      size="small"
+                      class="session-more-btn"
+                      :icon="MoreFilled"
+                      @click.stop
+                    />
+                    <template #dropdown>
+                      <el-dropdown-menu>
+                        <el-dropdown-item command="togglePin">
+                          {{ s.is_pinned ? '取消置顶' : '置顶' }}
+                        </el-dropdown-item>
+                        <el-dropdown-item command="rename">重命名</el-dropdown-item>
+                        <el-dropdown-item command="delete" divided class="danger-item">删除</el-dropdown-item>
+                      </el-dropdown-menu>
+                    </template>
+                  </el-dropdown>
+                </div>
               </div>
               <div class="session-meta">
-                <span>{{ s.updated_at || s.created_at || '方才' }}</span>
-                <span class="tag" v-if="s.stage">{{ s.stage }}</span>
+                <span class="session-time">{{ s.displayTime || '刚刚' }}</span>
+                <span class="tag" v-if="s.stage">{{ humanizeStage(s.stage) }}</span>
               </div>
-            </div>
-            <div class="session-actions" @click.stop>
-              <el-dropdown
-                trigger="click"
-                @command="(cmd) => handleSessionCommand(cmd, s)"
-              >
-                <el-button
-                  text
-                  size="small"
-                  class="session-more-btn"
-                  :icon="MoreFilled"
-                  @click.stop
-                />
-                <template #dropdown>
-                  <el-dropdown-menu>
-                    <el-dropdown-item command="togglePin">
-                      {{ s.is_pinned ? '取消置顶' : '置顶' }}
-                    </el-dropdown-item>
-                    <el-dropdown-item command="rename">重命名</el-dropdown-item>
-                    <el-dropdown-item command="delete" divided class="danger-item">删除</el-dropdown-item>
-                  </el-dropdown-menu>
-                </template>
-              </el-dropdown>
             </div>
           </div>
         </el-scrollbar>
@@ -97,11 +101,14 @@
           </div>
 
           <el-scrollbar class="chat-messages" ref="messageScrollRef">
-            <div v-if="messages.length === 0 && !loading.messages" class="chat-empty">
-              <div class="empty-seal">笔</div>
-              <p class="serif">请在下方落笔，描绘你的教学思路</p>
-              <p class="hint">"我想给高一学生上一次关于二次函数图像的45分钟课堂。"</p>
-            </div>
+            <EmptyStateArt
+              v-if="messages.length === 0 && !loading.messages"
+              class="chat-empty"
+              size="lg"
+              :show-image="false"
+              :title="'\u8bf7\u5728\u4e0b\u65b9\u843d\u7b14\uff0c\u63cf\u7ed8\u4f60\u7684\u6559\u5b66\u601d\u8def'"
+              :description="'\u4f8b\u5982\uff1a\u6211\u60f3\u7ed9\u9ad8\u4e00\u5b66\u751f\u4e0a\u4e00\u5802\u5173\u4e8e\u4e8c\u6b21\u51fd\u6570\u56fe\u50cf\u7684 45 \u5206\u949f\u8bfe\u3002'"
+            />
             <div
               v-for="(msg, index) in messages"
               :key="index"
@@ -296,9 +303,11 @@
                 <span v-for="tool in latestToolSources" :key="tool" class="bubble-tool-tag">{{ toolLabelMap[tool] || tool }}</span>
               </div>
             </div>
-            <el-empty
-              v-else
-              description="完成一轮描述后，系统会自动析取教学意图"
+            <EmptyStateArt
+              v-if="!intentSummary && !agentStage && !nextBestAction && !latestToolSummary"
+              class="intent-empty"
+              size="md"
+              :description="'\u5b8c\u6210\u4e00\u8f6e\u63cf\u8ff0\u540e\uff0c\u7cfb\u7edf\u4f1a\u81ea\u52a8\u6790\u53d6\u6559\u5b66\u610f\u56fe\u3002'"
             />
           </template>
 
@@ -332,6 +341,7 @@ import { MoreFilled } from '@element-plus/icons-vue'
 import { chatApi, fileApi, coursewareApi } from '../api'
 import { renderMarkdown } from '../utils/renderMarkdown'
 import FileIcon from '../components/FileIcon.vue'
+import EmptyStateArt from '../components/EmptyStateArt.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -404,6 +414,46 @@ const formatMessageTime = (timestamp) => {
   return date.toLocaleTimeString()
 }
 
+const formatSessionTime = (timestamp) => {
+  if (!timestamp) return ''
+  const date = new Date(timestamp)
+  if (Number.isNaN(date.getTime())) return ''
+
+  const now = new Date()
+  const sameYear = date.getFullYear() === now.getFullYear()
+  const sameDay = date.toDateString() === now.toDateString()
+  const yesterday = new Date(now)
+  yesterday.setDate(now.getDate() - 1)
+
+  const timeText = date.toLocaleTimeString('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+
+  if (sameDay) return `\u4eca\u5929 ${timeText}`
+  if (date.toDateString() === yesterday.toDateString()) return `\u6628\u5929 ${timeText}`
+
+  return date.toLocaleDateString('zh-CN', {
+    ...(sameYear ? {} : { year: 'numeric' }),
+    month: '2-digit',
+    day: '2-digit',
+  }).replace(/\//g, '-') + ` ${timeText}`
+}
+
+const humanizeStage = (stage) => {
+  const stageMap = {
+    idle: '待开始',
+    clarifying: '澄清中',
+    analyzing_resources: '资料解析',
+    designing: '设计中',
+    awaiting_confirmation: '待确认',
+    generating: '可生成',
+    completed: '已完成',
+  }
+  return stageMap[stage] || stage || '澄清中'
+}
+
 const toArray = (value) => {
   if (Array.isArray(value)) return value
   if (!value) return []
@@ -437,7 +487,10 @@ const fetchSessions = async () => {
   loading.value.sessions = true
   try {
     const res = await chatApi.getSessions()
-    sessions.value = res.data || []
+    sessions.value = (res.data || []).map((session) => ({
+      ...session,
+      displayTime: formatSessionTime(session.updated_at || session.created_at),
+    }))
   } catch (e) {
     ElMessage.error('获取卷宗列表失败')
   } finally {
@@ -883,25 +936,27 @@ watch(
 
 .session-item {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   gap: 10px;
   padding: 10px 12px;
   border-radius: var(--radius-md);
   cursor: pointer;
   transition: var(--transition);
-  margin-bottom: 4px;
+  margin-bottom: 6px;
   border: 1px solid transparent;
 }
 
 .session-info {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .session-marker {
   width: 4px;
-  height: 100%;
-  min-height: 32px;
+  min-height: 44px;
   border-radius: 4px;
   background: var(--ink-faint);
   flex-shrink: 0;
@@ -925,39 +980,53 @@ watch(
   background: var(--cinnabar);
 }
 
+.session-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
 .session-title {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
   font-size: 13px;
   font-weight: 500;
-  margin-bottom: 3px;
   color: var(--ink-black);
+  min-width: 0;
+  line-height: 1.35;
 }
 
 .session-title-text {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .pin-badge {
-  padding: 1px 6px;
+  padding: 0 6px;
   border-radius: 999px;
   background: rgba(217, 72, 15, 0.12);
   color: var(--cinnabar);
   font-size: 10px;
   font-weight: 700;
   flex-shrink: 0;
+  line-height: 18px;
 }
 
 .session-actions {
   flex-shrink: 0;
-  margin-left: auto;
+  display: flex;
+  align-items: flex-start;
 }
 
 .session-more-btn {
   color: var(--text-muted);
+  padding: 2px;
+  min-height: auto;
+  opacity: 0.72;
 }
 
 .session-actions :deep(.danger-item) {
@@ -965,19 +1034,31 @@ watch(
 }
 
 .session-meta {
-  font-size: 11px;
+  font-size: 10px;
   color: var(--text-muted);
   display: flex;
-  justify-content: space-between;
-  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.session-time {
+  flex: 1;
+  min-width: 0;
+  letter-spacing: 0.2px;
 }
 
 .session-meta .tag {
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--indigo-glow);
-  color: var(--indigo);
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(61, 90, 128, 0.1);
+  color: rgba(61, 90, 128, 0.88);
   font-size: 10px;
+  line-height: 1.5;
+  white-space: nowrap;
 }
 
 /* ── Chat Panel ── */
@@ -1016,33 +1097,9 @@ watch(
 }
 
 .chat-empty {
-  text-align: center;
-  margin-top: 60px;
-  color: var(--text-secondary);
+  padding: 24px 0 12px;
 }
 
-.empty-seal {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  border: 2px solid var(--ink-faint);
-  border-radius: 6px;
-  font-family: var(--font-display);
-  font-weight: 700;
-  font-size: 18px;
-  color: var(--ink-faint);
-  margin-bottom: 16px;
-  transform: rotate(-3deg);
-}
-
-.chat-empty .hint {
-  margin-top: 10px;
-  color: var(--ink-medium);
-  font-style: italic;
-  font-size: 14px;
-}
 
 /* ── Message Bubble · 信笺 ── */
 .chat-message {
@@ -1699,6 +1756,11 @@ watch(
   margin-top: 12px;
 }
 
+.intent-empty {
+  padding-top: 6px;
+}
+
+
 @media (max-width: 1200px) {
   .chat-layout {
     grid-template-columns: 220px 1fr;
@@ -1719,6 +1781,16 @@ watch(
   .chat-sessions {
     height: auto;
     max-height: 200px;
+  }
+
+  .session-item {
+    padding: 10px;
+  }
+
+  .session-meta {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 6px;
   }
 }
 </style>

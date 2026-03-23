@@ -248,7 +248,7 @@ async def get_session(db: AsyncSession, session_id: str, user_id: Optional[_uuid
 
     return ChatSession(
         id=str(db_session.id),
-        title=db_session.title,
+        title=_derive_session_title(db_session),
         messages=messages,
         teaching_intent=intent,
         created_at=db_session.created_at,
@@ -270,7 +270,8 @@ async def list_sessions(db: AsyncSession, user_id: Optional[_uuid.UUID] = None) 
     return [
         {
             "id": str(s.id),
-            "title": s.title,
+            "title": _derive_session_title(s),
+            "created_at": s.created_at.isoformat(),
             "updated_at": s.updated_at.isoformat(),
             "is_pinned": bool(getattr(s, "is_pinned", False)),
             "stage": (

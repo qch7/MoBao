@@ -13,9 +13,11 @@
         </div>
 
         <el-skeleton v-if="loading" animated :rows="6" />
-        <el-empty
+        <EmptyStateArt
           v-else-if="!coursewareLoaded"
-          description="未找到课件信息，请从对话页面重新生成。"
+          size="md"
+          :title="'\u8fd8\u6ca1\u6709\u53ef\u9884\u89c8\u7684\u8bfe\u4ef6'"
+          :description="'\u8bf7\u5148\u56de\u5230\u5bf9\u8bdd\u9875\u751f\u6210\u8bfe\u4ef6\u3002'"
         />
         <template v-else>
           <!-- 课件元信息 -->
@@ -47,9 +49,11 @@
                     </div>
                   </div>
                 </div>
-                <el-empty
+                <EmptyStateArt
                   v-if="!courseware.slides || courseware.slides.length === 0"
-                  description="暂无结构化PPT信息"
+                  size="sm"
+                  :show-image="false"
+                  :description="'\u5f53\u524d\u8fd8\u6ca1\u6709 PPT \u7ed3\u6784\u4fe1\u606f\u3002'"
                 />
               </div>
             </el-tab-pane>
@@ -145,6 +149,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { coursewareApi } from '../api'
+import EmptyStateArt from '../components/EmptyStateArt.vue'
 
 const route = useRoute()
 const router = useRouter()
