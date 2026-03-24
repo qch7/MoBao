@@ -7,9 +7,9 @@ from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from pydantic import BaseModel, Field
 
-from app.agents.llm import create_agent_llm
-from app.agents.prompt_loader import load_prompt_section
-from app.agents.state import SystemState
+from app.agents.core.llm_factory import create_agent_llm
+from app.agents.core.prompt_loader import load_prompt_section
+from app.agents.core.state import SystemState
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +81,7 @@ async def architect_node(state: SystemState) -> dict:
         md_content += (
             "---\n"
             "请您审阅大纲：\n"
-            "- 如果确认无误，请回复“开始生成”或点击生成按钮。\n"
+            "- 如果确认无误，请回复\u201c开始生成\u201d或点击生成按钮。\n"
             "- 如果有修改意见，请直接告诉我需要调整的部分。"
         )
 

@@ -1,4 +1,6 @@
 """基于 LangGraph 的全新多模态对话智能体 API"""
+import logging
+
 from fastapi import APIRouter, HTTPException, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.models import ChatRequest, ChatResponse, ChatSessionUpdateRequest
@@ -6,6 +8,8 @@ from app.models.db import DBUser
 from app.services import graph_dialog_service, dialog_service
 from app.services.auth import get_current_user
 from app.database import get_db
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/agent/chat", tags=["多智能体分发交互"])
 
@@ -23,6 +27,7 @@ async def send_graph_message(
         response = await graph_dialog_service.process_graph_chat(db, request, user_id=user.id)
         return response
     except Exception as e:
+        logger.error("多智能体系统处理失败", exc_info=True)
         raise HTTPException(status_code=500, detail=f"多智能体系统处理失败: {str(e)}")
 
 # 此处重用现存逻辑来读取 DB，因为底层存取的表还是同一张表 (DBChatSession)

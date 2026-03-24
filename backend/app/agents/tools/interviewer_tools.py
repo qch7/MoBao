@@ -7,7 +7,7 @@ from langchain_core.tools import StructuredTool
 from langchain_openai import ChatOpenAI
 
 from app.agents.tools.pdf_page_tools import pdf_page_toolset
-from app.agents.prompt_loader import load_prompt_section
+from app.agents.core.prompt_loader import load_prompt_section
 from app.agents.tools.retrieval import agent_retrieval_toolset
 
 logger = logging.getLogger(__name__)
@@ -142,6 +142,7 @@ async def collect_interviewer_tool_context(
     research_summary = ""
     used_tools: list[str] = []
     last_pdf_search_result = ""
+    tool_raw_results: list[str] = []
 
     for _ in range(4):
         ai_message = await bound_llm.ainvoke(working_messages)
@@ -195,12 +196,26 @@ async def collect_interviewer_tool_context(
                 logger.warning("Tool %s failed: %s", tool_call["name"], exc)
                 result = f"{tool_call['name']} 执行失败：{exc}"
 
+            # 保留原始工具结果，确保最终上下文不丢失实际数据
+            result_str = str(result).strip()
+            if result_str:
+                tool_raw_results.append(f"[{tool_call['name']} 返回结果]\n{result_str}")
+
             working_messages.append(ToolMessage(content=result, tool_call_id=tool_call["id"]))
 
-    final_summary = research_summary.strip()
+    # 将原始工具结果与 LLM 摘要合并，防止摘要遗漏关键信息
+    parts: list[str] = []
+    if tool_raw_results:
+        parts.append("\n\n".join(tool_raw_results))
+    llm_summary = research_summary.strip()
+    if llm_summary and llm_summary != "不需要额外检索":
+        parts.append(f"[研究摘要]\n{llm_summary}")
+
+    final_context = "\n\n".join(parts)
     logger.info(
-        "Interviewer research summary ready | tools_used=%s | summary_preview=%s",
+        "Interviewer research summary ready | tools_used=%s | context_length=%s | summary_preview=%s",
         used_tools,
-        final_summary[:200],
+        len(final_context),
+        final_context[:200],
     )
-    return final_summary, used_tools
+    return final_context, used_tools

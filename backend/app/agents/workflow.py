@@ -2,7 +2,7 @@ import logging
 
 from langgraph.graph import END, START, StateGraph
 
-from app.agents.state import SystemState
+from app.agents.core.state import SystemState
 
 logger = logging.getLogger(__name__)
 
@@ -10,10 +10,11 @@ _compiled_graph = None
 
 
 def _build_graph():
-    from app.agents.architect import architect_node
-    from app.agents.generators import doc_generator_node, ppt_generator_node
-    from app.agents.interviewer import interviewer_node
-    from app.agents.supervisor import supervisor_node
+    from app.agents.nodes.architect_node import architect_node
+    from app.agents.nodes.doc_generator_node import doc_generator_node
+    from app.agents.nodes.interviewer_node import interviewer_node
+    from app.agents.nodes.ppt_generator_node import ppt_generator_node
+    from app.agents.nodes.supervisor_node import supervisor_node
 
     builder = StateGraph(SystemState)
     builder.add_node("supervisor", supervisor_node)

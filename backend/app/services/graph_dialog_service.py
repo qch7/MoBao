@@ -74,6 +74,7 @@ async def process_graph_chat(
         "route_reason": "",
         "tool_summary": "",
         "tool_sources": [],
+        "memory_context": None,
     }
 
     app_graph = get_graph()
