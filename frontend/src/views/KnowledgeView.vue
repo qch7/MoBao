@@ -77,9 +77,10 @@
             </button>
           </div>
 
-          <el-empty
+          <EmptyStateArt
             v-if="results.length === 0 && !searching"
-            description="暂无检索结果"
+            size="md"
+            :description="'\u6682\u65f6\u8fd8\u6ca1\u6709\u68c0\u7d22\u7ed3\u679c\uff0c\u6362\u4e2a\u95ee\u9898\u8bd5\u8bd5\u3002'"
           />
           <el-skeleton v-else-if="searching" animated :rows="4" />
           <div v-else class="result-list">
@@ -157,6 +158,7 @@
 import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { knowledgeApi } from '../api'
+import EmptyStateArt from '../components/EmptyStateArt.vue'
 
 const uploadFile = ref(null)
 const uploadDescription = ref('')

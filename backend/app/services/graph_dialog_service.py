@@ -8,8 +8,8 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents import get_graph
-from app.models import ChatResponse, ChatRequest, MessageRole, TeachingIntent
-from app.models.db import DBChatMessage, DBChatSession
+from app.entity import ChatResponse, ChatRequest, MessageRole, TeachingIntent
+from app.entity.db import DBChatMessage, DBChatSession
 from app.services.dialog_service import _derive_session_title, get_or_create_session
 from app.services.llm_service import get_active_llm_configs_for_user
 
@@ -74,6 +74,7 @@ async def process_graph_chat(
         "route_reason": "",
         "tool_summary": "",
         "tool_sources": [],
+        "memory_context": None,
     }
 
     app_graph = get_graph()

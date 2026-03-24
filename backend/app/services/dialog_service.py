@@ -7,11 +7,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update
 from sqlalchemy.orm import selectinload
 
-from app.models import (
+from app.entity import (
     ChatSession, ChatMessage, MessageRole,
     TeachingIntent, ChatRequest, ChatResponse
 )
-from app.models.db import DBChatSession, DBChatMessage,DBUploadedFile
+from app.entity.db import DBChatSession, DBChatMessage,DBUploadedFile
 from app.services.llm_service import llm_service
 
 logger = logging.getLogger(__name__)
@@ -248,7 +248,7 @@ async def get_session(db: AsyncSession, session_id: str, user_id: Optional[_uuid
 
     return ChatSession(
         id=str(db_session.id),
-        title=db_session.title,
+        title=_derive_session_title(db_session),
         messages=messages,
         teaching_intent=intent,
         created_at=db_session.created_at,
@@ -270,7 +270,8 @@ async def list_sessions(db: AsyncSession, user_id: Optional[_uuid.UUID] = None) 
     return [
         {
             "id": str(s.id),
-            "title": s.title,
+            "title": _derive_session_title(s),
+            "created_at": s.created_at.isoformat(),
             "updated_at": s.updated_at.isoformat(),
             "is_pinned": bool(getattr(s, "is_pinned", False)),
             "stage": (

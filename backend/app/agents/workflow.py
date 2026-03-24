@@ -3,7 +3,7 @@ from typing import List
 
 from langgraph.graph import END, START, StateGraph
 
-from app.agents.state import SystemState
+from app.agents.core.state import SystemState
 
 logger = logging.getLogger(__name__)
 
@@ -25,10 +25,10 @@ _compiled_graph = None
 
 def _register_nodes(builder: StateGraph) -> None:
     """Attach all workflow nodes to the graph builder."""
-    from app.agents.ArchitectAgent.architect import architect_node
-    from app.agents.GeneratorsAgent import doc_generator_node, ppt_generator_node
-    from app.agents.ChatAgent.interviewer import interviewer_node
-    from app.agents.SupervisorAgent.supervisor import supervisor_node
+    from app.agents.agents.ArchitectAgent.architect import architect_node
+    from app.agents.agents.GeneratorsAgent import doc_generator_node, ppt_generator_node
+    from app.agents.agents.ChatAgent.interviewer import interviewer_node
+    from app.agents.agents.SupervisorAgent.supervisor import supervisor_node
 
     builder.add_node(NODE_SUPERVISOR, supervisor_node)
     builder.add_node(NODE_INTERVIEWER, interviewer_node)

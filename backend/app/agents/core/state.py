@@ -36,3 +36,5 @@ class SystemState(TypedDict):
     route_reason: str
     tool_summary: str
     tool_sources: List[str]
+    # 预留：memory 模块注入的上下文（长期记忆摘要、用户偏好等）
+    memory_context: Optional[Dict[str, Any]]

@@ -5,6 +5,13 @@ export const llmConfigTypes = [
   { id: 'interviewer', name: '访谈 Agent', desc: '负责澄清教学意图、需求收集对话。' },
   { id: 'supervisor', name: '主管 Agent', desc: '负责流程决策、处理流转与路由分发。' },
   { id: 'architect', name: '架构师 Agent', desc: '负责结构化大纲生成与整体内容规划。' },
+  {
+    id: 'multimodal_parser',
+    name: '多模态解析',
+    desc: '负责图片、视频等资料的解析理解，上传文件时优先使用这套多模态配置。',
+    allowed_model_types: ['vision', 'video', 'audio', 'embedding'],
+    default_model_type: 'vision',
+  },
 ]
 
 export const llmProviderPresets = [

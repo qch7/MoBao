@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 
 
-SOUL_PATH = Path(__file__).with_name("SOUL.md")
+SOUL_PATH = Path(__file__).resolve().parent.parent / "prompts" / "SOUL.md"
 
 
 @lru_cache(maxsize=1)

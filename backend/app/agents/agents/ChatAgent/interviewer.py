@@ -7,11 +7,11 @@ from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from pydantic import BaseModel, Field
 
-from app.agents.tools.llm import create_agent_llm
-from app.agents.tools.prompt_loader import load_prompt_section
-from app.agents.state import SystemState
+from app.agents.core.llm_factory import create_agent_llm
+from app.agents.core.prompt_loader import load_prompt_section
+from app.agents.core.state import SystemState
 from .tool.interviewer_tools import collect_interviewer_tool_context
-from app.models.schemas import TeachingIntent
+from app.entity.schemas import TeachingIntent
 
 logger = logging.getLogger(__name__)
 

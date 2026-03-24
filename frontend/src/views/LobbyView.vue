@@ -42,8 +42,9 @@
             </div>
           </div>
           <div v-else class="empty-state">
-            <p>暂无对话记录</p>
-            <router-link to="/chat" class="btn btn-sm btn-primary">开始新对话</router-link>
+            <EmptyStateArt size="sm" :show-image="false" :description="'\u6682\u65e0\u5bf9\u8bdd\u8bb0\u5f55\u3002'">
+              <router-link to="/chat" class="btn btn-sm btn-primary">开始新对话</router-link>
+            </EmptyStateArt>
           </div>
         </div>
 
@@ -70,8 +71,9 @@
             </div>
           </div>
           <div v-else class="empty-state">
-            <p>暂无文件记录</p>
-            <router-link to="/knowledge" class="btn btn-sm btn-primary">上传文件</router-link>
+            <EmptyStateArt size="sm" :show-image="false" :description="'\u6682\u65e0\u6587\u4ef6\u8bb0\u5f55\u3002'">
+              <router-link to="/knowledge" class="btn btn-sm btn-primary">上传文件</router-link>
+            </EmptyStateArt>
           </div>
         </div>
 
@@ -98,8 +100,9 @@
             </div>
           </div>
           <div v-else class="empty-state">
-            <p>暂无产出记录</p>
-            <router-link to="/chat" class="btn btn-sm btn-primary">先完成对话</router-link>
+            <EmptyStateArt size="sm" :show-image="false" :description="'\u6682\u65e0\u4ea7\u51fa\u8bb0\u5f55\u3002'">
+              <router-link to="/chat" class="btn btn-sm btn-primary">先完成对话</router-link>
+            </EmptyStateArt>
           </div>
         </div>
       </section>
@@ -179,6 +182,7 @@ import { ref, onMounted } from 'vue'
 import { workspaceApi } from '../api'
 import { formatFileSize } from '../utils/fileDisplay'
 import FileIcon from '../components/FileIcon.vue'
+import EmptyStateArt from '../components/EmptyStateArt.vue'
 
 // 响应式数据
 const recentSession = ref(null)
@@ -386,11 +390,7 @@ onMounted(loadRecentData)
   color: var(--text-muted);
 }
 
-.empty-state p {
-  margin: 0 0 16px 0;
-  font-size: 14px;
-  letter-spacing: 1px;
-}
+
 
 /* 查看全部链接 */
 .view-all-link {

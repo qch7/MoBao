@@ -1,7 +1,7 @@
 import logging
 
-from app.agents.state import SystemState
-from app.models.schemas import TeachingIntent
+from app.agents.core.state import SystemState
+from app.entity.schemas import TeachingIntent
 from app.services.codex_ppt_generator import codex_ppt_generator_service
 from app.services.ppt_generator import ppt_generator_service
 from app.services.word_generator import word_generator_service
@@ -64,3 +64,5 @@ async def doc_generator_node(state: SystemState) -> dict:
     except Exception as exc:
         logger.error("Doc generation failed: %s", exc, exc_info=True)
         return {}
+
+

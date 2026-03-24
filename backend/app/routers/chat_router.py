@@ -2,8 +2,8 @@
 import logging
 from fastapi import APIRouter, HTTPException, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
-from app.models import ChatRequest, ChatResponse, ChatSessionUpdateRequest
-from app.models.db import DBUser
+from app.entity import ChatRequest, ChatResponse, ChatSessionUpdateRequest
+from app.entity.db import DBUser
 from app.services import graph_dialog_service, dialog_service
 from app.services.auth import get_current_user
 from app.database import get_db

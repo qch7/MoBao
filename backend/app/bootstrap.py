@@ -41,7 +41,7 @@ async def seed_admin_user() -> None:
     from sqlalchemy import select
 
     from app.database import AsyncSessionLocal
-    from app.models.db import DBUser
+    from app.entity.db import DBUser
     from app.services.auth import hash_password
 
     async with AsyncSessionLocal() as session:

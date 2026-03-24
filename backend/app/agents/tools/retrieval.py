@@ -8,7 +8,7 @@ from sqlalchemy import select
 
 from app.config import settings
 from app.database import AsyncSessionLocal
-from app.models.db import DBUploadedFile
+from app.entity.db import DBUploadedFile
 
 logger = logging.getLogger(__name__)
 

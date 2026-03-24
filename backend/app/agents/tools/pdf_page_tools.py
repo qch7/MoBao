@@ -12,7 +12,7 @@ from pgvector.psycopg2 import register_vector
 from sqlalchemy.engine import make_url
 
 from app.config import settings
-from app.models import FileType
+from app.entity import FileType
 from app.services.file_parser_service import file_parser_service
 
 logger = logging.getLogger(__name__)

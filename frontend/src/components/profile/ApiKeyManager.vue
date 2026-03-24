@@ -20,7 +20,7 @@
 
     <!-- 模型类型 Tab 导航 -->
     <div class="config-tabs sub-tabs">
-      <button v-for="mtype in DISPLAY_ORDER" :key="mtype" class="config-tab sub-tab"
+      <button v-for="mtype in displayedModelTypes" :key="mtype" class="config-tab sub-tab"
         :class="{ active: activeModelType === mtype }" @click="activeModelType = mtype">
         {{ modelTypeName(mtype) }}
       </button>
@@ -33,9 +33,11 @@
 
     <!-- 空状态 -->
     <div v-if="!loading && displayedApiKeys.length === 0" class="empty-state">
-      <p class="empty-text">当前类型尚未配置任何 API Key</p>
-      <p class="empty-hint">添加相应供应商的配置以使用自定义模型</p>
-      <p class="empty-hint">未配置时将自动回退使用总默认配置</p>
+      <EmptyStateArt
+        size="sm"
+        :title="'\u5f53\u524d\u7c7b\u578b\u5c1a\u672a\u914d\u7f6e\u4efb\u4f55 API Key'"
+        :description="'\u6dfb\u52a0\u76f8\u5e94\u4f9b\u5e94\u5546\u914d\u7f6e\u540e\uff0c\u5c31\u53ef\u4ee5\u5728\u8fd9\u91cc\u7ba1\u7406\u81ea\u5b9a\u4e49\u6a21\u578b\u3002'"
+      />
     </div>
 
     <!-- API Key 列表 -->
@@ -115,7 +117,7 @@
             </div>
 
             <!-- 模型类型选择 -->
-            <div v-if="modalMode === 'create'" class="form-group config-tabs inline-tabs">
+            <div v-if="modalMode === 'create' && supportsTextModel" class="form-group config-tabs inline-tabs">
               <button class="config-tab" :class="{ active: form.modelCategory === 'text' }"
                 @click="form.modelCategory = 'text'; form.model_type = 'text'; selectFirstPreset()" type="button">
                 文本模型
@@ -213,9 +215,10 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { profileApi } from '../../api'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import EmptyStateArt from '../EmptyStateArt.vue'
 import { llmProviderPresets as textPresets, llmConfigTypes as configTypes } from '../../config/llmProviders'
 import { multimodalPresets, multimodalModelTypes } from '../../config/multimodal'
 
@@ -233,6 +236,15 @@ const currentConfigTypeData = computed(() =>
   configTypes.find(t => t.id === activeConfigType.value)
 )
 
+const FULL_DISPLAY_ORDER = ['text', 'image', 'vision', 'video', 'audio', 'embedding']
+
+const displayedModelTypes = computed(() => {
+  const allowed = currentConfigTypeData.value?.allowed_model_types
+  return Array.isArray(allowed) && allowed.length > 0 ? allowed : FULL_DISPLAY_ORDER
+})
+
+const supportsTextModel = computed(() => displayedModelTypes.value.includes('text'))
+
 const currentApiKeys = computed(() => {
   const keys = apiKeys.value.filter(k => k.config_type === activeConfigType.value)
   return keys.sort((a, b) => {
@@ -240,8 +252,6 @@ const currentApiKeys = computed(() => {
     return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
   })
 })
-
-const DISPLAY_ORDER = ['text', 'image', 'video', 'audio', 'embedding']
 
 const displayedApiKeys = computed(() => {
   return currentApiKeys.value.filter(k => (k.model_type || 'text') === activeModelType.value)
@@ -326,6 +336,15 @@ function getWebsite(provider) {
 // ─── 生命周期 ───────────────────────────────────
 onMounted(() => loadApiKeys())
 
+watch(currentConfigTypeData, (configType) => {
+  const allowed = Array.isArray(configType?.allowed_model_types) && configType.allowed_model_types.length > 0
+    ? configType.allowed_model_types
+    : FULL_DISPLAY_ORDER
+  if (!allowed.includes(activeModelType.value)) {
+    activeModelType.value = configType?.default_model_type || allowed[0] || 'text'
+  }
+}, { immediate: true })
+
 // ─── 加载数据 ───────────────────────────────────
 async function loadApiKeys() {
   loading.value = true
@@ -344,9 +363,13 @@ function openCreateModal() {
   modalMode.value = 'create'
   editingId.value = null
   showKey.value = false
+  const defaultModelType = currentConfigTypeData.value?.default_model_type || activeModelType.value
+  const normalizedModelType = displayedModelTypes.value.includes(activeModelType.value)
+    ? activeModelType.value
+    : defaultModelType
   form.value = {
-    modelCategory: activeModelType.value === 'text' ? 'text' : 'multimodal',
-    model_type: activeModelType.value,
+    modelCategory: normalizedModelType === 'text' ? 'text' : 'multimodal',
+    model_type: normalizedModelType,
     provider: '',
     provider_name: '',
     api_key: '',
@@ -610,30 +633,9 @@ async function handleDelete(key) {
 
 /* ===== 空状态 ===== */
 .empty-state {
-  text-align: center;
-  padding: 40px 20px;
+  padding: 8px 0 12px;
 }
 
-.empty-icon {
-  font-size: 48px;
-  margin-bottom: 12px;
-}
-
-.empty-text {
-  font-family: var(--font-display);
-  font-size: 16px;
-  font-weight: 700;
-  letter-spacing: 2px;
-  color: var(--text-muted);
-  margin-bottom: 8px;
-}
-
-.empty-hint {
-  font-size: 13px;
-  color: var(--text-muted);
-  letter-spacing: 1px;
-  line-height: 1.6;
-}
 
 /* ===== Key 卡片列表 ===== */
 .key-list {

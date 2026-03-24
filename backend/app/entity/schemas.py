@@ -21,6 +21,7 @@ class FileType(str, Enum):
     TEXT = "text"
     IMAGE = "image"
     VIDEO = "video"
+    AUDIO = "audio"
     OTHER = "other"
 
 
@@ -248,8 +249,8 @@ class ApiKeyCreate(BaseModel):
     api_key: str = ""
     base_url: str
     model_name: str
-    model_type: str = "text"      # text, image, video, audio, embedding
-    config_type: str = "default"  # default, interviewer, supervisor, architect, rag_agent
+    model_type: str = "text"      # text, image, vision, video, audio, embedding
+    config_type: str = "default"  # default, interviewer, supervisor, architect, multimodal_parser, rag_agent
     notes: str = ""
     is_active: bool = False
     import_from_id: Optional[str] = None

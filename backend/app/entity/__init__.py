@@ -8,7 +8,7 @@
 """
 
 # ── Pydantic schemas ─────────────────────────────────────
-from app.models.schemas import (  # noqa: F401
+from app.entity.schemas import (  # noqa: F401
     MessageRole,
     FileType,
     CoursewareStatus,
@@ -38,7 +38,7 @@ from app.models.schemas import (  # noqa: F401
 )
 
 # ── SQLAlchemy ORM 模型 ──────────────────────────────────
-from app.models.db import (  # noqa: F401
+from app.entity.db import (  # noqa: F401
     DBUser,
     DBTeacherProfile,
     DBChatSession,

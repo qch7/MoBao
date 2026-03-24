@@ -11,14 +11,14 @@ from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from app.models import UploadedFile
-from app.models.db import DBUploadedFile, DBUser
+from app.entity import UploadedFile
+from app.entity.db import DBUploadedFile, DBUser
 from app.services.file_parser_service import file_parser_service
 from app.services.auth import get_current_user
 from app.services.llm_service import get_active_llm_configs_for_user
 from app.config import settings
 from app.database import get_db
-from app.models import FileType
+from app.entity import FileType
 
 router = APIRouter(prefix="/api/files", tags=["文件管理"])
 logger = logging.getLogger(__name__)
@@ -31,7 +31,7 @@ def _parse_uuid(value: str, *, field_name: str = "id") -> uuid.UUID:
 
 
 from typing import Optional
-from app.models.db import DBChatSession
+from app.entity.db import DBChatSession
 
 @router.post("/upload")
 async def upload_file(
@@ -65,19 +65,21 @@ async def upload_file(
         # 解析文件内容
         file_type = file_parser_service.detect_file_type(file.filename)
         llm_configs = await get_active_llm_configs_for_user(user.id, db)
-        selected_image_config = file_parser_service.choose_image_llm_config(llm_configs)
-        logger.info(
-            "Upload parser config selected | filename=%s | file_type=%s | provider=%s | model=%s | base_url=%s",
-            file.filename,
-            file_type.value,
-            selected_image_config.get("provider", ""),
-            selected_image_config.get("model", ""),
-            selected_image_config.get("base_url", ""),
-        )
+        selected_parser_config = None
+        if file_type in (FileType.IMAGE, FileType.VIDEO, FileType.AUDIO):
+            selected_parser_config = file_parser_service.choose_parser_llm_config(file_type, llm_configs)
+            logger.info(
+                "Upload parser config selected | filename=%s | file_type=%s | provider=%s | model=%s | base_url=%s",
+                file.filename,
+                file_type.value,
+                selected_parser_config.get("provider", ""),
+                selected_parser_config.get("model", ""),
+                selected_parser_config.get("base_url", ""),
+            )
         extracted_content = await file_parser_service.parse_file(
             tmp_path,
             file_type,
-            llm_config=selected_image_config if file_type == FileType.IMAGE else None,
+            llm_config=selected_parser_config if file_type in (FileType.IMAGE, FileType.VIDEO, FileType.AUDIO) else None,
             llm_configs=llm_configs,
         )
 

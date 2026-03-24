@@ -6,7 +6,7 @@ from typing import Any, Optional
 from openai import AsyncOpenAI
 
 from app.config import settings
-from app.models import FileType
+from app.entity import FileType
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +38,8 @@ def _looks_like_multimodal_chat_model(model_name: str) -> bool:
 class FileParserService:
     """Parse uploaded files into text or multimodal summaries."""
 
+    _TEXT_FALLBACK_KEYS = ["interviewer", "default", "architect", "supervisor"]
+
     def detect_file_type(self, filename: str) -> FileType:
         ext = os.path.splitext(filename)[1].lower()
         type_map = {
@@ -61,14 +63,37 @@ class FileParserService:
             ".mov": FileType.VIDEO,
             ".mkv": FileType.VIDEO,
             ".webm": FileType.VIDEO,
+            ".mp3": FileType.AUDIO,
+            ".wav": FileType.AUDIO,
+            ".m4a": FileType.AUDIO,
+            ".aac": FileType.AUDIO,
+            ".flac": FileType.AUDIO,
+            ".ogg": FileType.AUDIO,
         }
         return type_map.get(ext, FileType.OTHER)
 
-    def choose_image_llm_config(self, llm_configs: Optional[dict[str, dict[str, Any]]] = None) -> dict[str, Any]:
+    def _preferred_multimodal_keys(self, file_type: FileType) -> list[str]:
+        if file_type == FileType.VIDEO:
+            return [
+                "multimodal_parser:video",
+                "multimodal_parser:vision",
+                "multimodal_parser:image",
+                "default:video",
+                "default:vision",
+                "default:image",
+            ]
+        if file_type == FileType.AUDIO:
+            return ["multimodal_parser:audio", "default:audio"]
+        return ["multimodal_parser:vision", "multimodal_parser:image", "default:vision", "default:image"]
+
+    def choose_parser_llm_config(
+        self,
+        file_type: FileType,
+        llm_configs: Optional[dict[str, dict[str, Any]]] = None,
+    ) -> dict[str, Any]:
         llm_configs = llm_configs or {}
 
-        # Prefer dedicated image config only if it is really a multimodal chat model.
-        preferred_keys = ["default:image", "interviewer", "default", "architect", "supervisor"]
+        preferred_keys = self._preferred_multimodal_keys(file_type) + self._TEXT_FALLBACK_KEYS
         for key in preferred_keys:
             cfg = llm_configs.get(key)
             if not cfg:
@@ -76,14 +101,15 @@ class FileParserService:
             model_name = cfg.get("model", "")
             if _looks_like_image_generation_model(model_name):
                 logger.info(
-                    "Image parser skipped config | key=%s | model=%s | reason=image_generation_model",
+                    "Multimodal parser skipped config | key=%s | model=%s | reason=image_generation_model",
                     key,
                     model_name,
                 )
                 continue
             if _looks_like_multimodal_chat_model(model_name):
                 logger.info(
-                    "Image parser selected user config | key=%s | provider=%s | model=%s | base_url=%s",
+                    "Multimodal parser selected user config | file_type=%s | key=%s | provider=%s | model=%s | base_url=%s",
+                    file_type.value,
                     key,
                     cfg.get("provider", ""),
                     model_name,
@@ -98,7 +124,8 @@ class FileParserService:
             "base_url": settings.LLM_BASE_URL,
         }
         logger.info(
-            "Image parser falling back to global config | provider=%s | model=%s | base_url=%s",
+            "Multimodal parser falling back to global config | file_type=%s | provider=%s | model=%s | base_url=%s",
+            file_type.value,
             fallback["provider"],
             fallback["model"],
             fallback["base_url"],
@@ -221,7 +248,7 @@ class FileParserService:
         try:
             import base64
 
-            selected_config = llm_config or self.choose_image_llm_config(llm_configs)
+            selected_config = llm_config or self.choose_parser_llm_config(FileType.IMAGE, llm_configs)
             with open(file_path, "rb") as f:
                 raw_bytes = f.read()
                 image_data = base64.b64encode(raw_bytes).decode()

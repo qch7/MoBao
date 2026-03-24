@@ -23,6 +23,7 @@ env/
 
 # 数据目录（上传文件 / 生成课件）
 backend/data/
+backend/app/models/
 data/
 
 # 测试文件

@@ -7,7 +7,7 @@ from langchain_core.tools import StructuredTool
 from langchain_openai import ChatOpenAI
 
 from app.agents.tools.pdf_page_tools import pdf_page_toolset
-from app.agents.tools.prompt_loader import load_prompt_section
+from app.agents.core.prompt_loader import load_prompt_section
 from app.agents.tools.retrieval import agent_retrieval_toolset
 
 logger = logging.getLogger(__name__)
@@ -38,7 +38,7 @@ def _looks_like_placeholder_path(image_path: str) -> bool:
 def _build_interviewer_tools(
         session_id: str,
         file_ids: list[str],
-        current_intent: dict  # 新增参数：用于自动填充学段和学科
+        current_intent: dict  # 团队增强：用于自动填充学段和学科
 ) -> list[StructuredTool]:
     async def search_uploaded_files(query: str = "") -> str:
         return await agent_retrieval_toolset.search_uploaded_files(
@@ -52,8 +52,8 @@ def _build_interviewer_tools(
 
     async def search_pdf_pages(
             query: str,
-            grade: str = None,  # 改为可选，None表示自动填充
-            subject: str = None,  # 改为可选，None表示自动填充
+            grade: str = None,
+            subject: str = None,
             top_k: int = 3,
             prefer_vector: bool = True,
     ) -> str:
@@ -69,7 +69,6 @@ def _build_interviewer_tools(
             if subject:
                 logger.info(f"Auto-filled subject from intent: {subject}")
 
-        # 记录最终使用的参数
         logger.info(
             f"Searching PDF pages | query={query} | grade={grade} | subject={subject} | "
             f"top_k={top_k} | prefer_vector={prefer_vector}"
@@ -78,8 +77,8 @@ def _build_interviewer_tools(
         return await pdf_page_toolset.search_pdf_pages(
             query=query,
             top_k=top_k,
-            grade=grade or None,  # 空字符串转None
-            subject=subject or None,  # 空字符串转None
+            grade=grade or None,
+            subject=subject or None,
             prefer_vector=prefer_vector,
         )
 
@@ -92,7 +91,7 @@ def _build_interviewer_tools(
             name="search_uploaded_files",
             description=(
                 "查询当前会话已上传文件中的解析结果。"
-                "如果老师问“这个附件/图片/资料是什么内容”，优先使用这个工具。"
+                "如果老师问\u201c这个附件/图片/资料是什么内容\u201d，优先使用这个工具。"
                 "适用于已上传的图片、PDF、PPT、Word 等文件。"
             ),
         ),
@@ -112,7 +111,7 @@ def _build_interviewer_tools(
                 "- subject: (可选) 学科，如'数学'、'语文'、'英语'。如果不提供，系统会自动从教学意图中获取\n"
                 "- top_k: (可选) 返回结果数量，默认3\n"
                 "- prefer_vector: (可选) 是否优先向量检索，默认True\n\n"
-                "使用场景：当老师提到“课本”、“教材”、“教辅”、“第X页”、“某道题”等关键词时使用。"
+                "使用场景：当老师提到\u201c课本\u201d、\u201c教材\u201d、\u201c教辅\u201d、\u201c第X页\u201d、\u201c某道题\u201d等关键词时使用。"
                 "系统会自动根据当前教学意图的学段和学科进行过滤，确保返回匹配的内容。"
             ),
         ),
@@ -188,6 +187,7 @@ async def collect_interviewer_tool_context(
     research_summary = ""
     used_tools: list[str] = []
     last_pdf_search_result = ""
+    tool_raw_results: list[str] = []
 
     for _ in range(4):
         ai_message = await bound_llm.ainvoke(working_messages)
@@ -243,7 +243,6 @@ async def collect_interviewer_tool_context(
                 result = await tool.ainvoke(tool_args)
                 if tool_call["name"] == "search_pdf_pages":
                     last_pdf_search_result = str(result)
-                    # 记录实际使用的过滤条件
                     logger.info(f"PDF search completed | result_preview={str(result)[:200]}")
                 logger.info(
                     "Interviewer tool call finished | tool=%s | result_preview=%s | result_length=%s",
@@ -255,12 +254,26 @@ async def collect_interviewer_tool_context(
                 logger.warning("Tool %s failed: %s", tool_call["name"], exc)
                 result = f"{tool_call['name']} 执行失败：{exc}"
 
+            # 保留原始工具结果，确保最终上下文不丢失实际数据
+            result_str = str(result).strip()
+            if result_str:
+                tool_raw_results.append(f"[{tool_call['name']} 返回结果]\n{result_str}")
+
             working_messages.append(ToolMessage(content=result, tool_call_id=tool_call["id"]))
 
-    final_summary = research_summary.strip()
+    # 将原始工具结果与 LLM 摘要合并，防止摘要遗漏关键信息
+    parts: list[str] = []
+    if tool_raw_results:
+        parts.append("\n\n".join(tool_raw_results))
+    llm_summary = research_summary.strip()
+    if llm_summary and llm_summary != "不需要额外检索":
+        parts.append(f"[研究摘要]\n{llm_summary}")
+
+    final_context = "\n\n".join(parts)
     logger.info(
-        "Interviewer research summary ready | tools_used=%s | summary_preview=%s",
+        "Interviewer research summary ready | tools_used=%s | context_length=%s | summary_preview=%s",
         used_tools,
-        final_summary[:200],
+        len(final_context),
+        final_context[:200],
     )
-    return final_summary, used_tools
+    return final_context, used_tools
