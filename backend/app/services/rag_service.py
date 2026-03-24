@@ -6,7 +6,7 @@ from sqlalchemy import select, func, delete, text
 
 from app.config import settings
 from app.services.llm_service import llm_service
-from app.models.db import DBKnowledgeChunk
+from app.entity.db import DBKnowledgeChunk
 
 logger = logging.getLogger(__name__)
 

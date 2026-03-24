@@ -46,7 +46,7 @@ async def get_current_user(
     db: AsyncSession = Depends(get_db),
 ):
     """FastAPI 依赖：从请求头解析当前用户"""
-    from app.models.db import DBUser
+    from app.entity.db import DBUser
 
     if credentials is None:
         raise HTTPException(

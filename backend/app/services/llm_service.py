@@ -176,7 +176,7 @@ async def get_active_llm_configs_for_user(user_id, db) -> Dict[str, Dict[str, st
     - 多模态类型: configs["default:image"] = { api_key, base_url, model, provider }
     """
     from sqlalchemy import select
-    from app.models.db import DBUserApiKey
+    from app.entity.db import DBUserApiKey
 
     result = await db.execute(
         select(DBUserApiKey)

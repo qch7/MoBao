@@ -12,7 +12,7 @@ from pgvector.psycopg2 import register_vector
 from sqlalchemy.engine import make_url
 
 from app.config import settings
-from app.models import FileType
+from app.entity import FileType
 from app.services.file_parser_service import file_parser_service
 
 logger = logging.getLogger(__name__)
@@ -56,7 +56,7 @@ class PDFPageToolset:
     def _get_model_path(self) -> str:
         if settings.PDF_SEARCH_MODEL_PATH:
             return settings.PDF_SEARCH_MODEL_PATH
-        return str(Path(__file__).resolve().parents[2] / "test" / "rag" / "colqwen2-v1.0-merged")
+        return str(Path(__file__).resolve().parents[2] / "models" /"colqwen2-v1.0-merged")
 
     def _connect(self):
         conn = psycopg2.connect(**self._build_sync_db_config())

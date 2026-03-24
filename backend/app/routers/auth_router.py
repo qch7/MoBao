@@ -6,8 +6,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.models.db import DBUser
-from app.models.schemas import RegisterRequest, LoginRequest, TokenResponse, UserInfo
+from app.entity.db import DBUser
+from app.entity.schemas import RegisterRequest, LoginRequest, TokenResponse, UserInfo
 from app.services.auth import hash_password, verify_password, create_access_token, get_current_user
 
 logger = logging.getLogger(__name__)

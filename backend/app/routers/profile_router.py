@@ -6,8 +6,8 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.models.db import DBUser, DBTeacherProfile
-from app.models.schemas import (
+from app.entity.db import DBUser, DBTeacherProfile
+from app.entity.schemas import (
     TeacherProfileCreate,
     TeacherProfileUpdate,
     TeacherProfileResponse,
@@ -313,7 +313,7 @@ async def set_default_card(
 # ─── API Key 管理 ─────────────────────────────────────────
 
 def _apikey_to_response(k) -> ApiKeyResponse:
-    from app.models.schemas import mask_api_key
+    from app.entity.schemas import mask_api_key
     return ApiKeyResponse(
         id=str(k.id),
         provider=k.provider,
@@ -336,7 +336,7 @@ async def list_api_keys(
     db: AsyncSession = Depends(get_db),
 ):
     """获取当前用户所有 API Key 配置（脱敏）"""
-    from app.models.db import DBUserApiKey
+    from app.entity.db import DBUserApiKey
     result = await db.execute(
         select(DBUserApiKey)
         .where(DBUserApiKey.user_id == user.id)
@@ -353,7 +353,7 @@ async def create_api_key(
     db: AsyncSession = Depends(get_db),
 ):
     """新增 API Key 配置"""
-    from app.models.db import DBUserApiKey
+    from app.entity.db import DBUserApiKey
     # 如果设为激活，先取消相同 config_type 和 model_type 下其他激活
     if req.is_active:
         await db.execute(
@@ -406,7 +406,7 @@ async def update_api_key(
     db: AsyncSession = Depends(get_db),
 ):
     """更新 API Key 配置"""
-    from app.models.db import DBUserApiKey
+    from app.entity.db import DBUserApiKey
     result = await db.execute(
         select(DBUserApiKey)
         .where(DBUserApiKey.id == key_id, DBUserApiKey.user_id == user.id)
@@ -440,7 +440,7 @@ async def delete_api_key(
     db: AsyncSession = Depends(get_db),
 ):
     """删除 API Key 配置"""
-    from app.models.db import DBUserApiKey
+    from app.entity.db import DBUserApiKey
 
     result = await db.execute(
         select(DBUserApiKey)
@@ -462,7 +462,7 @@ async def activate_api_key(
     db: AsyncSession = Depends(get_db),
 ):
     """设为当前激活的 API Key 配置"""
-    from app.models.db import DBUserApiKey
+    from app.entity.db import DBUserApiKey
 
     result = await db.execute(
         select(DBUserApiKey)

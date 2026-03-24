@@ -6,7 +6,7 @@ from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, delete
 
-from app.models.db import DBKnowledgeDocument, DBKnowledgeChunk, DBUser
+from app.entity.db import DBKnowledgeDocument, DBKnowledgeChunk, DBUser
 from app.services.rag_service import rag_service
 from app.services.file_parser_service import file_parser_service
 from app.services.auth import get_current_user

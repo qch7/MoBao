@@ -6,7 +6,7 @@ from typing import Any, Optional
 from openai import AsyncOpenAI
 
 from app.config import settings
-from app.models import FileType
+from app.entity import FileType
 
 logger = logging.getLogger(__name__)
 

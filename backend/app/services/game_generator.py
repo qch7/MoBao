@@ -2,7 +2,7 @@
 import os
 import json
 import logging
-from app.models import TeachingIntent
+from app.entity import TeachingIntent
 from app.services.llm_service import llm_service
 from app.config import settings
 

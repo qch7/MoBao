@@ -10,8 +10,8 @@ from pydantic import BaseModel, Field
 from app.agents.core.llm_factory import create_agent_llm
 from app.agents.core.prompt_loader import load_prompt_section
 from app.agents.core.state import SystemState
-from app.agents.tools import collect_interviewer_tool_context
-from app.models.schemas import TeachingIntent
+from .tool.interviewer_tools import collect_interviewer_tool_context
+from app.entity.schemas import TeachingIntent
 
 logger = logging.getLogger(__name__)
 
@@ -82,6 +82,12 @@ async def interviewer_node(state: SystemState) -> dict:
     rag_context = state.get("rag_context", "")
     session_id = state.get("session_id", "")
     file_ids = state.get("file_ids", []) or []
+
+    # 记录意图中的学段和学科信息
+    logger.info(
+        f"Interviewer node started | grade={current_intent.get('grade_level')} | "
+        f"subject={current_intent.get('subject')} | topic={current_intent.get('topic')}"
+    )
 
     parser = PydanticOutputParser(pydantic_object=InterviewerOutput)
     llm = create_agent_llm(state, "interviewer")

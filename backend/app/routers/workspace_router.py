@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
 
 from app.services import dialog_service
-from app.models.db import DBChatSession, DBUploadedFile, DBUser, DBOutputedFile
+from app.entity.db import DBChatSession, DBUploadedFile, DBUser, DBOutputedFile
 from app.services.auth import get_current_user
 from app.database import get_db
 

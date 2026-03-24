@@ -3,7 +3,7 @@ from typing import Iterable
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.db import DBUploadedFile
+from app.entity.db import DBUploadedFile
 
 
 async def load_uploaded_file_context(

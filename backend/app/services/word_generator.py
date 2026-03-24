@@ -7,7 +7,7 @@ from docx.shared import Inches, Pt, Cm, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.oxml.ns import qn
-from app.models import TeachingIntent, LessonPlan
+from app.entity import TeachingIntent, LessonPlan
 from app.services.llm_service import llm_service
 from app.config import settings
 

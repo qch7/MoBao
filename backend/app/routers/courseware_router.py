@@ -6,8 +6,8 @@ from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from app.models import GenerateRequest, ModifyRequest, CoursewareStatus, TeachingIntent
-from app.models.db import DBChatSession, DBCoursewareResult, DBUploadedFile, DBChatMessage, DBUser, DBOutputedFile
+from app.entity import GenerateRequest, ModifyRequest, CoursewareStatus, TeachingIntent
+from app.entity.db import DBChatSession, DBCoursewareResult, DBUploadedFile, DBChatMessage, DBUser, DBOutputedFile
 from app.services.codex_ppt_generator import codex_ppt_generator_service
 from app.services.ppt_generator import ppt_generator_service
 from app.services.word_generator import word_generator_service

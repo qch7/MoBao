@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Optional
 
 from app.config import settings, BASE_DIR
-from app.models import TeachingIntent
+from app.entity import TeachingIntent
 
 logger = logging.getLogger(__name__)
 

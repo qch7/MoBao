@@ -7,11 +7,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update
 from sqlalchemy.orm import selectinload
 
-from app.models import (
+from app.entity import (
     ChatSession, ChatMessage, MessageRole,
     TeachingIntent, ChatRequest, ChatResponse
 )
-from app.models.db import DBChatSession, DBChatMessage,DBUploadedFile
+from app.entity.db import DBChatSession, DBChatMessage,DBUploadedFile
 from app.services.llm_service import llm_service
 
 logger = logging.getLogger(__name__)

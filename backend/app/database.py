@@ -42,7 +42,7 @@ async def get_db():
 
 async def init_db():
     """启动时创建 pgvector 扩展和所有表"""
-    import app.models.db  # noqa: F401 — 确保模型已加载
+    import app.entity.db  # noqa: F401 — 确保模型已加载
 
     async with engine.begin() as conn:
         # 启用 pgvector 扩展
