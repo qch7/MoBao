@@ -8,76 +8,13 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.oxml.ns import qn
 from app.entity import TeachingIntent, LessonPlan
-from app.services.llm_service import llm_service
+from app.agents.services.llm_service import llm_service
 from app.config import settings
+from app.agents.core.prompt_loader import load_prompt_section
 
 logger = logging.getLogger(__name__)
 
-LESSON_PLAN_PROMPT = """你是一位经验丰富的教案设计专家。请根据以下教学需求，编写一份详细的教案文档。
 
-【教学需求】
-{intent_json}
-
-【参考资料摘要】
-{reference_summary}
-
-【RAG知识库补充】
-{rag_context}
-
-请以JSON格式返回教案内容：
-{{
-    "title": "教案标题",
-    "subject": "学科",
-    "grade_level": "年级",
-    "duration": "课时",
-    "teaching_goals": [
-        "知识与技能目标：...",
-        "过程与方法目标：...",
-        "情感态度价值观目标：..."
-    ],
-    "teaching_focus": "教学重点描述",
-    "teaching_difficulty": "教学难点描述",
-    "teaching_methods": ["讲授法", "讨论法", "演示法"],
-    "teaching_process": [
-        {{
-            "stage": "导入环节",
-            "duration": "5分钟",
-            "teacher_activity": "教师活动描述...",
-            "student_activity": "学生活动描述...",
-            "design_intent": "设计意图说明..."
-        }},
-        {{
-            "stage": "新知讲授",
-            "duration": "20分钟",
-            "teacher_activity": "...",
-            "student_activity": "...",
-            "design_intent": "..."
-        }},
-        {{
-            "stage": "巩固练习",
-            "duration": "10分钟",
-            "teacher_activity": "...",
-            "student_activity": "...",
-            "design_intent": "..."
-        }},
-        {{
-            "stage": "课堂小结",
-            "duration": "5分钟",
-            "teacher_activity": "...",
-            "student_activity": "...",
-            "design_intent": "..."
-        }}
-    ],
-    "classroom_activities": ["活动1描述", "活动2描述"],
-    "homework": ["作业1", "作业2"],
-    "reflection": "教学反思要点..."
-}}
-
-要求：
-1. 教学过程至少4个环节，每个环节包含教师活动、学生活动和设计意图
-2. 内容详实、可操作性强
-3. 体现以学生为中心的教学理念
-"""
 
 
 class WordGeneratorService:
@@ -90,7 +27,7 @@ class WordGeneratorService:
         rag_context: str = "",
     ) -> LessonPlan:
         """使用大模型生成教案内容"""
-        prompt = LESSON_PLAN_PROMPT.format(
+        prompt = load_prompt_section("generators.word_lesson").format(
             intent_json=json.dumps(intent.model_dump(), ensure_ascii=False, indent=2),
             reference_summary=reference_summary or "无",
             rag_context=rag_context or "无",

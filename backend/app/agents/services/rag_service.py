@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, delete, text
 
 from app.config import settings
-from app.services.llm_service import llm_service
+from app.agents.services.llm_service import llm_service
 from app.entity.db import DBKnowledgeChunk
 
 logger = logging.getLogger(__name__)

@@ -10,8 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agents import get_graph
 from app.entity import ChatResponse, ChatRequest, MessageRole, TeachingIntent
 from app.entity.db import DBChatMessage, DBChatSession
-from app.services.dialog_service import _derive_session_title, get_or_create_session
-from app.services.llm_service import get_active_llm_configs_for_user
+from app.agents.services.dialog_service import _derive_session_title, get_or_create_session
+from app.agents.services.llm_service import get_active_llm_configs_for_user
 
 logger = logging.getLogger(__name__)
 

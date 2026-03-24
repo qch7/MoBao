@@ -17,7 +17,7 @@ from app.entity.schemas import (
     ApiKeyUpdate,
     ApiKeyResponse,
 )
-from app.services.auth import get_current_user
+from app.services.auth_service import get_current_user
 
 logger = logging.getLogger(__name__)
 

@@ -42,7 +42,7 @@ async def seed_admin_user() -> None:
 
     from app.database import AsyncSessionLocal
     from app.entity.db import DBUser
-    from app.services.auth import hash_password
+    from app.services.auth_service import hash_password
 
     async with AsyncSessionLocal() as session:
         result = await session.execute(select(DBUser).where(DBUser.username == "admin"))

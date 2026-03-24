@@ -7,9 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, delete
 
 from app.entity.db import DBKnowledgeDocument, DBKnowledgeChunk, DBUser
-from app.services.rag_service import rag_service
-from app.services.file_parser_service import file_parser_service
-from app.services.auth import get_current_user
+from app.agents.services.rag_service import rag_service
+from app.agents.services.file_parser_service import file_parser_service
+from app.services.auth_service import get_current_user
 from app.config import settings
 from app.database import get_db
 

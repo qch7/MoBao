@@ -2,9 +2,9 @@ import logging
 
 from app.agents.core.state import SystemState
 from app.entity.schemas import TeachingIntent
-from app.services.codex_ppt_generator import codex_ppt_generator_service
-from app.services.ppt_generator import ppt_generator_service
-from app.services.word_generator import word_generator_service
+from app.agents.services.codex_ppt_generator import codex_ppt_generator_service
+from app.agents.services.ppt_generator import ppt_generator_service
+from app.agents.services.word_generator import word_generator_service
 
 logger = logging.getLogger(__name__)
 

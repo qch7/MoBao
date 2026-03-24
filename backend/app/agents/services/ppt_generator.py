@@ -8,8 +8,9 @@ from pptx.dml.color import RGBColor
 from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
 from pptx.enum.shapes import MSO_SHAPE
 from app.entity import TeachingIntent, PptOutline, SlideContent
-from app.services.llm_service import llm_service
+from app.agents.services.llm_service import llm_service
 from app.config import settings
+from app.agents.core.prompt_loader import load_prompt_section
 
 logger = logging.getLogger(__name__)
 
@@ -25,75 +26,7 @@ THEME = {
     "text_muted": RGBColor(0x6C, 0x75, 0x7D),      # 灰色文字
 }
 
-OUTLINE_PROMPT = """你是一位专业的教学课件设计师。请根据以下教学需求，设计一份完整的PPT课件大纲。
 
-【教学需求】
-{intent_json}
-
-【参考资料摘要】
-{reference_summary}
-
-【RAG知识库补充】
-{rag_context}
-
-请以JSON格式返回PPT大纲，格式如下：
-{{
-    "title": "课件标题",
-    "subtitle": "副标题（如课程名称-主题）",
-    "author": "教师",
-    "slides": [
-        {{
-            "slide_number": 1,
-            "layout": "title",
-            "title": "封面标题",
-            "content": ["副标题内容"],
-            "notes": "演讲备注"
-        }},
-        {{
-            "slide_number": 2,
-            "layout": "content",
-            "title": "目录",
-            "content": ["1. 知识点一", "2. 知识点二", "3. 知识点三"],
-            "notes": ""
-        }},
-        {{
-            "slide_number": 3,
-            "layout": "section",
-            "title": "第一部分：知识点标题",
-            "content": ["本节要点概述"],
-            "notes": ""
-        }},
-        {{
-            "slide_number": 4,
-            "layout": "content",
-            "title": "具体知识点",
-            "content": ["要点1：详细说明", "要点2：详细说明", "要点3：详细说明"],
-            "notes": "教学补充说明"
-        }},
-        {{
-            "slide_number": 5,
-            "layout": "two_column",
-            "title": "对比/分类标题",
-            "content": ["左列内容1|右列内容1", "左列内容2|右列内容2"],
-            "notes": ""
-        }},
-        {{
-            "slide_number": -1,
-            "layout": "summary",
-            "title": "课堂总结",
-            "content": ["总结要点1", "总结要点2", "总结要点3"],
-            "notes": "总结展望"
-        }}
-    ]
-}}
-
-要求：
-1. 内容全面覆盖所有知识点，逻辑结构清晰
-2. 每页内容要点3-5条，每条简洁明了
-3. 包含：封面(title) → 目录(content) → 章节页(section) → 内容页(content/two_column) → 总结页(summary)
-4. 总页数10-20页为宜
-5. notes中可写教师讲解要点
-"""
 
 
 class PptGeneratorService:
@@ -107,7 +40,7 @@ class PptGeneratorService:
     ) -> PptOutline:
         """使用大模型生成PPT大纲"""
         import json
-        prompt = OUTLINE_PROMPT.format(
+        prompt = load_prompt_section("generators.ppt_outline").format(
             intent_json=json.dumps(intent.model_dump(), ensure_ascii=False, indent=2),
             reference_summary=reference_summary or "无",
             rag_context=rag_context or "无",

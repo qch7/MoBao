@@ -8,12 +8,12 @@ from sqlalchemy import select
 
 from app.entity import GenerateRequest, ModifyRequest, CoursewareStatus, TeachingIntent
 from app.entity.db import DBChatSession, DBCoursewareResult, DBUploadedFile, DBChatMessage, DBUser, DBOutputedFile
-from app.services.codex_ppt_generator import codex_ppt_generator_service
-from app.services.ppt_generator import ppt_generator_service
-from app.services.word_generator import word_generator_service
-from app.services.game_generator import game_generator_service
-from app.services.rag_service import rag_service
-from app.services.auth import get_current_user
+from app.agents.services.codex_ppt_generator import codex_ppt_generator_service
+from app.agents.services.ppt_generator import ppt_generator_service
+from app.agents.services.word_generator import word_generator_service
+from app.agents.services.game_generator import game_generator_service
+from app.agents.services.rag_service import rag_service
+from app.services.auth_service import get_current_user
 from app.database import get_db
 
 logger = logging.getLogger(__name__)

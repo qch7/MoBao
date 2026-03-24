@@ -13,7 +13,7 @@ from sqlalchemy.engine import make_url
 
 from app.config import settings
 from app.entity import FileType
-from app.services.file_parser_service import file_parser_service
+from app.agents.services.file_parser_service import file_parser_service
 
 logger = logging.getLogger(__name__)
 

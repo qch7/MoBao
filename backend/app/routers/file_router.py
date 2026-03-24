@@ -13,9 +13,9 @@ from sqlalchemy import select
 
 from app.entity import UploadedFile
 from app.entity.db import DBUploadedFile, DBUser
-from app.services.file_parser_service import file_parser_service
-from app.services.auth import get_current_user
-from app.services.llm_service import get_active_llm_configs_for_user
+from app.agents.services.file_parser_service import file_parser_service
+from app.services.auth_service import get_current_user
+from app.agents.services.llm_service import get_active_llm_configs_for_user
 from app.config import settings
 from app.database import get_db
 from app.entity import FileType

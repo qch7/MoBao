@@ -44,10 +44,15 @@ async def init_db():
     """启动时创建 pgvector 扩展和所有表"""
     import app.entity.db  # noqa: F401 — 确保模型已加载
 
-    async with engine.begin() as conn:
-        # 启用 pgvector 扩展
-        await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-        # 创建所有表
-        await conn.run_sync(Base.metadata.create_all)
+    try:
+        async with engine.begin() as conn:
+            # 启用 pgvector 扩展
+            await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+            # 创建所有表
+            await conn.run_sync(Base.metadata.create_all)
 
-    logger.info("数据库初始化完成（pgvector 扩展 + 所有表）")
+        logger.info("数据库初始化完成（pgvector 扩展 + 所有表）")
+    except Exception as e:
+        import os
+        logger.error(f"数据库连接或初始化失败！请检查 PostgreSQL 是否启动及连接配置。错误概要: {e}")
+        os._exit(1)
