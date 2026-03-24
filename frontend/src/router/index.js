@@ -4,7 +4,7 @@ const routes = [
     {
         path: '/login',
         name: 'Login',
-        component: () => import('../views/LoginView.vue'),
+        component: () => import('../views/HomeView.vue'),
         meta: { public: true },
     },
     {
