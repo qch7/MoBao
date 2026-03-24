@@ -7,7 +7,7 @@ from langchain_core.tools import StructuredTool
 from langchain_openai import ChatOpenAI
 
 from app.agents.tools.pdf_page_tools import pdf_page_toolset
-from app.agents.prompt_loader import load_prompt_section
+from app.agents.tools.prompt_loader import load_prompt_section
 from app.agents.tools.retrieval import agent_retrieval_toolset
 
 logger = logging.getLogger(__name__)
@@ -35,7 +35,11 @@ def _looks_like_placeholder_path(image_path: str) -> bool:
     return "path_to_image" in normalized or "from_search" in normalized or "placeholder" in normalized
 
 
-def _build_interviewer_tools(session_id: str, file_ids: list[str]) -> list[StructuredTool]:
+def _build_interviewer_tools(
+        session_id: str,
+        file_ids: list[str],
+        current_intent: dict  # 新增参数：用于自动填充学段和学科
+) -> list[StructuredTool]:
     async def search_uploaded_files(query: str = "") -> str:
         return await agent_retrieval_toolset.search_uploaded_files(
             session_id=session_id,
@@ -47,17 +51,35 @@ def _build_interviewer_tools(session_id: str, file_ids: list[str]) -> list[Struc
         return await agent_retrieval_toolset.web_search(query)
 
     async def search_pdf_pages(
-        query: str,
-        grade: str = "",
-        subject: str = "",
-        top_k: int = 3,
-        prefer_vector: bool = True,
+            query: str,
+            grade: str = None,  # 改为可选，None表示自动填充
+            subject: str = None,  # 改为可选，None表示自动填充
+            top_k: int = 3,
+            prefer_vector: bool = True,
     ) -> str:
+        # 如果LLM没有提供grade，从current_intent中获取
+        if grade is None or grade == "":
+            grade = current_intent.get("grade_level", "")
+            if grade:
+                logger.info(f"Auto-filled grade from intent: {grade}")
+
+        # 如果LLM没有提供subject，从current_intent中获取
+        if subject is None or subject == "":
+            subject = current_intent.get("subject", "")
+            if subject:
+                logger.info(f"Auto-filled subject from intent: {subject}")
+
+        # 记录最终使用的参数
+        logger.info(
+            f"Searching PDF pages | query={query} | grade={grade} | subject={subject} | "
+            f"top_k={top_k} | prefer_vector={prefer_vector}"
+        )
+
         return await pdf_page_toolset.search_pdf_pages(
             query=query,
             top_k=top_k,
-            grade=grade or None,
-            subject=subject or None,
+            grade=grade or None,  # 空字符串转None
+            subject=subject or None,  # 空字符串转None
             prefer_vector=prefer_vector,
         )
 
@@ -83,15 +105,22 @@ def _build_interviewer_tools(session_id: str, file_ids: list[str]) -> list[Struc
             coroutine=search_pdf_pages,
             name="search_pdf_pages",
             description=(
-                "在已建立索引的 PDF 页面库中查找相关页面，返回文件名、页码、图片路径和分数。"
-                "仅在老师明确提到 PDF、试卷、教材、真题、某一页、某一道题时使用。"
+                "在已建立索引的 PDF 页面库中查找相关页面，返回文件名、页码、图片路径和分数。\n\n"
+                "参数说明：\n"
+                "- query: (必填) 搜索关键词，如'勾股定理的证明方法'\n"
+                "- grade: (可选) 学段，如'小学'、'初中'、'高中'。如果不提供，系统会自动从教学意图中获取\n"
+                "- subject: (可选) 学科，如'数学'、'语文'、'英语'。如果不提供，系统会自动从教学意图中获取\n"
+                "- top_k: (可选) 返回结果数量，默认3\n"
+                "- prefer_vector: (可选) 是否优先向量检索，默认True\n\n"
+                "使用场景：当老师提到“课本”、“教材”、“教辅”、“第X页”、“某道题”等关键词时使用。"
+                "系统会自动根据当前教学意图的学段和学科进行过滤，确保返回匹配的内容。"
             ),
         ),
         StructuredTool.from_function(
             coroutine=inspect_pdf_page_image,
             name="inspect_pdf_page_image",
             description=(
-                "读取 search_pdf_pages 返回的真实 image_path 并解析页面内容。"
+                "读取 search_pdf_pages 返回的真实 image_path 并解析页面内容。\n"
                 "只能使用 search_pdf_pages 的真实返回路径，不能自己编造。"
             ),
         ),
@@ -99,12 +128,12 @@ def _build_interviewer_tools(session_id: str, file_ids: list[str]) -> list[Struc
 
 
 async def collect_interviewer_tool_context(
-    llm: ChatOpenAI,
-    messages,
-    current_input: str,
-    current_intent: dict,
-    session_id: str,
-    file_ids: list[str],
+        llm: ChatOpenAI,
+        messages,
+        current_input: str,
+        current_intent: dict,
+        session_id: str,
+        file_ids: list[str],
 ) -> tuple[str, list[str]]:
     logger.info(
         "Interviewer research phase started | session_id=%s | file_count=%s | current_input=%s",
@@ -113,10 +142,23 @@ async def collect_interviewer_tool_context(
         current_input[:120],
     )
 
-    tools = _build_interviewer_tools(session_id=session_id, file_ids=file_ids)
+    # 记录当前意图中的学段和学科
+    grade_from_intent = current_intent.get("grade_level", "")
+    subject_from_intent = current_intent.get("subject", "")
+    logger.info(
+        f"Current intent info | grade={grade_from_intent} | subject={subject_from_intent}"
+    )
+
+    # 传递 current_intent 给工具构建函数
+    tools = _build_interviewer_tools(
+        session_id=session_id,
+        file_ids=file_ids,
+        current_intent=current_intent
+    )
     tool_map = {tool.name: tool for tool in tools}
     bound_llm = llm.bind_tools(tools)
 
+    # 增强prompt，明确告诉LLM可以覆盖参数
     research_prompt = ChatPromptTemplate.from_messages(
         [
             ("system", load_prompt_section("interviewer.research")),
@@ -125,7 +167,11 @@ async def collect_interviewer_tool_context(
                 "user",
                 "当前已识别教学意图：{current_intent}\n"
                 "当前轮上传文件数量：{file_count}\n"
-                "最新用户输入：{current_input}\n"
+                "最新用户输入：{current_input}\n\n"
+                "重要提示：\n"
+                "1. search_pdf_pages 工具的 grade 和 subject 参数可以不填，系统会自动从教学意图中获取\n"
+                "2. 如果你想使用不同的学段或学科进行搜索，可以显式传递 grade 和 subject 参数来覆盖默认值\n"
+                "3. 例如：想搜索高中内容，即使教学意图是初中，也可以传 grade='高中' 来覆盖\n\n"
                 "请按需调用工具，然后输出研究摘要。",
             ),
         ]
@@ -161,6 +207,17 @@ async def collect_interviewer_tool_context(
                 continue
 
             tool_args = dict(tool_call.get("args", {}))
+
+            # 记录LLM传递的参数（包括可能的覆盖值）
+            if tool_call["name"] == "search_pdf_pages":
+                llm_grade = tool_args.get("grade")
+                llm_subject = tool_args.get("subject")
+                logger.info(
+                    f"LLM provided params | grade={llm_grade} | subject={llm_subject} | "
+                    f"query={tool_args.get('query')}"
+                )
+
+            # 特殊处理 inspect_pdf_page_image 工具
             if tool_call["name"] == "inspect_pdf_page_image":
                 requested_path = str(tool_args.get("image_path", "") or "")
                 if _looks_like_placeholder_path(requested_path):
@@ -181,10 +238,13 @@ async def collect_interviewer_tool_context(
                 tool_call["name"],
                 json.dumps(tool_args, ensure_ascii=False),
             )
+
             try:
                 result = await tool.ainvoke(tool_args)
                 if tool_call["name"] == "search_pdf_pages":
                     last_pdf_search_result = str(result)
+                    # 记录实际使用的过滤条件
+                    logger.info(f"PDF search completed | result_preview={str(result)[:200]}")
                 logger.info(
                     "Interviewer tool call finished | tool=%s | result_preview=%s | result_length=%s",
                     tool_call["name"],

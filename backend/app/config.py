@@ -72,7 +72,7 @@ class Settings(BaseSettings):
     KNOWLEDGE_DIR: str = "./data/knowledge_base"
 
     # 数据库配置（敏感信息，应在 .env 中配置）
-    DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/edu_agent"
+    DATABASE_URL: str = "postgresql+asyncpg://postgres:123@localhost:5432/edu_agent"
 
     # 服务器配置
     HOST: str = "0.0.0.0"
@@ -87,7 +87,7 @@ class Settings(BaseSettings):
     # MinIO 配置
     MINIO_ENDPOINT: str = "localhost:9000"
     MINIO_ACCESS_KEY: str = "admin"
-    MINIO_SECRET_KEY: str = "miniotoor"
+    MINIO_SECRET_KEY: str = "password"
     MINIO_SECURE: bool = False
     MINIO_BUCKET_AVATAR: str = "avatars"
     MINIO_BUCKET_FILES: str = "uploads"

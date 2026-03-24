@@ -56,7 +56,7 @@ class PDFPageToolset:
     def _get_model_path(self) -> str:
         if settings.PDF_SEARCH_MODEL_PATH:
             return settings.PDF_SEARCH_MODEL_PATH
-        return str(Path(__file__).resolve().parents[2] / "test" / "rag" / "colqwen2-v1.0-merged")
+        return str(Path(__file__).resolve().parents[2] / "models" /"colqwen2-v1.0-merged")
 
     def _connect(self):
         conn = psycopg2.connect(**self._build_sync_db_config())
