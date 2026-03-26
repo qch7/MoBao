@@ -307,7 +307,7 @@
               v-if="!intentSummary && !agentStage && !nextBestAction && !latestToolSummary"
               class="intent-empty"
               size="md"
-              :description="'\u5b8c\u6210\u4e00\u8f6e\u63cf\u8ff0\u540e\uff0c\u7cfb\u7edf\u4f1a\u81ea\u52a8\u6790\u53d6\u6559\u5b66\u610f\u56fe\u3002'"
+              :description="'\u5b8c\u6210\u4e00\u8f6e\u63cf\u8ff0\u540e\uff0c\u7cfb\u7edb\u4f1a\u81ea\u52a8\u6790\u53d6\u6559\u5b66\u610f\u56fe\u3002'"
             />
           </template>
 
@@ -331,6 +331,23 @@
       </section>
     </section>
   </div>
+  <!-- Live2D 数字人组件 -->
+    <Live2DCharacter
+      ref="live2dRef"
+      model-path="/public/models/Haru/Haru.model3.json"
+      position="bottom-right"
+      tts-api-url="/api/tts"
+      :width="200"
+      :height="400"
+      :bottom="20"
+      :left="20"
+      :show-controls="false"
+      :auto-blink="true"
+      :enable-lip-sync="true"
+      theme="light"
+      greeting="你好呀~ 有什么可以帮你的吗？"
+      @ready="onCharacterReady"
+    />
 </template>
 
 <script setup>
@@ -342,6 +359,7 @@ import { chatApi, fileApi, coursewareApi } from '../api'
 import { renderMarkdown } from '../utils/renderMarkdown'
 import FileIcon from '../components/FileIcon.vue'
 import EmptyStateArt from '../components/EmptyStateArt.vue'
+import { Live2DCharacter } from '../components/Live2D'
 
 const route = useRoute()
 const router = useRouter()
@@ -794,7 +812,7 @@ const handleSend = async () => {
     }
     messages.value.push(assistantMsg)
     await scrollToBottom()
-
+    void narrateLatestAssistantReply(assistantMsg)
 
     if (data.teaching_intent) {
       const intent = data.teaching_intent
@@ -853,6 +871,36 @@ watch(
     }
   }
 )
+const live2dRef = ref(null)
+
+const onCharacterReady = () => {  
+  // 可选：自动播放欢迎语
+  setTimeout(() => {
+    live2dRef.value?.speak('欢迎来到书院！我是你的数字人助手。')
+  }, 1000)
+}
+
+const makeCharacterSay = async (text, options) => {
+  await live2dRef.value?.speak(text, options);
+}
+
+const extractMessageText = (msg) => {
+  if (!msg) return ''
+  if (typeof msg.content === 'string') return msg.content
+  if (msg.content?.text) return msg.content.text
+  return ''
+}
+
+const narrateLatestAssistantReply = async (msg) => {
+  const text = extractMessageText(msg).trim()
+  if (!text) return
+  const digest = text.slice(0, 400)
+  try {
+    await live2dRef.value?.speak(`${digest}`)
+  } catch (err) {
+    console.error('数字人朗读失败:', err)
+  }
+}
 </script>
 
 <style scoped>

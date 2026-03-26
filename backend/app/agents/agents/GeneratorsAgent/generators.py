@@ -39,6 +39,9 @@ async def ppt_generator_node(state: SystemState) -> dict:
             session_id=session_id,
             rag_context=rag_context,
         )
+        # generate() returns (path, outline); take only the path
+        if isinstance(output_path, tuple):
+            output_path = output_path[0]
         logger.info("Fallback PPT generation succeeded: %s", output_path)
         return {"generated_files": {"ppt": output_path}}
     except Exception as exc:
@@ -59,6 +62,9 @@ async def doc_generator_node(state: SystemState) -> dict:
             session_id=session_id,
             rag_context=rag_context,
         )
+        # generate() returns (path, plan); take only the path
+        if isinstance(output_path, tuple):
+            output_path = output_path[0]
         logger.info("Word generation succeeded: %s", output_path)
         return {"generated_files": {"doc": output_path}}
     except Exception as exc:

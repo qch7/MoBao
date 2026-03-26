@@ -10,6 +10,7 @@ from docx.oxml.ns import qn
 from app.entity import TeachingIntent, LessonPlan
 from app.agents.services.llm_service import llm_service
 from app.config import settings
+from app.agents.services.filename_utils import sanitize_filename
 from app.agents.core.prompt_loader import load_prompt_section
 
 logger = logging.getLogger(__name__)
@@ -195,16 +196,21 @@ class WordGeneratorService:
         session_id: str,
         reference_summary: str = "",
         rag_context: str = "",
-    ) -> str:
-        """完整生成流程"""
+    ) -> tuple[str, LessonPlan]:
+        """完整生成流程
+
+        Returns:
+            (output_path, plan) 元组
+        """
         plan = await self.generate_lesson_plan(intent, reference_summary, rag_context)
 
         output_dir = os.path.join(settings.OUTPUT_DIR, session_id)
         os.makedirs(output_dir, exist_ok=True)
-        output_path = os.path.join(output_dir, f"{plan.title}-教案.docx")
+        safe_title = sanitize_filename(plan.title)
+        output_path = os.path.join(output_dir, f"{safe_title}-教案.docx")
         self.create_docx(plan, output_path)
 
-        return output_path
+        return output_path, plan
 
 
 # 全局实例
