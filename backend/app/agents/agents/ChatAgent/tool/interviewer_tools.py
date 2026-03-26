@@ -38,7 +38,8 @@ def _looks_like_placeholder_path(image_path: str) -> bool:
 def _build_interviewer_tools(
         session_id: str,
         file_ids: list[str],
-        current_intent: dict  # 团队增强：用于自动填充学段和学科
+        current_intent: dict,  # 团队增强：用于自动填充学段和学科
+        llm_configs: dict | None = None,
 ) -> list[StructuredTool]:
     async def search_uploaded_files(query: str = "") -> str:
         return await agent_retrieval_toolset.search_uploaded_files(
@@ -83,7 +84,10 @@ def _build_interviewer_tools(
         )
 
     async def inspect_pdf_page_image(image_path: str) -> str:
-        return await pdf_page_toolset.inspect_pdf_page_image(image_path=image_path)
+        return await pdf_page_toolset.inspect_pdf_page_image(
+            image_path=image_path,
+            llm_configs=llm_configs,
+        )
 
     return [
         StructuredTool.from_function(
@@ -113,6 +117,7 @@ def _build_interviewer_tools(
                 "- prefer_vector: (可选) 是否优先向量检索，默认True\n\n"
                 "使用场景：当老师提到\u201c课本\u201d、\u201c教材\u201d、\u201c教辅\u201d、\u201c第X页\u201d、\u201c某道题\u201d等关键词时使用。"
                 "系统会自动根据当前教学意图的学段和学科进行过滤，确保返回匹配的内容。"
+                "知识存储在专业知识库中提供搜索，搜索结果包含了 PDF 页面截图的路径。\n"
             ),
         ),
         StructuredTool.from_function(
@@ -133,7 +138,8 @@ async def collect_interviewer_tool_context(
         current_intent: dict,
         session_id: str,
         file_ids: list[str],
-) -> tuple[str, list[str]]:
+        llm_configs: dict | None = None,
+) -> tuple[str, str, list[str]]:
     logger.info(
         "Interviewer research phase started | session_id=%s | file_count=%s | current_input=%s",
         session_id,
@@ -152,7 +158,8 @@ async def collect_interviewer_tool_context(
     tools = _build_interviewer_tools(
         session_id=session_id,
         file_ids=file_ids,
-        current_intent=current_intent
+        current_intent=current_intent,
+        llm_configs=llm_configs,
     )
     tool_map = {tool.name: tool for tool in tools}
     bound_llm = llm.bind_tools(tools)
@@ -270,10 +277,18 @@ async def collect_interviewer_tool_context(
         parts.append(f"[研究摘要]\n{llm_summary}")
 
     final_context = "\n\n".join(parts)
+    # 构建展示给前端的干净摘要
+    if llm_summary and llm_summary != "不需要额外检索":
+        display_summary = f"已查阅资料：{llm_summary}"
+    elif used_tools:
+        display_summary = f"已使用 {len(used_tools)} 个工具检索资料"
+    else:
+        display_summary = ""
+
     logger.info(
         "Interviewer research summary ready | tools_used=%s | context_length=%s | summary_preview=%s",
         used_tools,
         len(final_context),
         final_context[:200],
     )
-    return final_context, used_tools
+    return final_context, display_summary, used_tools

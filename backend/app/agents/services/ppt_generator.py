@@ -10,6 +10,7 @@ from pptx.enum.shapes import MSO_SHAPE
 from app.entity import TeachingIntent, PptOutline, SlideContent
 from app.agents.services.llm_service import llm_service
 from app.config import settings
+from app.agents.services.filename_utils import sanitize_filename
 from app.agents.core.prompt_loader import load_prompt_section
 
 logger = logging.getLogger(__name__)
@@ -343,18 +344,23 @@ class PptGeneratorService:
         session_id: str,
         reference_summary: str = "",
         rag_context: str = "",
-    ) -> str:
-        """完整生成流程：生成大纲 → 创建PPTX"""
+    ) -> tuple[str, PptOutline]:
+        """完整生成流程：生成大纲 → 创建PPTX
+
+        Returns:
+            (output_path, outline) 元组
+        """
         # 1. 生成大纲
         outline = await self.generate_outline(intent, reference_summary, rag_context)
 
         # 2. 创建PPTX
         output_dir = os.path.join(settings.OUTPUT_DIR, session_id)
         os.makedirs(output_dir, exist_ok=True)
-        output_path = os.path.join(output_dir, f"{outline.title}.pptx")
+        safe_title = sanitize_filename(outline.title)
+        output_path = os.path.join(output_dir, f"{safe_title}.pptx")
         self.create_pptx(outline, output_path)
 
-        return output_path
+        return output_path, outline
 
 
 # 全局实例

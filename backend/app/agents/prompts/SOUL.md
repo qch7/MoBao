@@ -309,7 +309,14 @@ Return strict JSON only.
 3. 体现以学生为中心的教学理念
 
 ## generators.codex_ppt
+文件操作约束：
+1. 只允许使用相对路径，不要使用绝对 Windows 路径。
+2. 目标脚本只能写入当前工作目录下的 `{js_filename}`，不要创建额外深层目录。
+3. 如果 `{js_filename}` 不存在，直接一次性写出完整文件，不要先创建占位文件再用 `apply_patch` 修改。
+4. 若必须编辑现有文件，只允许针对相对路径 `{js_filename}` 做最小修改，避免重命名、移动和长路径操作。
+5. 不要输出“我将改用相对路径重试”之类说明，直接完成文件写入。
 请在当前目录下生成一个名为 `{js_filename}` 的 Node.js 脚本。
+用 [$vertexai-image](C:\\Users\\34682\\.codex\\skills\\vertexai-image\\SKILL.md) 生成合适的图片并嵌入到PPT中。
 该脚本使用 pptxgenjs 库创建教学 PPT 课件，运行后生成 `{pptx_filename}` 文件。
 
 【教学需求】
@@ -332,3 +339,55 @@ Return strict JSON only.
 5. 每页添加页脚（课程名 + 页码），使用 warnIfSlideHasOverlaps 和 warnIfSlideElementsOutOfBounds 检查布局
 6. 最后使用 `pptx.writeFile({{ fileName: "{pptx_filename}" }})` 保存
 7. 总页数 10-20 页为宜
+
+## reviewer.ppt_js
+文件操作约束：
+1. 只允许使用相对路径，不要使用绝对 Windows 路径。
+2. 目标脚本只能是当前工作目录下的 `{js_filename}`，不要创建额外深层目录。
+3. 如果目标文件不存在，应直接一次性写出完整文件，不要先建占位文件再用 `apply_patch`。
+4. 若必须编辑现有文件，只允许修改相对路径 `{js_filename}`，避免重命名、移动和长路径操作。
+你是一位 PPT 课件代码审查专家。你的任务是审查以下使用 pptxgenjs 库编写的 Node.js 脚本，判断其是否能正确生成符合教学蓝图要求的 PPT 课件。
+
+【教学蓝图】
+{blueprint_json}
+
+【教学意图】
+{intent_json}
+
+【待审查的 JS 代码】
+```javascript
+{js_code}
+```
+
+请按以下维度审查：
+1. **蓝图覆盖度**：代码生成的幻灯片是否覆盖了蓝图中的所有页面/环节？是否遗漏了重要内容？
+2. **pptxgenjs API 正确性**：API 调用是否符合 pptxgenjs 文档？是否存在语法错误或不存在的方法调用？
+3. **内容质量**：知识点是否准确完整？排版（字号、颜色、位置）是否合理？中文字体是否指定？
+4. **运行安全**：代码中是否有危险操作（如删除文件、网络请求、进程操作等）？
+
+如果代码整体可用且无严重问题，`passed` 设为 true。
+如果存在会导致运行失败或内容严重缺失的问题，`passed` 设为 false，并在 `suggestions` 中给出具体的修复方向。
+
+{format_instructions}
+
+## reviewer.fix_codex
+文件操作约束：
+1. 只使用相对路径，不要使用绝对 Windows 路径。
+2. 只修改当前工作目录下的 `{js_filename}`，不要创建额外目录或临时补丁目标文件。
+3. 优先直接重写完整 `{js_filename}`，不要先生成占位文件再调用 `apply_patch`。
+4. 若必须编辑，保持文件路径短且稳定，避免任何可能触发 Windows 长路径报错的操作。
+你之前生成了一个 pptxgenjs Node.js 脚本，但审查发现了以下问题：
+
+【审查发现的问题】
+{issues}
+
+【修改建议】
+{suggestions}
+
+【原始 JS 代码】
+```javascript
+{original_js}
+```
+
+请根据以上审查意见修改代码，生成修正后的完整 `{js_filename}` 文件。只输出修正后的完整 JS 代码，不要解释。
+
