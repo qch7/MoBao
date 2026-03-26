@@ -12,6 +12,7 @@ from app.agents.core.prompt_loader import load_prompt_section
 from app.agents.core.state import SystemState
 from .tool.interviewer_tools import collect_interviewer_tool_context
 from app.entity.schemas import TeachingIntent
+from app.agents.memory.memory_formatter import format_memory_context
 
 logger = logging.getLogger(__name__)
 
@@ -82,8 +83,10 @@ async def interviewer_node(state: SystemState) -> dict:
     rag_context = state.get("rag_context", "")
     session_id = state.get("session_id", "")
     file_ids = state.get("file_ids", []) or []
+    memory_context = state.get("memory_context")
+    
+    memory_context_str = format_memory_context(memory_context)
 
-    # 记录意图中的学段和学科信息
     logger.info(
         f"Interviewer node started | grade={current_intent.get('grade_level')} | "
         f"subject={current_intent.get('subject')} | topic={current_intent.get('topic')}"
@@ -128,6 +131,7 @@ async def interviewer_node(state: SystemState) -> dict:
             current_input=current_input,
             rag_context=rag_context or "",
             tool_context=tool_context or "",
+            memory_context=memory_context_str,
             format_instructions=parser.get_format_instructions(),
         )
         raw_response = await llm.ainvoke(formatted_messages)

@@ -19,7 +19,28 @@ logger = logging.getLogger(__name__)
 async def process_graph_chat(
     db: AsyncSession, request: ChatRequest, user_id: Optional[_uuid.UUID] = None
 ) -> ChatResponse:
+    from app.agents.services.memory_service import (
+        ensure_session_exists,
+        add_message_to_memory,
+        get_memory_context,
+        check_and_summarize,
+    )
+    
     session = await get_or_create_session(db, request.session_id, user_id=user_id)
+    session_id = str(session.id)
+    user_id_str = str(user_id) if user_id else "anonymous"
+    
+    try:
+        await ensure_session_exists(
+            session_id=session_id,
+            user_id=user_id_str,
+            metadata={
+                "title": session.title,
+                "created_at": session.created_at.isoformat() if session.created_at else None,
+            },
+        )
+    except Exception as e:
+        logger.warning(f"Redis memory system unavailable: {e}")
 
     user_msg = DBChatMessage(
         session_id=session.id,
@@ -29,6 +50,16 @@ async def process_graph_chat(
     )
     db.add(user_msg)
     await db.flush()
+    
+    try:
+        await add_message_to_memory(
+            session_id=session_id,
+            role="user",
+            content=request.message,
+            metadata={"file_ids": request.file_ids},
+        )
+    except Exception as e:
+        logger.warning(f"Failed to add user message to memory: {e}")
 
     await db.execute(
         update(DBChatSession)
@@ -51,12 +82,19 @@ async def process_graph_chat(
             langchain_messages.append(AIMessage(content=msg.content))
         else:
             langchain_messages.append(SystemMessage(content=msg.content))
+    
+    memory_context = None
+    try:
+        memory_context = await get_memory_context(session_id, include_summary=True)
+    except Exception as e:
+        logger.warning(f"Failed to get memory context: {e}")
 
     llm_configs = await get_active_llm_configs_for_user(user_id, db)
     initial_state = {
-        "messages": langchain_messages,
+        # "messages": langchain_messages,
+        "messages": [],
         "current_input": request.message,
-        "session_id": str(session.id),
+        "session_id": session_id,
         "teacher_intent": session.teaching_intent or {},
         "rag_context": session.rag_context or "",
         "blueprint": session.blueprint or {},
@@ -74,7 +112,7 @@ async def process_graph_chat(
         "route_reason": "",
         "tool_summary": "",
         "tool_sources": [],
-        "memory_context": None,
+        "memory_context": memory_context,
     }
 
     app_graph = get_graph()
@@ -109,6 +147,20 @@ async def process_graph_chat(
             content=latest_reply,
         )
         db.add(assistant_msg)
+        
+        try:
+            await add_message_to_memory(
+                session_id=session_id,
+                role="assistant",
+                content=latest_reply,
+            )
+        except Exception as e:
+            logger.warning(f"Failed to add assistant message to memory: {e}")
+        
+        try:
+            await check_and_summarize(session_id)
+        except Exception as e:
+            logger.warning(f"Failed to check and summarize: {e}")
 
     new_intent_dict = final_state.get("teacher_intent", {})
     new_rag_context = final_state.get("rag_context", "")

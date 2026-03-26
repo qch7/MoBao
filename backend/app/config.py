@@ -85,7 +85,7 @@ class Settings(BaseSettings):
     JWT_EXPIRE_DAYS: int = 7
 
     # MinIO 配置
-    MINIO_ENDPOINT: str = "localhost:9000"
+    MINIO_ENDPOINT: str = "localhost:9010"
     MINIO_ACCESS_KEY: str = "admin"
     MINIO_SECRET_KEY: str = "password"
     MINIO_SECURE: bool = False
@@ -100,6 +100,18 @@ class Settings(BaseSettings):
 
     # --- langsmith 工作流追踪配置 ---
     LANGCHAIN_API_KEY: Optional[str] = None
+
+    # Redis 配置
+    REDIS_HOST: str = "localhost"
+    REDIS_PORT: int = 6379
+    REDIS_PASSWORD: Optional[str] = None
+    REDIS_DB: int = 0
+    
+    # 会话与记忆配置
+    SESSION_EXPIRE_SECONDS: int = 3600 * 24 * 7  # 7天
+    MEMORY_WINDOW_SIZE: int = 20  # 滑动窗口大小
+    SUMMARY_THRESHOLD: int = 15  # 触发摘要的阈值
+
     class Config:
         env_file = str(BASE_DIR / ".env")
         env_file_encoding = "utf-8"

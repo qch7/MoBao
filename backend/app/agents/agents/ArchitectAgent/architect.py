@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from app.agents.core.llm_factory import create_agent_llm
 from app.agents.core.prompt_loader import load_prompt_section
 from app.agents.core.state import SystemState
+from app.agents.memory.memory_formatter import format_memory_context
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +38,9 @@ async def architect_node(state: SystemState) -> dict:
 
     intent = state.get("teacher_intent", {})
     rag_context = state.get("rag_context", "")
+    memory_context = state.get("memory_context")
+    
+    memory_context_str = format_memory_context(memory_context)
 
     parser = PydanticOutputParser(pydantic_object=ArchitectOutput)
     llm = create_agent_llm(state, "architect")
@@ -55,6 +59,7 @@ async def architect_node(state: SystemState) -> dict:
             {
                 "intent": json.dumps(intent, ensure_ascii=False),
                 "rag_context": rag_context,
+                "memory_context": memory_context_str,
                 "format_instructions": parser.get_format_instructions(),
             }
         )

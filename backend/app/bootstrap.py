@@ -62,10 +62,22 @@ async def seed_admin_user() -> None:
 
 @asynccontextmanager
 async def app_lifespan(application: FastAPI):
+    from app.services.redis_service import redis_manager
+    
     await init_db()
     await seed_admin_user()
     await pdf_page_toolset.preload_model()
+    
+    try:
+        await redis_manager.connect()
+        app_logger.info("Redis 连接已建立")
+    except Exception as e:
+        app_logger.warning(f"Redis 连接失败，将使用降级模式: {e}")
+    
     yield
+    
+    await redis_manager.disconnect()
+    app_logger.info("Redis 连接已关闭")
 
 
 async def log_requests(request: Request, call_next):

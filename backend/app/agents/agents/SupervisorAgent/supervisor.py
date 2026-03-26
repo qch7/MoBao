@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 from app.agents.core.llm_factory import create_agent_llm
 from app.agents.core.prompt_loader import load_prompt_section
 from app.agents.core.state import SystemState
+from app.agents.memory.memory_formatter import format_memory_context
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +26,9 @@ async def supervisor_node(state: SystemState) -> dict:
     file_ids = state.get("file_ids", []) or []
     blueprint = state.get("blueprint", {}) or {}
     teacher_intent = state.get("teacher_intent", {}) or {}
+    memory_context = state.get("memory_context")
+    
+    memory_context_str = format_memory_context(memory_context)
 
     if file_ids:
         logger.info(
@@ -67,6 +71,7 @@ async def supervisor_node(state: SystemState) -> dict:
             "current_input": current_input,
             "has_blueprint": bool(blueprint),
             "intent_complete": bool(teacher_intent.get("is_complete")),
+            "memory_context": memory_context_str,
             "format_instructions": parser.get_format_instructions(),
         }
     )
