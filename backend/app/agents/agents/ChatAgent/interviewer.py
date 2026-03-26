@@ -82,6 +82,7 @@ async def interviewer_node(state: SystemState) -> dict:
     rag_context = state.get("rag_context", "")
     session_id = state.get("session_id", "")
     file_ids = state.get("file_ids", []) or []
+    llm_configs = state.get("llm_configs", {}) or {}
 
     # 记录意图中的学段和学科信息
     logger.info(
@@ -93,15 +94,17 @@ async def interviewer_node(state: SystemState) -> dict:
     llm = create_agent_llm(state, "interviewer")
 
     tool_context = ""
+    display_summary = ""
     tool_sources: list[str] = []
     try:
-        tool_context, tool_sources = await collect_interviewer_tool_context(
+        tool_context, display_summary, tool_sources = await collect_interviewer_tool_context(
             llm=llm,
             messages=messages,
             current_input=current_input,
             current_intent=current_intent,
             session_id=session_id,
             file_ids=file_ids,
+            llm_configs=llm_configs,
         )
     except Exception as exc:
         logger.warning("Interviewer tool collection failed: %s", exc)
@@ -158,7 +161,7 @@ async def interviewer_node(state: SystemState) -> dict:
             "error_occurred": True,
             "current_stage": "clarifying",
             "next_best_action": "继续通过对话补齐缺失信息。",
-            "tool_summary": tool_context,
+            "tool_summary": display_summary,
             "tool_sources": tool_sources,
         }
 
@@ -195,6 +198,6 @@ async def interviewer_node(state: SystemState) -> dict:
             else "信息已基本齐备，下一步可以生成教学蓝图。"
         ),
         "user_confirmation_required": False,
-        "tool_summary": tool_context,
+        "tool_summary": display_summary,
         "tool_sources": tool_sources,
     }

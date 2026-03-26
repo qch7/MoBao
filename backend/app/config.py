@@ -95,8 +95,8 @@ class Settings(BaseSettings):
 
     # Codex CLI 配置（用于 PPT 生成）
     CODEX_WORKSPACE: str = "./pptxgenjs"        # Codex 工作目录（含 pptxgenjs_helpers）
-    CODEX_TIMEOUT: int = 180                     # Codex 执行超时（秒）
-    CODEX_SANDBOX: str = "workspace-write"       # Codex sandbox 模式
+    CODEX_TIMEOUT: int = 1200                    # Codex 执行超时（秒）= 20 分钟
+    CODEX_SANDBOX: str = "danger-full-access"       # Codex sandbox 模式
 
     class Config:
         env_file = str(BASE_DIR / ".env")
