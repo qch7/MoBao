@@ -98,6 +98,8 @@ class Settings(BaseSettings):
     CODEX_TIMEOUT: int = 180                     # Codex 执行超时（秒）
     CODEX_SANDBOX: str = "workspace-write"       # Codex sandbox 模式
 
+    # --- langsmith 工作流追踪配置 ---
+    LANGCHAIN_API_KEY: Optional[str] = None
     class Config:
         env_file = str(BASE_DIR / ".env")
         env_file_encoding = "utf-8"
