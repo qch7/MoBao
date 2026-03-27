@@ -3,6 +3,7 @@
 
 整合会话管理、短期记忆、摘要记忆，实现会话与记忆的绑定和隔离。
 """
+import inspect
 from typing import Optional, List, Dict, Any, Tuple, Callable, Awaitable
 import redis.asyncio as redis
 
@@ -81,7 +82,7 @@ class MemoryManager:
         role: str,
         content: str,
         metadata: Optional[Dict[str, Any]] = None,
-        summary_generator: Optional[Callable[[List[Dict[str, Any]]], Awaitable[str]]] = None,
+        summary_generator: Optional[Callable[..., Awaitable[str]]] = None,
     ) -> Tuple[int, Optional[Dict[str, Any]]]:
         """
         添加消息到记忆系统
@@ -256,14 +257,25 @@ class MemoryManager:
                 "end": last.get("timestamp", ""),
             }
         
-        await self.summary.add_summary(
+        existing_summary = await self.summary.get_combined_summary(session_id)
+        existing_items = await self.summary.get_summaries(session_id)
+        previous_message_count = sum(item.get("message_count", 0) for item in existing_items)
+        combined_time_range = dict(time_range)
+        if existing_items:
+            previous_range = existing_items[0].get("time_range", {}) or {}
+            combined_time_range["start"] = previous_range.get("start", combined_time_range.get("start", ""))
+
+        await self.summary.replace_summary(
             session_id=session_id,
             summary=summary_text,
-            message_count=len(messages_to_summarize),
-            time_range=time_range,
-            metadata=metadata,
+            message_count=previous_message_count + len(messages_to_summarize),
+            time_range=combined_time_range,
+            metadata={
+                **(metadata or {}),
+                "summary_mode": "rolling",
+                "had_previous_summary": bool(existing_summary),
+            },
         )
-        await self.summary.merge_summaries(session_id)
         await self._refresh_memory_ttls(session_id)
         return True
 
@@ -271,17 +283,29 @@ class MemoryManager:
         self,
         session_id: str,
         messages_to_summarize: List[Dict[str, Any]],
-        summary_generator: Optional[Callable[[List[Dict[str, Any]]], Awaitable[str]]] = None,
+        summary_generator: Optional[Callable[..., Awaitable[str]]] = None,
         metadata: Optional[Dict[str, Any]] = None,
     ) -> Optional[Dict[str, Any]]:
         """将一批消息压缩为长期摘要。"""
         if not messages_to_summarize:
             return None
 
+        previous_summary = await self.summary.get_combined_summary(session_id)
         if summary_generator:
-            summary_text = await summary_generator(messages_to_summarize)
+            try:
+                params = inspect.signature(summary_generator).parameters
+                if len(params) >= 2:
+                    summary_text = await summary_generator(previous_summary, messages_to_summarize)
+                else:
+                    summary_text = await summary_generator(messages_to_summarize)
+            except (TypeError, ValueError):
+                summary_text = await summary_generator(messages_to_summarize)
         else:
-            summary_text = self._generate_fallback_summary(messages_to_summarize)
+            if previous_summary:
+                latest = self._generate_fallback_summary(messages_to_summarize)
+                summary_text = f"{previous_summary}\n{latest}".strip()
+            else:
+                summary_text = self._generate_fallback_summary(messages_to_summarize)
 
         await self.create_summary_from_old_messages(
             session_id=session_id,
@@ -293,6 +317,7 @@ class MemoryManager:
         return {
             "summary": summary_text,
             "message_count": len(messages_to_summarize),
+            "previous_summary": previous_summary,
             "metadata": metadata or {},
         }
     

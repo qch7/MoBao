@@ -4,12 +4,14 @@ import uuid as _uuid
 from datetime import datetime, timezone
 from typing import Optional
 
-from sqlalchemy import select, update
+from sqlalchemy import select, update, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents import get_graph
 from app.entity import ChatResponse, ChatRequest, MessageRole, TeachingIntent
 from app.entity.db import DBChatMessage, DBChatSession, DBTeacherProfile
+from app.agents.services.rag_service import rag_service
+from app.config import settings
 from app.agents.services.dialog_service import _derive_session_title, get_or_create_session
 from app.agents.services.llm_service import get_active_llm_configs_for_user
 
@@ -69,6 +71,16 @@ async def _resolve_bound_profile_summary(
         "region": profile.region,
         "teaching_styles": profile.teaching_styles or [],
     }
+
+
+async def _get_user_turn_count(db: AsyncSession, session_id) -> int:
+    result = await db.execute(
+        select(func.count(DBChatMessage.id)).where(
+            DBChatMessage.session_id == session_id,
+            DBChatMessage.role == MessageRole.USER.value,
+        )
+    )
+    return int(result.scalar() or 0)
 
 
 async def process_graph_chat(
@@ -235,6 +247,24 @@ async def process_graph_chat(
     except Exception as e:
         logger.warning(f"Failed to get memory context: {e}")
 
+    session_rag_context = ""
+    try:
+        user_turn_count = await _get_user_turn_count(db, session.id)
+        if settings.SESSION_RAG_ENABLED and user_turn_count >= settings.SESSION_RAG_TRIGGER_TURNS:
+            session_rag_context = await rag_service.get_session_augmented_context(
+                db=db,
+                session_id=session_id,
+                query=request.message,
+                top_k=settings.SESSION_RAG_TOP_K,
+            )
+    except Exception as e:
+        logger.warning("Failed to get session RAG context: %s", e)
+
+    rag_context_parts = [session.rag_context or ""]
+    if session_rag_context:
+        rag_context_parts.append("【会话历史检索】\n" + session_rag_context)
+    effective_rag_context = "\n\n".join(part for part in rag_context_parts if part).strip()
+
     llm_configs = await get_active_llm_configs_for_user(user_id, db)
     initial_state = {
         # 历史上下文统一由 Redis memory 提供；DB 仅负责归档存储。
@@ -242,7 +272,7 @@ async def process_graph_chat(
         "current_input": request.message,
         "session_id": session_id,
         "teacher_intent": session.teaching_intent or {},
-        "rag_context": session.rag_context or "",
+        "rag_context": effective_rag_context,
         "blueprint": session.blueprint or {},
         "required_outputs": ["ppt", "doc"],
         "generated_files": {},
@@ -307,6 +337,19 @@ async def process_graph_chat(
             await check_and_summarize(session_id)
         except Exception as e:
             logger.warning(f"Failed to check and summarize: {e}")
+
+        try:
+            turn_index = await _get_user_turn_count(db, session.id)
+            await rag_service.add_session_turn(
+                db=db,
+                session_id=session_id,
+                turn_index=turn_index,
+                user_message=request.message,
+                assistant_message=latest_reply,
+                metadata={"source": "chat_round"},
+            )
+        except Exception as e:
+            logger.warning("Failed to index session RAG turn: %s", e)
 
     new_intent_dict = final_state.get("teacher_intent", {})
     new_rag_context = final_state.get("rag_context", "")

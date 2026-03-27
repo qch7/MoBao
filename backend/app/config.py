@@ -65,6 +65,12 @@ class Settings(BaseSettings):
     RAG_TOP_K: int = 5
     PDF_SEARCH_MODEL_PATH: Optional[str] = None
     SERPAPI_API_KEY: Optional[str] = None
+    TAVILY_API_KEY: Optional[str] = None
+    TAVILY_SEARCH_DEPTH: str = "basic"
+    TAVILY_MAX_RESULTS: int = 5
+    SESSION_RAG_ENABLED: bool = True
+    SESSION_RAG_TRIGGER_TURNS: int = 6
+    SESSION_RAG_TOP_K: int = 4
 
     # 文件存储
     UPLOAD_DIR: str = "./data/uploads"

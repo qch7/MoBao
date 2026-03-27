@@ -146,7 +146,7 @@ async def supervisor_node(state: SystemState) -> dict:
     next_best_action = {
         "interviewer": "继续澄清需求或回答资料相关问题。",
         "architect": "整理教学蓝图与内容结构。",
-        "generate": "开始生成课件产物。",
+        # "generate": "开始生成课件产物。",
         "finish": "等待老师下一步指令。",
     }.get(route, "")
     plan_steps = {

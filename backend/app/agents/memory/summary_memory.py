@@ -72,6 +72,32 @@ class SummaryMemory:
         await self.redis.set(combined_key, combined_summary, ex=self.expire_seconds)
         
         return await self.redis.llen(key)
+
+    async def replace_summary(
+        self,
+        session_id: str,
+        summary: str,
+        message_count: int,
+        time_range: Optional[Dict[str, str]] = None,
+        metadata: Optional[Dict[str, Any]] = None,
+    ) -> int:
+        """
+        用新的统一摘要覆盖该会话已有摘要。
+        """
+        key = self._summary_key(session_id)
+        combined_key = self._combined_summary_key(session_id)
+        summary_item = {
+            "summary": summary,
+            "message_count": message_count,
+            "time_range": time_range or {},
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "metadata": metadata or {},
+        }
+        await self.redis.delete(key, combined_key)
+        await self.redis.rpush(key, json.dumps(summary_item))
+        await self.redis.expire(key, self.expire_seconds)
+        await self.redis.set(combined_key, summary, ex=self.expire_seconds)
+        return 1
     
     async def get_summaries(
         self,

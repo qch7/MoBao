@@ -366,10 +366,13 @@ async def check_and_summarize(
     return summary_info["summary"] if summary_info else None
 
 
-async def _generate_llm_summary(messages: List[Dict[str, Any]]) -> str:
-    """优先使用 LLM 压缩被滑出窗口的历史对话，失败时回退到规则摘要。"""
+async def _generate_llm_summary(
+    previous_summary: str,
+    messages: List[Dict[str, Any]],
+) -> str:
+    """优先使用 LLM 生成滚动摘要：旧摘要 + 新滑出消息 => 新摘要。"""
     if not messages:
-        return ""
+        return previous_summary or ""
 
     dialogue = "\n".join(
         f"{m.get('role', 'unknown')}: {m.get('content', '')}"
@@ -379,12 +382,20 @@ async def _generate_llm_summary(messages: List[Dict[str, Any]]) -> str:
         {
             "role": "system",
             "content": (
-                "请将以下历史对话压缩为简洁摘要。"
-                "保留用户目标、关键约束、已确认结论、待继续事项。"
-                "输出纯文本，不要使用 JSON。"
+                "你负责维护一份滚动更新的对话摘要。"
+                "请基于“已有摘要”和“新滑出窗口的历史消息”，输出一份新的统一摘要。"
+                "要求保留用户目标、关键约束、已确认结论、长期偏好、待继续事项。"
+                "如果新消息与旧摘要重复，请去重合并。"
+                "输出纯文本，不要使用 JSON，不要分段列出旧摘要和新消息。"
             ),
         },
-        {"role": "user", "content": dialogue[:6000]},
+        {
+            "role": "user",
+            "content": (
+                f"已有摘要：\n{previous_summary or '（暂无）'}\n\n"
+                f"新滑出窗口的历史消息：\n{dialogue[:6000]}"
+            ),
+        },
     ]
 
     try:
@@ -395,7 +406,10 @@ async def _generate_llm_summary(messages: List[Dict[str, Any]]) -> str:
     except Exception as exc:
         logger.warning("LLM summary generation failed, fallback to simple summary: %s", exc)
 
-    return _generate_simple_summary(messages)
+    latest = _generate_simple_summary(messages)
+    if previous_summary:
+        return f"{previous_summary}\n{latest}".strip()
+    return latest
 
 
 def _generate_simple_summary(messages: List[Dict[str, Any]]) -> str:
