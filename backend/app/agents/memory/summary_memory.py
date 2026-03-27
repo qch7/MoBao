@@ -15,14 +15,19 @@ class SummaryMemory:
     """摘要记忆 - 长期保存的对话摘要"""
     
     KEY_PREFIX = "memory:summary"
+    COMBINED_KEY_PREFIX = "memory:summary:combined"
     
     def __init__(self, redis_client: redis.Redis):
         self.redis = redis_client
-        self.expire_seconds = settings.SESSION_EXPIRE_SECONDS * 4
+        self.expire_seconds = settings.SESSION_EXPIRE_SECONDS
     
     def _summary_key(self, session_id: str) -> str:
         """生成摘要记忆键"""
         return f"{self.KEY_PREFIX}:{session_id}"
+
+    def _combined_summary_key(self, session_id: str) -> str:
+        """生成合并摘要键。"""
+        return f"{self.COMBINED_KEY_PREFIX}:{session_id}"
     
     async def add_summary(
         self,
@@ -46,6 +51,7 @@ class SummaryMemory:
             当前摘要数量
         """
         key = self._summary_key(session_id)
+        combined_key = self._combined_summary_key(session_id)
         
         summary_item = {
             "summary": summary,
@@ -56,8 +62,14 @@ class SummaryMemory:
         }
         
         await self.redis.rpush(key, json.dumps(summary_item))
-        
         await self.redis.expire(key, self.expire_seconds)
+
+        existing_combined = await self.redis.get(combined_key)
+        if existing_combined:
+            combined_summary = f"{existing_combined}\n[摘要{await self.redis.llen(key)}] {summary}"
+        else:
+            combined_summary = f"[摘要1] {summary}"
+        await self.redis.set(combined_key, combined_summary, ex=self.expire_seconds)
         
         return await self.redis.llen(key)
     
@@ -117,16 +129,19 @@ class SummaryMemory:
         Returns:
             合并后的摘要文本
         """
+        combined_key = self._combined_summary_key(session_id)
+        combined = await self.redis.get(combined_key)
+        if combined:
+            return combined
+
         summaries = await self.get_summaries(session_id)
-        
         if not summaries:
             return ""
-        
-        parts = []
-        for i, s in enumerate(summaries, 1):
-            parts.append(f"[摘要{i}] {s['summary']}")
-        
-        return "\n".join(parts)
+
+        parts = [f"[摘要{i}] {s['summary']}" for i, s in enumerate(summaries, 1)]
+        combined = "\n".join(parts)
+        await self.redis.set(combined_key, combined, ex=self.expire_seconds)
+        return combined
     
     async def get_summary_count(self, session_id: str) -> int:
         """
@@ -152,8 +167,22 @@ class SummaryMemory:
             是否清空成功
         """
         key = self._summary_key(session_id)
-        deleted = await self.redis.delete(key)
+        combined_key = self._combined_summary_key(session_id)
+        deleted = await self.redis.delete(key, combined_key)
         return deleted > 0
+
+    async def refresh_ttl(self, session_id: str) -> bool:
+        """刷新摘要相关 TTL。"""
+        key = self._summary_key(session_id)
+        combined_key = self._combined_summary_key(session_id)
+        exists = False
+        if await self.redis.exists(key):
+            await self.redis.expire(key, self.expire_seconds)
+            exists = True
+        if await self.redis.exists(combined_key):
+            await self.redis.expire(combined_key, self.expire_seconds)
+            exists = True
+        return exists
     
     async def merge_summaries(
         self,
@@ -177,7 +206,7 @@ class SummaryMemory:
         
         summaries = await self.get_summaries(session_id)
         
-        combined_text = self.get_combined_summary(session_id)
+        combined_text = await self.get_combined_summary(session_id)
         
         total_messages = sum(s.get("message_count", 0) for s in summaries)
         

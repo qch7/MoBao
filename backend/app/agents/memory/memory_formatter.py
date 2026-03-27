@@ -22,6 +22,24 @@ def format_memory_context(memory_context: Optional[Dict[str, Any]]) -> str:
     combined_summary = memory_context.get("combined_summary", "")
     if combined_summary:
         parts.append(f"【历史对话摘要】\n{combined_summary}")
+
+    bound_profile = memory_context.get("bound_profile")
+    if bound_profile:
+        profile_lines = [
+            f"姓名/身份卡：{bound_profile.get('name', '')}",
+            f"年级：{bound_profile.get('grade', '')}",
+            f"学科：{bound_profile.get('subject', '')}",
+            f"地区：{bound_profile.get('region', '')}",
+        ]
+        teaching_styles = bound_profile.get("teaching_styles", []) or []
+        if teaching_styles:
+            profile_lines.append(f"教学风格：{'、'.join(teaching_styles)}")
+        parts.append("【当前会话绑定身份卡】\n" + "\n".join(profile_lines))
+
+    active_memories = memory_context.get("active_memories", [])
+    if active_memories:
+        active_lines = [f"- {item.get('content', '')}" for item in active_memories]
+        parts.append("【用户明确要求记住的信息】\n" + "\n".join(active_lines))
     
     messages = memory_context.get("messages", [])
     if messages:

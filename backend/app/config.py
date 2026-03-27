@@ -87,7 +87,7 @@ class Settings(BaseSettings):
     # MinIO 配置
     MINIO_ENDPOINT: str = "localhost:9010"
     MINIO_ACCESS_KEY: str = "admin"
-    MINIO_SECRET_KEY: str = "password"
+    MINIO_SECRET_KEY: str = "12345678"
     MINIO_SECURE: bool = False
     MINIO_BUCKET_AVATAR: str = "avatars"
     MINIO_BUCKET_FILES: str = "uploads"
@@ -106,11 +106,15 @@ class Settings(BaseSettings):
     REDIS_PORT: int = 6379
     REDIS_PASSWORD: Optional[str] = None
     REDIS_DB: int = 0
+
+    # Prompt 调试配置
+    PROMPT_DEBUG_ENABLED: bool = True
+    PROMPT_DEBUG_MAX_CHARS: int = 12000
     
     # 会话与记忆配置
     SESSION_EXPIRE_SECONDS: int = 3600 * 24 * 7  # 7天
-    MEMORY_WINDOW_SIZE: int = 20  # 滑动窗口大小
-    SUMMARY_THRESHOLD: int = 15  # 触发摘要的阈值
+    MEMORY_WINDOW_SIZE: int = 5  # 滑动窗口大小
+    SUMMARY_THRESHOLD: int = 3  # 触发摘要的阈值
 
     class Config:
         env_file = str(BASE_DIR / ".env")

@@ -37,6 +37,8 @@ class RedisMemoryBackend(MemoryBackend):
                 "summaries": context.get("summaries", []),
                 "combined_summary": context.get("combined_summary", ""),
                 "message_count": context.get("message_count", 0),
+                "active_memories": context.get("active_memories", []),
+                "bound_profile": context.get("bound_profile"),
             }
         }
     

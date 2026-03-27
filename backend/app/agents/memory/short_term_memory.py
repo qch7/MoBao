@@ -5,7 +5,7 @@
 """
 import json
 from datetime import datetime, timezone
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 import redis.asyncio as redis
 
 from app.config import settings
@@ -31,7 +31,7 @@ class ShortTermMemory:
         role: str,
         content: str,
         metadata: Optional[Dict[str, Any]] = None,
-    ) -> int:
+    ) -> Tuple[int, List[Dict[str, Any]]]:
         """
         添加消息到短期记忆
         
@@ -42,7 +42,7 @@ class ShortTermMemory:
             metadata: 额外元数据
             
         Returns:
-            当前窗口内的消息数量
+            (当前窗口内的消息数量, 因窗口裁剪移除的消息列表)
         """
         key = self._memory_key(session_id)
         
@@ -56,15 +56,17 @@ class ShortTermMemory:
         await self.redis.lpush(key, json.dumps(message))
         
         count = await self.redis.llen(key)
-        if count > self.window_size:
+        removed_messages: List[Dict[str, Any]] = []
+        while count > self.window_size:
             removed = await self.redis.rpop(key)
-            if removed:
-                removed_msg = json.loads(removed)
-                return count - 1, removed_msg
-        
+            if not removed:
+                break
+            removed_messages.append(json.loads(removed))
+            count -= 1
+
         await self.redis.expire(key, self.expire_seconds)
-        
-        return count, None
+
+        return count, removed_messages
     
     async def get_messages(
         self,
@@ -123,6 +125,15 @@ class ShortTermMemory:
         key = self._memory_key(session_id)
         deleted = await self.redis.delete(key)
         return deleted > 0
+
+    async def refresh_ttl(self, session_id: str) -> bool:
+        """刷新短期记忆 TTL。"""
+        key = self._memory_key(session_id)
+        exists = await self.redis.exists(key)
+        if not exists:
+            return False
+        await self.redis.expire(key, self.expire_seconds)
+        return True
     
     async def get_last_message(self, session_id: str) -> Optional[Dict[str, Any]]:
         """

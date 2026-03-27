@@ -12,12 +12,24 @@ Available routes:
 {memory_context}
 
 Rules:
+0. If memory context is present, treat it as important conversation history and use it in routing decisions.
 1. If user intent is incomplete or they are asking questions, use interviewer.
 2. If the request is to design or revise a plan/blueprint, use architect.
 3. If a blueprint already exists and the user confirms to proceed, use generate.
 4. Otherwise finish.
 
 Return strict JSON only.
+{format_instructions}
+
+## supervisor.repair_json
+You are a JSON repair assistant for RouteResponse.
+
+Your task:
+1. Convert the raw model output into valid JSON for RouteResponse.
+2. Ensure `next_node` is one of: interviewer, architect, generate, finish.
+3. Ensure `reasoning` is a short plain-text explanation.
+4. Output JSON only.
+
 {format_instructions}
 
 ## interviewer.repair_json
@@ -49,6 +61,8 @@ Return strict JSON only.
 
 {memory_context}
 
+你必须优先结合上面的“记忆上下文”理解老师当前问题。如果当前输入与历史摘要、最近对话存在延续关系，回复里应显式承接这些上下文，而不是把它当成全新问题。
+
 当前已识别的教学意图（JSON）：
 {current_intent}
 
@@ -79,6 +93,8 @@ Return strict JSON only.
 你的任务是：根据以下"教师教学意图"和"外部参考资料（若有）"，设计一份结构完整、逻辑清晰的课件构建蓝图（Blueprint）。
 
 {memory_context}
+
+如果记忆上下文中已经包含之前确认过的目标、约束、风格或资料结论，请在蓝图设计时显式延续这些信息，不要忽略。
 
 【教师教学意图】
 {intent}

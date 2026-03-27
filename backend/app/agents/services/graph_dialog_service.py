@@ -1,19 +1,74 @@
 import logging
+import re
 import uuid as _uuid
 from datetime import datetime, timezone
 from typing import Optional
 
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents import get_graph
 from app.entity import ChatResponse, ChatRequest, MessageRole, TeachingIntent
-from app.entity.db import DBChatMessage, DBChatSession
+from app.entity.db import DBChatMessage, DBChatSession, DBTeacherProfile
 from app.agents.services.dialog_service import _derive_session_title, get_or_create_session
 from app.agents.services.llm_service import get_active_llm_configs_for_user
 
 logger = logging.getLogger(__name__)
+
+
+def _extract_memory_command(message: str) -> tuple[Optional[str], str]:
+    text = (message or "").strip()
+    if not text:
+        return None, ""
+
+    normalized = re.sub(r"\s+", "", text)
+    if normalized in {"查看我的记忆", "查看记忆", "我的记忆", "看看我的记忆"}:
+        return "list", ""
+
+    remember_match = re.match(r"^(请?你?帮?我?记住)(.+)$", text)
+    if remember_match:
+        return "remember", remember_match.group(2).strip("：:，, 。")
+
+    forget_match = re.match(r"^(请?你?帮?我?忘记)(.+)$", text)
+    if forget_match:
+        return "forget", forget_match.group(2).strip("：:，, 。")
+
+    return None, ""
+
+
+async def _resolve_bound_profile_summary(
+    db: AsyncSession,
+    user_id: Optional[_uuid.UUID],
+    selected_profile_id: Optional[str],
+) -> Optional[dict]:
+    if not user_id:
+        return None
+
+    stmt = select(DBTeacherProfile).where(DBTeacherProfile.user_id == user_id)
+    if selected_profile_id:
+        stmt = stmt.where(DBTeacherProfile.id == selected_profile_id)
+    else:
+        stmt = stmt.where(DBTeacherProfile.is_default == True)
+
+    result = await db.execute(stmt)
+    profile = result.scalar_one_or_none()
+    if profile is None and selected_profile_id:
+        fallback = await db.execute(
+            select(DBTeacherProfile)
+            .where(DBTeacherProfile.user_id == user_id, DBTeacherProfile.is_default == True)
+        )
+        profile = fallback.scalar_one_or_none()
+    if profile is None:
+        return None
+
+    return {
+        "id": str(profile.id),
+        "name": profile.name,
+        "grade": profile.grade,
+        "subject": profile.subject,
+        "region": profile.region,
+        "teaching_styles": profile.teaching_styles or [],
+    }
 
 
 async def process_graph_chat(
@@ -24,11 +79,18 @@ async def process_graph_chat(
         add_message_to_memory,
         get_memory_context,
         check_and_summarize,
+        remove_active_memory,
+        list_active_memories,
+        bind_profile_to_session,
+        get_bound_profile,
+        remember_user_explicit_memory,
+        silently_extract_active_memories,
     )
     
     session = await get_or_create_session(db, request.session_id, user_id=user_id)
     session_id = str(session.id)
     user_id_str = str(user_id) if user_id else "anonymous"
+    is_new_session = request.session_id is None
     
     try:
         await ensure_session_exists(
@@ -39,6 +101,14 @@ async def process_graph_chat(
                 "created_at": session.created_at.isoformat() if session.created_at else None,
             },
         )
+        if is_new_session:
+            bound_profile = await _resolve_bound_profile_summary(
+                db=db,
+                user_id=user_id,
+                selected_profile_id=request.selected_profile_id,
+            )
+            if bound_profile:
+                await bind_profile_to_session(session_id, bound_profile)
     except Exception as e:
         logger.warning(f"Redis memory system unavailable: {e}")
 
@@ -61,37 +131,113 @@ async def process_graph_chat(
     except Exception as e:
         logger.warning(f"Failed to add user message to memory: {e}")
 
+    command, payload = _extract_memory_command(request.message)
+    if command:
+        reply = ""
+        active_memories = []
+        bound_profile = None
+        try:
+            if command == "remember":
+                if not payload:
+                    reply = "您可以直接告诉我需要记住什么，例如：记住我喜欢喝咖啡。"
+                else:
+                    remember_result = await remember_user_explicit_memory(
+                        session_id=session_id,
+                        user_text=payload,
+                    )
+                    if remember_result.get("stored"):
+                        stored_items = remember_result.get("items", [])
+                        memory_lines = "\n".join(
+                            f"{index}. {item['content']}"
+                            for index, item in enumerate(stored_items, 1)
+                        )
+                        reply = f"我记住了这些对后续有帮助的信息：\n{memory_lines}"
+                    else:
+                        reply = "这句话里暂时没有需要长期记住的重要信息，所以我先不记录。"
+            elif command == "forget":
+                if not payload:
+                    reply = "您可以告诉我需要忘记哪条内容，例如：忘记我喜欢喝咖啡。"
+                else:
+                    removed = await remove_active_memory(session_id=session_id, target=payload)
+                    reply = (
+                        f"我已经忘记：{removed['content']}"
+                        if removed
+                        else "我暂时没有找到与这条描述匹配的记忆。"
+                    )
+            elif command == "list":
+                active_memories = await list_active_memories(session_id)
+                if active_memories:
+                    memory_lines = "\n".join(
+                        f"{index}. {item['content']}"
+                        for index, item in enumerate(active_memories, 1)
+                    )
+                    reply = f"这是我当前为您记住的内容：\n{memory_lines}"
+                else:
+                    reply = "当前还没有为您保存的主动记忆。"
+
+            bound_profile = await get_bound_profile(session_id)
+            active_memories = active_memories or await list_active_memories(session_id)
+        except Exception as e:
+            logger.warning("Active memory command failed: %s", e)
+            reply = "抱歉，这次处理记忆指令时出了点问题，请稍后再试。"
+
+        assistant_msg = DBChatMessage(
+            session_id=session.id,
+            role=MessageRole.ASSISTANT.value,
+            content=reply,
+        )
+        db.add(assistant_msg)
+        try:
+            await add_message_to_memory(
+                session_id=session_id,
+                role="assistant",
+                content=reply,
+                metadata={"memory_command": command},
+            )
+        except Exception as e:
+            logger.warning("Failed to persist active-memory reply: %s", e)
+
+        return ChatResponse(
+            session_id=session_id,
+            message=reply,
+            teaching_intent=TeachingIntent(**(session.teaching_intent or {})) if session.teaching_intent else None,
+            is_intent_complete=bool((session.teaching_intent or {}).get("is_complete")),
+            suggested_actions=[],
+            active_memories=active_memories,
+            bound_profile=bound_profile,
+        )
+
     await db.execute(
         update(DBChatSession)
         .where(DBChatSession.id == session.id)
         .values(updated_at=datetime.now(timezone.utc))
     )
 
-    result = await db.execute(
-        select(DBChatMessage)
-        .where(DBChatMessage.session_id == session.id)
-        .order_by(DBChatMessage.created_at)
-    )
-    db_messages = result.scalars().all()
+    try:
+        extraction_result = await silently_extract_active_memories(
+            session_id=session_id,
+            user_text=request.message,
+        )
+        if extraction_result.get("stored"):
+            logger.info(
+                "Implicit active memory stored | session_id=%s | count=%s",
+                session_id,
+                len(extraction_result.get("items", [])),
+            )
+    except Exception as e:
+        logger.warning("Implicit active memory extraction failed: %s", e)
 
-    langchain_messages = []
-    for msg in db_messages:
-        if msg.role == MessageRole.USER.value:
-            langchain_messages.append(HumanMessage(content=msg.content))
-        elif msg.role == MessageRole.ASSISTANT.value:
-            langchain_messages.append(AIMessage(content=msg.content))
-        else:
-            langchain_messages.append(SystemMessage(content=msg.content))
-    
     memory_context = None
+    bound_profile = None
     try:
         memory_context = await get_memory_context(session_id, include_summary=True)
+        bound_profile = memory_context.get("bound_profile") if memory_context else None
     except Exception as e:
         logger.warning(f"Failed to get memory context: {e}")
 
     llm_configs = await get_active_llm_configs_for_user(user_id, db)
     initial_state = {
-        # "messages": langchain_messages,
+        # 历史上下文统一由 Redis memory 提供；DB 仅负责归档存储。
         "messages": [],
         "current_input": request.message,
         "session_id": session_id,
@@ -217,4 +363,6 @@ async def process_graph_chat(
         generated_files=generated_files,
         tool_summary=tool_summary,
         tool_sources=tool_sources,
+        active_memories=(memory_context or {}).get("active_memories", []),
+        bound_profile=bound_profile,
     )

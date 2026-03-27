@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from app.agents.core.llm_factory import create_agent_llm
 from app.agents.core.prompt_loader import load_prompt_section
 from app.agents.core.state import SystemState
+from app.agents.debug.prompt_debug import render_agent_prompt
 from app.agents.memory.memory_formatter import format_memory_context
 
 logger = logging.getLogger(__name__)
@@ -52,17 +53,19 @@ async def architect_node(state: SystemState) -> dict:
         ]
     )
 
-    chain = prompt | llm | parser
-
     try:
-        response_model = await chain.ainvoke(
-            {
-                "intent": json.dumps(intent, ensure_ascii=False),
-                "rag_context": rag_context,
-                "memory_context": memory_context_str,
-                "format_instructions": parser.get_format_instructions(),
-            }
+        formatted_messages = prompt.format_messages(
+            intent=json.dumps(intent, ensure_ascii=False),
+            rag_context=rag_context,
+            memory_context=memory_context_str,
+            format_instructions=parser.get_format_instructions(),
         )
+        render_agent_prompt("architect", formatted_messages)
+
+        raw_response = await llm.ainvoke(formatted_messages)
+        raw_output = raw_response.content if hasattr(raw_response, "content") else str(raw_response)
+        logger.info("Architect raw output received | preview=%s", raw_output[:400])
+        response_model = parser.parse(raw_output)
 
         blueprint_data = response_model.model_dump()
 

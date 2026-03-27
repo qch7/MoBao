@@ -21,12 +21,31 @@ from app.routers import (
     workspace_router,
 )
 
+try:
+    from rich.logging import RichHandler
+except Exception:  # pragma: no cover
+    RichHandler = None
+
 
 def configure_logging() -> logging.Logger:
+    handlers = []
+    if RichHandler is not None:
+        handlers.append(
+            RichHandler(
+                rich_tracebacks=True,
+                show_time=True,
+                show_level=True,
+                show_path=False,
+                markup=False,
+            )
+        )
+    else:
+        handlers.append(logging.StreamHandler(sys.stderr))
+
     logging.basicConfig(
         level=logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-        handlers=[logging.StreamHandler(sys.stderr)],
+        format="%(message)s" if RichHandler is not None else "%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        handlers=handlers,
         force=True,
     )
     logger = logging.getLogger("app")
