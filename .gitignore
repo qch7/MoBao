@@ -44,6 +44,11 @@ htmlcov/
 node_modules/
 frontend/dist/
 frontend/node_modules/
+backend/pptxgenjs/output/
+backend/pptxgenjs/*.pptx
+backend/pptxgenjs/gen_*.js
+backend/pptxgenjs/*.png
+backend/pptxgenjs/*.txt
 
 # Vite
 *.local
@@ -91,3 +96,5 @@ SKILL.md
 frontend/.vs/
 frontend/package-lock.json
 frontend/package.json
+_run_backend.bat  
+_run_frontend.bat 

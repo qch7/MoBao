@@ -9,6 +9,11 @@ set -e
 
 PROJECT_ROOT="$(cd "$(dirname "$0")" && pwd)"
 
+# 日志目录：按 年/月/日 组织，文件名带时间戳
+LOG_DIR="$PROJECT_ROOT/logs/$(date +%Y)/$(date +%m)/$(date +%d)"
+RUN_TS="$(date +%H-%M-%S)"
+mkdir -p "$LOG_DIR"
+
 echo ""
 echo " _____ ______       ________      ________      ________      ________     ";
 echo "|\   _ \  _   \    |\   __  \    |\   __  \    |\   __  \    |\   __  \    ";
@@ -181,7 +186,7 @@ sleep 3
 # Start frontend
 cd "$PROJECT_ROOT/frontend"
 echo "[Frontend] Starting Vite dev server..."
-npm run dev &
+npm run dev 2>&1 | tee -a "$LOG_DIR/frontend_$RUN_TS.log" &
 FRONTEND_PID=$!
 
 echo ""

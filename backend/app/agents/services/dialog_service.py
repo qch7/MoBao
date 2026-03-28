@@ -14,6 +14,7 @@ from app.entity import (
 from app.entity.db import DBChatSession, DBChatMessage,DBUploadedFile
 from app.agents.services.llm_service import llm_service
 from app.agents.core.prompt_loader import load_prompt_section
+from app.agents.services.memory_service import destroy_session_memory
 
 logger = logging.getLogger(__name__)
 
@@ -164,6 +165,8 @@ async def extract_teaching_intent(
 
 async def get_session(db: AsyncSession, session_id: str, user_id: Optional[_uuid.UUID] = None) -> Optional[ChatSession]:
     """获取会话（转换为 Pydantic 模型）"""
+    from app.agents.services.memory_service import get_bound_profile, list_active_memories
+
     stmt = (
         select(DBChatSession)
         .options(selectinload(DBChatSession.messages))
@@ -192,11 +195,21 @@ async def get_session(db: AsyncSession, session_id: str, user_id: Optional[_uuid
     if db_session.teaching_intent:
         intent = TeachingIntent(**db_session.teaching_intent)
 
+    active_memories = []
+    bound_profile = None
+    try:
+        active_memories = await list_active_memories(str(db_session.id))
+        bound_profile = await get_bound_profile(str(db_session.id))
+    except Exception as exc:
+        logger.warning("Failed to load Redis session extras | session_id=%s | error=%s", db_session.id, exc)
+
     return ChatSession(
         id=str(db_session.id),
         title=_derive_session_title(db_session),
         messages=messages,
         teaching_intent=intent,
+        active_memories=active_memories,
+        bound_profile=bound_profile,
         created_at=db_session.created_at,
         updated_at=db_session.updated_at,
     )
@@ -204,6 +217,8 @@ async def get_session(db: AsyncSession, session_id: str, user_id: Optional[_uuid
 
 async def list_sessions(db: AsyncSession, user_id: Optional[_uuid.UUID] = None) -> list:
     """列出用户的会话"""
+    from app.agents.services.memory_service import get_bound_profile
+
     stmt = select(DBChatSession).order_by(
         DBChatSession.is_pinned.desc(),
         DBChatSession.pinned_at.desc().nulls_last(),
@@ -213,21 +228,30 @@ async def list_sessions(db: AsyncSession, user_id: Optional[_uuid.UUID] = None) 
         stmt = stmt.where(DBChatSession.user_id == user_id)
     result = await db.execute(stmt)
     sessions = result.scalars().all()
-    return [
-        {
-            "id": str(s.id),
-            "title": _derive_session_title(s),
-            "created_at": s.created_at.isoformat(),
-            "updated_at": s.updated_at.isoformat(),
-            "is_pinned": bool(getattr(s, "is_pinned", False)),
-            "stage": (
-                "designing"
-                if s.blueprint
-                else "clarifying"
-            ),
-        }
-        for s in sessions
-    ]
+    rows = []
+    for s in sessions:
+        bound_profile = None
+        try:
+            bound_profile = await get_bound_profile(str(s.id))
+        except Exception as exc:
+            logger.warning("Failed to load bound profile for session list | session_id=%s | error=%s", s.id, exc)
+
+        rows.append(
+            {
+                "id": str(s.id),
+                "title": _derive_session_title(s),
+                "created_at": s.created_at.isoformat(),
+                "updated_at": s.updated_at.isoformat(),
+                "is_pinned": bool(getattr(s, "is_pinned", False)),
+                "stage": (
+                    "designing"
+                    if s.blueprint
+                    else "clarifying"
+                ),
+                "bound_profile": bound_profile,
+            }
+        )
+    return rows
 
 
 async def update_session(
@@ -282,7 +306,7 @@ async def delete_session(
     *,
     user_id: _uuid.UUID,
 ) -> None:
-    """删除会话（级联删除消息/附件记录由 DB 约束负责）"""
+    """删除会话，同时清理数据库与 Redis 中的会话记忆。"""
     try:
         parsed_id = _uuid.UUID(session_id)
     except Exception:
@@ -297,8 +321,16 @@ async def delete_session(
     session = result.scalar_one_or_none()
     if not session:
         raise LookupError("session_not_found")
+
     await db.delete(session)
     await db.flush()
+
+    redis_deleted = await destroy_session_memory(str(session.id))
+    logger.info(
+        "Session deleted from DB and Redis | session_id=%s | redis_deleted=%s",
+        session.id,
+        redis_deleted,
+    )
 
 async def get_files(db: AsyncSession, session_id: str, user_id: Optional[_uuid.UUID] = None) -> list:
     """获取会话相关的文件列表"""
