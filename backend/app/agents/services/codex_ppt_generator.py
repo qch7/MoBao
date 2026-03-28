@@ -20,10 +20,11 @@ MAX_REVIEW_ROUNDS = 2
 
 
 class CodexPptGeneratorService:
-    """使用 Codex CLI + pptxgenjs 生成教学 PPT。"""
+    """Generate PPT files with Codex CLI and pptxgenjs."""
 
     def __init__(self) -> None:
         self._workspace = (BASE_DIR / settings.CODEX_WORKSPACE).resolve()
+        self._workspace_output_root = self._workspace / "output"
         self._timeout = settings.CODEX_TIMEOUT
         self._sandbox = settings.CODEX_SANDBOX
 
@@ -35,12 +36,15 @@ class CodexPptGeneratorService:
         rag_context: str = "",
         blueprint: Optional[dict] = None,
     ) -> str:
-        """完整生成流程：Codex 生成 JS -> 审查修订 -> Node 执行 -> 输出 PPTX。"""
-        topic_str: str = intent.topic or "lesson"
+        """Run the full Codex -> review -> Node.js -> move-artifacts flow."""
+        topic_str = intent.topic or "lesson"
         safe_topic = sanitize_filename(topic_str, max_len=30)
         unique_id = uuid.uuid4().hex[:8]
         js_filename = f"gen_{safe_topic}_{unique_id}.js"
         pptx_filename = f"{safe_topic}_{unique_id}.pptx"
+
+        session_workspace = self._prepare_session_workspace(session_id)
+        helper_import_path = self._helper_import_path_for(session_workspace)
 
         prompt = self._build_prompt(
             intent=intent,
@@ -49,21 +53,22 @@ class CodexPptGeneratorService:
             reference_summary=reference_summary,
             rag_context=rag_context,
             blueprint=blueprint,
+            helper_import_path=helper_import_path,
         )
 
         logger.info("Calling Codex CLI to generate PPT script: %s", js_filename)
-        await self._run_codex(prompt)
+        await self._run_codex(prompt, session_workspace)
 
-        js_path = self._workspace / js_filename
+        js_path = session_workspace / js_filename
         if not js_path.exists():
-            js_path = self._find_generated_js(unique_id)
+            js_path = self._find_generated_js(session_workspace, unique_id)
             if js_path is None:
-                raise FileNotFoundError(f"Codex 未生成预期的 JS 文件: {js_filename}")
+                raise FileNotFoundError(f"Codex did not generate expected JS file: {js_filename}")
 
         for review_round in range(MAX_REVIEW_ROUNDS):
             js_code = js_path.read_text(encoding="utf-8")
             logger.info(
-                "[Review round %d/%d] 审查 JS 代码...",
+                "[Review round %d/%d] Reviewing generated JS...",
                 review_round + 1,
                 MAX_REVIEW_ROUNDS,
             )
@@ -72,14 +77,15 @@ class CodexPptGeneratorService:
                 js_code=js_code,
                 intent_dict=intent.model_dump(),
                 blueprint=blueprint or {},
+                js_filename=js_filename,
             )
 
             if review.passed:
-                logger.info("[Review round %d] 审查通过", review_round + 1)
+                logger.info("[Review round %d] Review passed", review_round + 1)
                 break
 
             logger.info(
-                "[Review round %d] 审查未通过，问题: %s",
+                "[Review round %d] Review failed with issues: %s",
                 review_round + 1,
                 review.issues,
             )
@@ -90,41 +96,43 @@ class CodexPptGeneratorService:
                 suggestions=review.suggestions,
                 js_filename=js_filename,
             )
-            await self._run_codex(fix_prompt)
+            await self._run_codex(fix_prompt, session_workspace)
 
-            js_path = self._workspace / js_filename
+            js_path = session_workspace / js_filename
             if not js_path.exists():
-                js_path = self._find_generated_js(unique_id)
+                js_path = self._find_generated_js(session_workspace, unique_id)
                 if js_path is None:
-                    logger.warning("修复后未找到 JS 文件，跳出审查循环")
+                    logger.warning("JS file was not found after review fix round, stop reviewing")
                     break
         else:
             logger.warning(
-                "审查 %d 轮后仍未通过，降级继续执行 Node.js",
+                "JS still did not pass after %d review rounds, continuing to Node.js build",
                 MAX_REVIEW_ROUNDS,
             )
 
         logger.info("Running Node.js to build PPTX: %s", js_path.name)
-        await self._run_node(js_path)
+        await self._run_node(js_path, session_workspace)
 
-        pptx_path = self._workspace / pptx_filename
+        pptx_path = session_workspace / pptx_filename
         if not pptx_path.exists():
-            pptx_path = self._find_generated_pptx(unique_id)
+            pptx_path = self._find_generated_pptx(session_workspace, unique_id)
             if pptx_path is None:
-                raise FileNotFoundError(f"Node.js 未生成预期的 PPTX 文件: {pptx_filename}")
+                raise FileNotFoundError(f"Node.js did not generate expected PPTX file: {pptx_filename}")
 
-        output_dir = os.path.join(settings.OUTPUT_DIR, session_id)
-        os.makedirs(output_dir, exist_ok=True)
-        final_path = os.path.join(output_dir, pptx_path.name)
-        shutil.move(str(pptx_path), final_path)
-        logger.info("PPT 已生成并移动到: %s", final_path)
+        final_output_dir = Path(settings.OUTPUT_DIR) / session_id
+        moved_files = self._move_session_artifacts(session_workspace, final_output_dir)
+        final_pptx_path = moved_files.get(pptx_filename)
+        if final_pptx_path is None:
+            raise FileNotFoundError(
+                f"Expected PPTX {pptx_filename} was not moved to final output directory {final_output_dir}"
+            )
 
-        try:
-            js_path.unlink(missing_ok=True)
-        except Exception:
-            pass
-
-        return final_path
+        logger.info(
+            "Moved generated artifacts from %s to %s",
+            session_workspace,
+            final_output_dir,
+        )
+        return str(final_pptx_path)
 
     def _build_fix_prompt(
         self,
@@ -133,7 +141,7 @@ class CodexPptGeneratorService:
         suggestions: str,
         js_filename: str,
     ) -> str:
-        """根据审查意见构建修复 prompt。"""
+        """Build a follow-up prompt for fixing reviewed JS."""
         fix_template = load_prompt_section("reviewer.fix_codex")
         prompt = fix_template.format(
             issues="\n".join(f"- {issue}" for issue in issues),
@@ -151,23 +159,24 @@ class CodexPptGeneratorService:
         reference_summary: str,
         rag_context: str,
         blueprint: Optional[dict],
+        helper_import_path: str,
     ) -> str:
         prompt = load_prompt_section("generators.codex_ppt").format(
             js_filename=js_filename,
             pptx_filename=pptx_filename,
             intent_json=json.dumps(intent.model_dump(), ensure_ascii=False),
             blueprint_json=json.dumps(blueprint or {}, ensure_ascii=False),
-            rag_context=rag_context or "无",
-            reference_summary=reference_summary or "无",
+            rag_context=rag_context or "none",
+            reference_summary=reference_summary or "none",
         )
         return prompt.replace("\r\n", "  ").replace("\n", "  ")
 
-    async def _run_codex(self, prompt: str) -> None:
-        """调用 codex exec 执行 prompt。"""
+    async def _run_codex(self, prompt: str, workdir: Path) -> None:
+        """Run codex exec in the session-scoped workspace."""
         codex_bin = shutil.which("codex")
         node_bin = shutil.which("node")
         if not codex_bin or not node_bin:
-            raise FileNotFoundError("找不到 codex 或 node CLI，请确保已安装并加入 PATH")
+            raise FileNotFoundError("codex or node CLI was not found in PATH")
 
         codex_js_path = (
             Path(str(codex_bin)).parent / "node_modules" / "@openai" / "codex" / "bin" / "codex.js"
@@ -182,7 +191,7 @@ class CodexPptGeneratorService:
                 "exec",
                 "--skip-git-repo-check",
                 "--cd",
-                str(self._workspace),
+                str(workdir),
                 "--sandbox",
                 self._sandbox,
                 "-",
@@ -193,7 +202,7 @@ class CodexPptGeneratorService:
                 "exec",
                 "--skip-git-repo-check",
                 "--cd",
-                str(self._workspace),
+                str(workdir),
                 "--sandbox",
                 self._sandbox,
                 "-",
@@ -201,10 +210,10 @@ class CodexPptGeneratorService:
 
         timeout = self._timeout
 
-        def _sync_run():
+        def _sync_run() -> tuple[int, str]:
             process = subprocess.Popen(
                 command,
-                cwd=str(self._workspace),
+                cwd=str(workdir),
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
@@ -232,28 +241,28 @@ class CodexPptGeneratorService:
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
-                return -1, "\n".join(output_lines) + f"\n[TIMEOUT] Codex 超时 ({timeout}s)"
+                return -1, "\n".join(output_lines) + f"\n[TIMEOUT] Codex timeout after {timeout}s"
 
             return returncode, "\n".join(output_lines)
 
         returncode, stdout_text = await asyncio.to_thread(_sync_run)
         if returncode != 0:
-            logger.error("Codex CLI 失败 (exit=%s).", returncode)
-            raise RuntimeError(f"Codex CLI 执行失败:\n[Output]\n{stdout_text}")
+            logger.error("Codex CLI failed (exit=%s).", returncode)
+            raise RuntimeError(f"Codex CLI execution failed:\n[Output]\n{stdout_text}")
 
-    async def _run_node(self, js_path: Path) -> None:
-        """用 Node.js 执行生成的 JS 脚本。"""
+    async def _run_node(self, js_path: Path, workdir: Path) -> None:
+        """Execute the generated Node.js script inside the session workspace."""
         node_bin = shutil.which("node")
         if not node_bin:
-            raise FileNotFoundError("找不到 node，请确保已安装 Node.js")
+            raise FileNotFoundError("node CLI was not found in PATH")
 
         command = [node_bin, str(js_path)]
         timeout = self._timeout + 60
 
-        def _sync_run():
+        def _sync_run() -> tuple[int, str]:
             process = subprocess.Popen(
                 command,
-                cwd=str(self._workspace),
+                cwd=str(workdir),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -262,8 +271,8 @@ class CodexPptGeneratorService:
                 shell=False,
             )
 
-            output_lines = []
-            if process.stdout:
+            output_lines: list[str] = []
+            if process.stdout is not None:
                 for line in iter(process.stdout.readline, ""):
                     line = line.rstrip("\n\r")
                     if line:
@@ -275,35 +284,64 @@ class CodexPptGeneratorService:
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait()
-                return -1, "\n".join(output_lines) + f"\n[TIMEOUT] Node.js 超时 ({timeout}s)"
+                return -1, "\n".join(output_lines) + f"\n[TIMEOUT] Node.js timeout after {timeout}s"
+
             return returncode, "\n".join(output_lines)
 
         returncode, stdout_text = await asyncio.to_thread(_sync_run)
         if returncode != 0:
-            logger.error("Node.js 失败 (exit=%s).", returncode)
-            raise RuntimeError(f"Node.js 执行失败:\n[Output]\n{stdout_text}")
+            logger.error("Node.js failed (exit=%s).", returncode)
+            raise RuntimeError(f"Node.js execution failed:\n[Output]\n{stdout_text}")
 
-    def _find_generated_js(self, unique_id: str) -> Optional[Path]:
-        """按 unique_id 在工作目录中查找 JS 文件。"""
-        for file_path in self._workspace.glob(f"*{unique_id}*.js"):
+    def _prepare_session_workspace(self, session_id: str) -> Path:
+        session_workspace = self._workspace_output_root / session_id
+        session_workspace.mkdir(parents=True, exist_ok=True)
+        return session_workspace
+
+    def _helper_import_path_for(self, session_workspace: Path) -> str:
+        helper_dir = self._workspace / "pptxgenjs_helpers"
+        return os.path.relpath(helper_dir, session_workspace).replace("\\", "/")
+
+    def _find_generated_js(self, workdir: Path, unique_id: str) -> Optional[Path]:
+        """Find the generated JS file inside the session workspace."""
+        for file_path in workdir.glob(f"*{unique_id}*.js"):
             return file_path
+
         candidates = sorted(
-            self._workspace.glob("gen_*.js"),
+            workdir.glob("gen_*.js"),
             key=lambda path: path.stat().st_mtime,
             reverse=True,
         )
         return candidates[0] if candidates else None
 
-    def _find_generated_pptx(self, unique_id: str) -> Optional[Path]:
-        """按 unique_id 在工作目录中查找 PPTX 文件。"""
-        for file_path in self._workspace.glob(f"*{unique_id}*.pptx"):
+    def _find_generated_pptx(self, workdir: Path, unique_id: str) -> Optional[Path]:
+        """Find the generated PPTX file inside the session workspace."""
+        for file_path in workdir.glob(f"*{unique_id}*.pptx"):
             return file_path
+
         candidates = sorted(
-            self._workspace.glob("*.pptx"),
+            workdir.glob("*.pptx"),
             key=lambda path: path.stat().st_mtime,
             reverse=True,
         )
         return candidates[0] if candidates else None
+
+    def _move_session_artifacts(self, session_workspace: Path, final_output_dir: Path) -> dict[str, Path]:
+        allowed_suffixes = {".js", ".png", ".txt", ".pptx"}
+        moved_files: dict[str, Path] = {}
+        final_output_dir.mkdir(parents=True, exist_ok=True)
+
+        for file_path in sorted(session_workspace.iterdir()):
+            if not file_path.is_file() or file_path.suffix.lower() not in allowed_suffixes:
+                continue
+
+            target_path = final_output_dir / file_path.name
+            if target_path.exists():
+                target_path.unlink()
+            shutil.move(str(file_path), str(target_path))
+            moved_files[file_path.name] = target_path
+
+        return moved_files
 
 
 codex_ppt_generator_service = CodexPptGeneratorService()

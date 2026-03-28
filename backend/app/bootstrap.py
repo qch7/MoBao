@@ -2,13 +2,15 @@ import logging
 import sys
 import time
 from contextlib import asynccontextmanager
+from datetime import datetime
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
 from app.agents.tools import pdf_page_toolset
-from app.config import settings
+from app.config import settings, BASE_DIR
 from app.database import init_db
 from app.routers import (
     auth_router,
@@ -28,7 +30,21 @@ except Exception:  # pragma: no cover
 
 
 def configure_logging() -> logging.Logger:
-    handlers = []
+    # ---------- 日志目录：按 年/月/日 组织，每次启动新文件 ----------
+    now = datetime.now()
+    log_dir = BASE_DIR.parent / "logs" / now.strftime("%Y") / now.strftime("%m") / now.strftime("%d")
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_file = log_dir / f"backend_{now.strftime('%H-%M-%S')}.log"
+
+    fmt = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+
+    # 文件日志：始终使用标准格式
+    file_handler = logging.FileHandler(log_file, encoding="utf-8")
+    file_handler.setLevel(logging.INFO)
+    file_handler.setFormatter(logging.Formatter(fmt))
+
+    # 控制台日志：优先使用 RichHandler 美化输出
+    handlers: list[logging.Handler] = [file_handler]
     if RichHandler is not None:
         handlers.append(
             RichHandler(
@@ -44,7 +60,7 @@ def configure_logging() -> logging.Logger:
 
     logging.basicConfig(
         level=logging.INFO,
-        format="%(message)s" if RichHandler is not None else "%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        format="%(message)s" if RichHandler is not None else fmt,
         handlers=handlers,
         force=True,
     )
