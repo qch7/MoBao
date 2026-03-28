@@ -65,6 +65,12 @@ class Settings(BaseSettings):
     RAG_TOP_K: int = 5
     PDF_SEARCH_MODEL_PATH: Optional[str] = None
     SERPAPI_API_KEY: Optional[str] = None
+    TAVILY_API_KEY: Optional[str] = None
+    TAVILY_SEARCH_DEPTH: str = "basic"
+    TAVILY_MAX_RESULTS: int = 5
+    SESSION_RAG_ENABLED: bool = True
+    SESSION_RAG_TRIGGER_TURNS: int = 6
+    SESSION_RAG_TOP_K: int = 4
 
     # 文件存储
     UPLOAD_DIR: str = "./data/uploads"
@@ -85,9 +91,9 @@ class Settings(BaseSettings):
     JWT_EXPIRE_DAYS: int = 7
 
     # MinIO 配置
-    MINIO_ENDPOINT: str = "localhost:9000"
+    MINIO_ENDPOINT: str = "localhost:9010"
     MINIO_ACCESS_KEY: str = "admin"
-    MINIO_SECRET_KEY: str = "password"
+    MINIO_SECRET_KEY: str = "12345678"
     MINIO_SECURE: bool = False
     MINIO_BUCKET_AVATAR: str = "avatars"
     MINIO_BUCKET_FILES: str = "uploads"
@@ -97,6 +103,24 @@ class Settings(BaseSettings):
     CODEX_WORKSPACE: str = "./pptxgenjs"        # Codex 工作目录（含 pptxgenjs_helpers）
     CODEX_TIMEOUT: int = 1200                    # Codex 执行超时（秒）= 20 分钟
     CODEX_SANDBOX: str = "danger-full-access"       # Codex sandbox 模式
+
+    # --- langsmith 工作流追踪配置 ---
+    LANGCHAIN_API_KEY: Optional[str] = None
+
+    # Redis 配置
+    REDIS_HOST: str = "localhost"
+    REDIS_PORT: int = 6379
+    REDIS_PASSWORD: Optional[str] = None
+    REDIS_DB: int = 0
+
+    # Prompt 调试配置
+    PROMPT_DEBUG_ENABLED: bool = True
+    PROMPT_DEBUG_MAX_CHARS: int = 12000
+    
+    # 会话与记忆配置
+    SESSION_EXPIRE_SECONDS: int = 3600 * 24 * 7  # 7天
+    MEMORY_WINDOW_SIZE: int = 5  # 滑动窗口大小
+    SUMMARY_THRESHOLD: int = 3  # 触发摘要的阈值
 
     class Config:
         env_file = str(BASE_DIR / ".env")

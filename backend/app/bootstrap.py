@@ -21,12 +21,31 @@ from app.routers import (
     workspace_router,
 )
 
+try:
+    from rich.logging import RichHandler
+except Exception:  # pragma: no cover
+    RichHandler = None
+
 
 def configure_logging() -> logging.Logger:
+    handlers = []
+    if RichHandler is not None:
+        handlers.append(
+            RichHandler(
+                rich_tracebacks=True,
+                show_time=True,
+                show_level=True,
+                show_path=False,
+                markup=False,
+            )
+        )
+    else:
+        handlers.append(logging.StreamHandler(sys.stderr))
+
     logging.basicConfig(
         level=logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-        handlers=[logging.StreamHandler(sys.stderr)],
+        format="%(message)s" if RichHandler is not None else "%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        handlers=handlers,
         force=True,
     )
     logger = logging.getLogger("app")
@@ -62,10 +81,22 @@ async def seed_admin_user() -> None:
 
 @asynccontextmanager
 async def app_lifespan(application: FastAPI):
+    from app.services.redis_service import redis_manager
+    
     await init_db()
     await seed_admin_user()
     await pdf_page_toolset.preload_model()
+    
+    try:
+        await redis_manager.connect()
+        app_logger.info("Redis 连接已建立")
+    except Exception as e:
+        app_logger.warning(f"Redis 连接失败，将使用降级模式: {e}")
+    
     yield
+    
+    await redis_manager.disconnect()
+    app_logger.info("Redis 连接已关闭")
 
 
 async def log_requests(request: Request, call_next):
