@@ -16,6 +16,7 @@ from app.agents.services.dialog_service import _derive_session_title, get_or_cre
 from app.agents.services.llm_service import get_active_llm_configs_for_user
 
 logger = logging.getLogger(__name__)
+SESSION_RAG_BLOCK_MARKER = "【会话历史检索】"
 
 
 def _extract_memory_command(message: str) -> tuple[Optional[str], str]:
@@ -36,6 +37,16 @@ def _extract_memory_command(message: str) -> tuple[Optional[str], str]:
         return "forget", forget_match.group(2).strip("：:，, 。")
 
     return None, ""
+
+
+def _strip_transient_session_rag_blocks(rag_context: str) -> str:
+    """移除误写入持久层的会话历史检索块，避免在 prompt 中重复注入。"""
+    if not rag_context:
+        return ""
+    marker_index = rag_context.find(SESSION_RAG_BLOCK_MARKER)
+    if marker_index == -1:
+        return rag_context.strip()
+    return rag_context[:marker_index].strip()
 
 
 async def _resolve_bound_profile_summary(
@@ -260,9 +271,10 @@ async def process_graph_chat(
     except Exception as e:
         logger.warning("Failed to get session RAG context: %s", e)
 
-    rag_context_parts = [session.rag_context or ""]
+    persisted_rag_context = _strip_transient_session_rag_blocks(session.rag_context or "")
+    rag_context_parts = [persisted_rag_context]
     if session_rag_context:
-        rag_context_parts.append("【会话历史检索】\n" + session_rag_context)
+        rag_context_parts.append(f"{SESSION_RAG_BLOCK_MARKER}\n" + session_rag_context)
     effective_rag_context = "\n\n".join(part for part in rag_context_parts if part).strip()
 
     llm_configs = await get_active_llm_configs_for_user(user_id, db)
@@ -357,8 +369,10 @@ async def process_graph_chat(
     update_values = {}
     if new_intent_dict:
         update_values["teaching_intent"] = new_intent_dict
-    if new_rag_context:
-        update_values["rag_context"] = new_rag_context
+    sanitized_new_rag_context = _strip_transient_session_rag_blocks(new_rag_context)
+    sanitized_persisted_rag_context = _strip_transient_session_rag_blocks(session.rag_context or "")
+    if sanitized_new_rag_context and sanitized_new_rag_context != sanitized_persisted_rag_context:
+        update_values["rag_context"] = sanitized_new_rag_context
     if new_blueprint:
         update_values["blueprint"] = new_blueprint
     if new_intent_dict:
