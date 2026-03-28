@@ -1,12 +1,13 @@
 """RAG 检索增强服务 - 基于 pgvector 的知识库管理与检索"""
 import logging
+import uuid
 from typing import List
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, delete, text
+from sqlalchemy import select, func, delete
 
 from app.config import settings
 from app.agents.services.llm_service import llm_service
-from app.entity.db import DBKnowledgeChunk
+from app.entity.db import DBKnowledgeChunk, DBSessionRAGChunk
 
 logger = logging.getLogger(__name__)
 
@@ -133,6 +134,120 @@ class RAGService:
             context_parts.append(f"[参考资料{i}] {r['content']}")
 
         return "\n\n".join(context_parts)
+
+    async def add_session_turn(
+        self,
+        db: AsyncSession,
+        session_id: str,
+        turn_index: int,
+        user_message: str,
+        assistant_message: str,
+        metadata: dict = None,
+    ) -> int:
+        """将单轮对话增量切片并写入会话级 RAG 库。"""
+        turn_text = f"用户: {user_message.strip()}\n助手: {assistant_message.strip()}"
+        chunks = self.split_text(turn_text)
+        if not chunks:
+            return 0
+
+        try:
+            parsed_session_id = uuid.UUID(str(session_id))
+        except Exception:
+            logger.warning("Session RAG add aborted: invalid session_id=%s", session_id)
+            return 0
+
+        for idx, chunk_text in enumerate(chunks):
+            try:
+                embedding = await self._get_embedding(chunk_text)
+            except Exception as e:
+                logger.warning("Session RAG embedding failed (turn %s chunk %s): %s", turn_index, idx, e)
+                embedding = None
+
+            db.add(
+                DBSessionRAGChunk(
+                    session_id=parsed_session_id,
+                    turn_index=turn_index,
+                    chunk_index=idx,
+                    content=chunk_text,
+                    embedding=embedding,
+                    metadata_={
+                        "turn_index": turn_index,
+                        "user_message": user_message[:500],
+                        "assistant_message": assistant_message[:500],
+                        **(metadata or {}),
+                    },
+                )
+            )
+
+        await db.flush()
+        logger.info("Session RAG turn indexed | session_id=%s | turn_index=%s | chunks=%s", session_id, turn_index, len(chunks))
+        return len(chunks)
+
+    async def search_session_memory(
+        self,
+        db: AsyncSession,
+        session_id: str,
+        query: str,
+        top_k: int = None,
+    ) -> List[dict]:
+        """检索当前会话历史轮次的向量块。"""
+        try:
+            parsed_session_id = uuid.UUID(str(session_id))
+        except Exception:
+            logger.warning("Session RAG search aborted: invalid session_id=%s", session_id)
+            return []
+
+        k = top_k or settings.SESSION_RAG_TOP_K
+        try:
+            query_embedding = await self._get_embedding(query)
+            results = await db.execute(
+                select(
+                    DBSessionRAGChunk.content,
+                    DBSessionRAGChunk.metadata_,
+                    DBSessionRAGChunk.embedding.cosine_distance(query_embedding).label("distance"),
+                )
+                .where(
+                    DBSessionRAGChunk.session_id == parsed_session_id,
+                    DBSessionRAGChunk.embedding.isnot(None),
+                )
+                .order_by("distance")
+                .limit(k)
+            )
+            return [
+                {
+                    "content": row.content,
+                    "metadata": row.metadata_,
+                    "distance": float(row.distance),
+                }
+                for row in results
+            ]
+        except Exception as e:
+            logger.warning("Session RAG search failed | session_id=%s | error=%s", session_id, e)
+            return []
+
+    async def get_session_augmented_context(
+        self,
+        db: AsyncSession,
+        session_id: str,
+        query: str,
+        top_k: int = None,
+    ) -> str:
+        """将会话级 RAG 检索结果整理成可注入 prompt 的上下文。"""
+        results = await self.search_session_memory(
+            db=db,
+            session_id=session_id,
+            query=query,
+            top_k=top_k,
+        )
+        if not results:
+            return ""
+
+        parts = []
+        for i, item in enumerate(results, 1):
+            turn_index = (item.get("metadata") or {}).get("turn_index")
+            turn_label = f"第{turn_index}轮" if turn_index else "历史轮次"
+            parts.append(f"[会话历史参考{i} | {turn_label}] {item['content']}")
+        return "\n\n".join(parts)
 
     async def get_stats(self, db: AsyncSession) -> dict:
         """获取知识库统计信息"""

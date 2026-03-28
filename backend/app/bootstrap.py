@@ -23,24 +23,45 @@ from app.routers import (
     workspace_router,
 )
 
+try:
+    from rich.logging import RichHandler
+except Exception:  # pragma: no cover
+    RichHandler = None
+
 
 def configure_logging() -> logging.Logger:
     # ---------- 日志目录：按 年/月/日 组织，每次启动新文件 ----------
     now = datetime.now()
-    # BASE_DIR 是 backend/ 目录，BASE_DIR.parent 是项目根目录，这样前后端日志都在一个地方
     log_dir = BASE_DIR.parent / "logs" / now.strftime("%Y") / now.strftime("%m") / now.strftime("%d")
     log_dir.mkdir(parents=True, exist_ok=True)
     log_file = log_dir / f"backend_{now.strftime('%H-%M-%S')}.log"
 
     fmt = "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
+
+    # 文件日志：始终使用标准格式
     file_handler = logging.FileHandler(log_file, encoding="utf-8")
     file_handler.setLevel(logging.INFO)
     file_handler.setFormatter(logging.Formatter(fmt))
 
+    # 控制台日志：优先使用 RichHandler 美化输出
+    handlers: list[logging.Handler] = [file_handler]
+    if RichHandler is not None:
+        handlers.append(
+            RichHandler(
+                rich_tracebacks=True,
+                show_time=True,
+                show_level=True,
+                show_path=False,
+                markup=False,
+            )
+        )
+    else:
+        handlers.append(logging.StreamHandler(sys.stderr))
+
     logging.basicConfig(
         level=logging.INFO,
-        format=fmt,
-        handlers=[logging.StreamHandler(sys.stderr), file_handler],
+        format="%(message)s" if RichHandler is not None else fmt,
+        handlers=handlers,
         force=True,
     )
     logger = logging.getLogger("app")
@@ -76,10 +97,22 @@ async def seed_admin_user() -> None:
 
 @asynccontextmanager
 async def app_lifespan(application: FastAPI):
+    from app.services.redis_service import redis_manager
+    
     await init_db()
     await seed_admin_user()
     await pdf_page_toolset.preload_model()
+    
+    try:
+        await redis_manager.connect()
+        app_logger.info("Redis 连接已建立")
+    except Exception as e:
+        app_logger.warning(f"Redis 连接失败，将使用降级模式: {e}")
+    
     yield
+    
+    await redis_manager.disconnect()
+    app_logger.info("Redis 连接已关闭")
 
 
 async def log_requests(request: Request, call_next):

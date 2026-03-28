@@ -14,22 +14,34 @@ logger = logging.getLogger(__name__)
 
 class MinioService:
     def __init__(self):
-        self.client = Minio(
-            endpoint=settings.MINIO_ENDPOINT,
-            access_key=settings.MINIO_ACCESS_KEY,
-            secret_key=settings.MINIO_SECRET_KEY,
-            secure=settings.MINIO_SECURE,
-        )
+        self.client = None
         self.avatar_bucket = settings.MINIO_BUCKET_AVATAR
         self.files_bucket = settings.MINIO_BUCKET_FILES
         self.knowledge_bucket = settings.MINIO_BUCKET_KNOWLEDGE
-        self._init_buckets()
+        self._available = False
+        self._init_client()
+
+    def _init_client(self):
+        """延迟初始化 MinIO 客户端"""
+        try:
+            self.client = Minio(
+                endpoint=settings.MINIO_ENDPOINT,
+                access_key=settings.MINIO_ACCESS_KEY,
+                secret_key=settings.MINIO_SECRET_KEY,
+                secure=settings.MINIO_SECURE,
+            )
+            self._init_buckets()
+            self._available = True
+        except Exception as e:
+            logger.warning(f"MinIO connection failed, running in degraded mode: {e}")
+            self._available = False
 
     def _init_buckets(self):
         """初始化 MinIO 桶，不存在则创建"""
-        # 头像桶：公共读
+        if not self.client:
+            return
+
         public_buckets = [self.avatar_bucket]
-        # 文件和知识库桶：私有（通过后端代理访问）
         private_buckets = [self.files_bucket, self.knowledge_bucket]
 
         for bucket in public_buckets:
@@ -38,7 +50,6 @@ class MinioService:
                     self.client.make_bucket(bucket)
                     logger.info(f"Created MinIO bucket: {bucket}")
 
-                    # 设置允许公共读取策略
                     import json
                     policy = {
                         "Version": "2012-10-17",
@@ -54,7 +65,7 @@ class MinioService:
                     self.client.set_bucket_policy(bucket, json.dumps(policy))
                     logger.info(f"Set public read policy for bucket: {bucket}")
             except Exception as e:
-                logger.error(f"Error initializing MinIO bucket {bucket}: {e}")
+                logger.warning(f"Could not initialize MinIO bucket {bucket}: {e}")
 
         for bucket in private_buckets:
             try:
@@ -62,12 +73,19 @@ class MinioService:
                     self.client.make_bucket(bucket)
                     logger.info(f"Created MinIO bucket (private): {bucket}")
             except Exception as e:
-                logger.error(f"Error initializing MinIO bucket {bucket}: {e}")
+                logger.warning(f"Could not initialize MinIO bucket {bucket}: {e}")
 
-    # ─── 头像上传 ───────────────────────────────────────────
+    @property
+    def available(self) -> bool:
+        """检查 MinIO 是否可用"""
+        return self._available and self.client is not None
 
     async def upload_avatar(self, user_id: str, file: UploadFile) -> Optional[str]:
         """上传头像并返回文件访问 URL"""
+        if not self.available:
+            logger.warning("MinIO not available, avatar upload skipped")
+            return None
+
         try:
             content = await file.read()
             file_size = len(content)
@@ -90,8 +108,6 @@ class MinioService:
             logger.error(f"Error uploading avatar to MinIO: {e}")
             return None
 
-    # ─── 通用文件上传 ──────────────────────────────────────
-
     def upload_file(
         self,
         bucket: str,
@@ -100,6 +116,9 @@ class MinioService:
         content_type: str = "application/octet-stream",
     ) -> str:
         """上传文件到指定桶，返回 object_name"""
+        if not self.available:
+            raise RuntimeError("MinIO service not available")
+
         try:
             self.client.put_object(
                 bucket_name=bucket,
@@ -114,10 +133,11 @@ class MinioService:
             logger.error(f"Error uploading file to MinIO: {e}")
             raise
 
-    # ─── 通用文件下载 ──────────────────────────────────────
-
     def download_file(self, bucket: str, object_name: str) -> bytes:
         """从 MinIO 下载文件，返回字节内容"""
+        if not self.available:
+            raise RuntimeError("MinIO service not available")
+
         try:
             response = self.client.get_object(bucket, object_name)
             data = response.read()
@@ -128,10 +148,12 @@ class MinioService:
             logger.error(f"Error downloading file from MinIO: {e}")
             raise
 
-    # ─── 通用文件删除 ──────────────────────────────────────
-
     def delete_file(self, bucket: str, object_name: str):
         """从 MinIO 删除文件"""
+        if not self.available:
+            logger.warning("MinIO not available, delete operation skipped")
+            return
+
         try:
             self.client.remove_object(bucket, object_name)
             logger.info(f"Deleted from MinIO: {bucket}/{object_name}")

@@ -43,12 +43,32 @@ class ChatMessage(BaseModel):
     attachments: List[str] = Field(default_factory=list)  # 关联的文件ID列表
 
 
+class ActiveMemoryItem(BaseModel):
+    """用户显式保存的会话级记忆。"""
+    id: str
+    content: str
+    created_at: datetime
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+
+
+class BoundProfileSummary(BaseModel):
+    """会话绑定的身份卡简要信息。"""
+    id: str
+    name: str
+    grade: str = ""
+    subject: str = ""
+    region: str = ""
+    teaching_styles: List[str] = Field(default_factory=list)
+
+
 class ChatSession(BaseModel):
     """对话会话"""
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     title: str = "新课件对话"
     messages: List[ChatMessage] = Field(default_factory=list)
     teaching_intent: Optional["TeachingIntent"] = None
+    active_memories: List[ActiveMemoryItem] = Field(default_factory=list)
+    bound_profile: Optional[BoundProfileSummary] = None
     created_at: datetime = Field(default_factory=datetime.now)
     updated_at: datetime = Field(default_factory=datetime.now)
 
@@ -150,6 +170,7 @@ class ChatRequest(BaseModel):
     session_id: Optional[str] = None
     message: str
     file_ids: List[str] = Field(default_factory=list)
+    selected_profile_id: Optional[str] = None
 
 
 class ChatResponse(BaseModel):
@@ -167,6 +188,8 @@ class ChatResponse(BaseModel):
     generated_files: Dict[str, str] = Field(default_factory=dict)
     tool_summary: str = ""
     tool_sources: List[str] = Field(default_factory=list)
+    active_memories: List[ActiveMemoryItem] = Field(default_factory=list)
+    bound_profile: Optional[BoundProfileSummary] = None
 
 
 class GenerateRequest(BaseModel):
