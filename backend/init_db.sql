@@ -146,6 +146,18 @@ CREATE TABLE IF NOT EXISTS session_rag_chunks (
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- 6.6 跨会话长期 RAG 向量块表 (pgvector)
+CREATE TABLE IF NOT EXISTS long_term_rag_chunks (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid (),
+    user_id UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    source_session_id UUID NOT NULL REFERENCES chat_sessions (id) ON DELETE CASCADE,
+    turn_index INTEGER NOT NULL DEFAULT 0,
+    content TEXT NOT NULL,
+    embedding vector (1024),
+    metadata JSONB,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
 -- 7. 教师身份卡表
 CREATE TABLE IF NOT EXISTS teacher_profiles (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid (),
@@ -201,6 +213,7 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user ON chat_sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_pinned ON chat_sessions(is_pinned, pinned_at DESC, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_chunks_doc_id ON knowledge_chunks(doc_id);
 CREATE INDEX IF NOT EXISTS idx_session_rag_chunks_session_id ON session_rag_chunks(session_id);
+CREATE INDEX IF NOT EXISTS idx_long_term_rag_chunks_user_id ON long_term_rag_chunks(user_id);
 CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
 CREATE INDEX IF NOT EXISTS idx_uploaded_files_user ON uploaded_files(user_id);
 CREATE INDEX IF NOT EXISTS idx_outputed_files_user ON outputed_files(user_id);

@@ -2,6 +2,7 @@
 import logging
 
 from fastapi import APIRouter, HTTPException, Depends
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.entity import ChatRequest, ChatResponse, ChatSessionUpdateRequest
 from app.entity.db import DBUser

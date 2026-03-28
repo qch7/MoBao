@@ -1,13 +1,15 @@
 """RAG 检索增强服务 - 基于 pgvector 的知识库管理与检索"""
 import logging
+import math
 import uuid
+from datetime import datetime, timezone
 from typing import List
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, delete
 
 from app.config import settings
 from app.agents.services.llm_service import llm_service
-from app.entity.db import DBKnowledgeChunk, DBSessionRAGChunk
+from app.entity.db import DBKnowledgeChunk, DBSessionRAGChunk, DBLongTermRAGChunk
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +185,66 @@ class RAGService:
         logger.info("Session RAG turn indexed | session_id=%s | turn_index=%s | chunks=%s", session_id, turn_index, len(chunks))
         return len(chunks)
 
+    async def add_long_term_memory(
+        self,
+        db: AsyncSession,
+        user_id: str,
+        source_session_id: str,
+        turn_index: int,
+        content: str,
+        metadata: dict = None,
+    ) -> bool:
+        """写入跨会话长期 RAG，仅保存提炼后的高价值记忆。"""
+        normalized_content = (content or "").strip()
+        if not normalized_content:
+            return False
+
+        try:
+            parsed_user_id = uuid.UUID(str(user_id))
+            parsed_session_id = uuid.UUID(str(source_session_id))
+        except Exception:
+            logger.warning(
+                "Long-term RAG add aborted: invalid user_id=%s or session_id=%s",
+                user_id,
+                source_session_id,
+            )
+            return False
+
+        try:
+            embedding = await self._get_embedding(normalized_content)
+        except Exception as e:
+            logger.warning("Long-term RAG embedding failed | error=%s", e)
+            embedding = None
+
+        db.add(
+            DBLongTermRAGChunk(
+                user_id=parsed_user_id,
+                source_session_id=parsed_session_id,
+                turn_index=turn_index,
+                content=normalized_content,
+                embedding=embedding,
+                metadata_=metadata or {},
+            )
+        )
+        await db.flush()
+        logger.info(
+            "Long-term RAG memory indexed | user_id=%s | session_id=%s | turn_index=%s",
+            user_id,
+            source_session_id,
+            turn_index,
+        )
+        return True
+
+    @staticmethod
+    def _compute_time_weighted_score(distance: float, created_at: datetime) -> float:
+        distance = max(float(distance), 0.0)
+        similarity = 1.0 / (1.0 + distance)
+        created_at_utc = created_at.astimezone(timezone.utc) if created_at.tzinfo else created_at.replace(tzinfo=timezone.utc)
+        age_days = max((datetime.now(timezone.utc) - created_at_utc).total_seconds() / 86400.0, 0.0)
+        decay_days = max(float(settings.SESSION_RAG_TIME_DECAY_DAYS), 1.0)
+        time_weight = math.exp(-age_days / decay_days)
+        return similarity * time_weight
+
     async def search_session_memory(
         self,
         db: AsyncSession,
@@ -200,10 +262,12 @@ class RAGService:
         k = top_k or settings.SESSION_RAG_TOP_K
         try:
             query_embedding = await self._get_embedding(query)
+            candidate_limit = max(k * max(settings.SESSION_RAG_CANDIDATE_MULTIPLIER, 1), k)
             results = await db.execute(
                 select(
                     DBSessionRAGChunk.content,
                     DBSessionRAGChunk.metadata_,
+                    DBSessionRAGChunk.created_at,
                     DBSessionRAGChunk.embedding.cosine_distance(query_embedding).label("distance"),
                 )
                 .where(
@@ -211,16 +275,20 @@ class RAGService:
                     DBSessionRAGChunk.embedding.isnot(None),
                 )
                 .order_by("distance")
-                .limit(k)
+                .limit(candidate_limit)
             )
-            return [
+            ranked_results = [
                 {
                     "content": row.content,
                     "metadata": row.metadata_,
                     "distance": float(row.distance),
+                    "created_at": row.created_at,
+                    "weighted_score": self._compute_time_weighted_score(row.distance, row.created_at),
                 }
                 for row in results
             ]
+            ranked_results.sort(key=lambda item: item["weighted_score"], reverse=True)
+            return ranked_results[:k]
         except Exception as e:
             logger.warning("Session RAG search failed | session_id=%s | error=%s", session_id, e)
             return []
@@ -247,6 +315,96 @@ class RAGService:
             turn_index = (item.get("metadata") or {}).get("turn_index")
             turn_label = f"第{turn_index}轮" if turn_index else "历史轮次"
             parts.append(f"[会话历史参考{i} | {turn_label}] {item['content']}")
+        return "\n\n".join(parts)
+
+    async def search_cross_session_memory(
+        self,
+        db: AsyncSession,
+        user_id: str,
+        query: str,
+        current_session_id: str | None = None,
+        top_k: int = None,
+    ) -> List[dict]:
+        """检索用户跨会话高价值历史记忆。"""
+        try:
+            parsed_user_id = uuid.UUID(str(user_id))
+        except Exception:
+            logger.warning("Cross-session RAG search aborted: invalid user_id=%s", user_id)
+            return []
+
+        parsed_current_session_id = None
+        if current_session_id:
+            try:
+                parsed_current_session_id = uuid.UUID(str(current_session_id))
+            except Exception:
+                logger.warning("Cross-session RAG search ignored invalid current_session_id=%s", current_session_id)
+
+        k = top_k or settings.CROSS_SESSION_RAG_TOP_K
+        try:
+            query_embedding = await self._get_embedding(query)
+            candidate_limit = max(k * max(settings.SESSION_RAG_CANDIDATE_MULTIPLIER, 1), k)
+            stmt = (
+                select(
+                    DBLongTermRAGChunk.content,
+                    DBLongTermRAGChunk.metadata_,
+                    DBLongTermRAGChunk.created_at,
+                    DBLongTermRAGChunk.turn_index,
+                    DBLongTermRAGChunk.source_session_id,
+                    DBLongTermRAGChunk.embedding.cosine_distance(query_embedding).label("distance"),
+                )
+                .where(
+                    DBLongTermRAGChunk.user_id == parsed_user_id,
+                    DBLongTermRAGChunk.embedding.isnot(None),
+                )
+                .order_by("distance")
+                .limit(candidate_limit)
+            )
+            if parsed_current_session_id:
+                stmt = stmt.where(DBLongTermRAGChunk.source_session_id != parsed_current_session_id)
+
+            results = await db.execute(stmt)
+            ranked_results = [
+                {
+                    "content": row.content,
+                    "metadata": row.metadata_,
+                    "distance": float(row.distance),
+                    "created_at": row.created_at,
+                    "turn_index": row.turn_index,
+                    "source_session_id": str(row.source_session_id),
+                    "weighted_score": self._compute_time_weighted_score(row.distance, row.created_at),
+                }
+                for row in results
+            ]
+            ranked_results.sort(key=lambda item: item["weighted_score"], reverse=True)
+            return ranked_results[:k]
+        except Exception as e:
+            logger.warning("Cross-session RAG search failed | user_id=%s | error=%s", user_id, e)
+            return []
+
+    async def get_cross_session_augmented_context(
+        self,
+        db: AsyncSession,
+        user_id: str,
+        query: str,
+        current_session_id: str | None = None,
+        top_k: int = None,
+    ) -> str:
+        """将跨会话高价值检索结果整理成 prompt 上下文。"""
+        results = await self.search_cross_session_memory(
+            db=db,
+            user_id=user_id,
+            query=query,
+            current_session_id=current_session_id,
+            top_k=top_k,
+        )
+        if not results:
+            return ""
+
+        parts = []
+        for i, item in enumerate(results, 1):
+            turn_index = item.get("turn_index")
+            turn_label = f"源会话第{turn_index}轮" if turn_index else "源会话记忆"
+            parts.append(f"[跨会话记忆{i} | {turn_label}] {item['content']}")
         return "\n\n".join(parts)
 
     async def get_stats(self, db: AsyncSession) -> dict:

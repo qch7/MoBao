@@ -12,6 +12,7 @@ from app.agents.memory.session_manager import SessionManager
 from app.agents.memory.short_term_memory import ShortTermMemory
 from app.agents.memory.summary_memory import SummaryMemory
 from app.agents.memory.active_memory import ActiveMemory
+from app.agents.memory.user_profile_memory import UserProfileMemory
 
 
 class MemoryManager:
@@ -23,6 +24,7 @@ class MemoryManager:
         self.short_term = ShortTermMemory(redis_client)
         self.summary = SummaryMemory(redis_client)
         self.active = ActiveMemory(redis_client)
+        self.user_profile = UserProfileMemory(redis_client)
         self.summary_threshold = settings.SUMMARY_THRESHOLD
 
     async def _refresh_memory_ttls(self, session_id: str) -> None:
@@ -121,6 +123,7 @@ class MemoryManager:
         session_id: str,
         include_summary: bool = True,
         message_limit: Optional[int] = None,
+        user_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         获取完整的记忆上下文
@@ -148,6 +151,7 @@ class MemoryManager:
 
         context["active_memories"] = await self.active.list_memories(session_id)
         context["bound_profile"] = await self.active.get_bound_profile(session_id)
+        context["long_term_profile"] = await self.user_profile.get_profile(user_id) if user_id else {}
         
         if include_summary:
             summaries = await self.summary.get_summaries(session_id)
@@ -160,6 +164,7 @@ class MemoryManager:
         self,
         session_id: str,
         include_summary: bool = True,
+        user_id: Optional[str] = None,
     ) -> List[Dict[str, str]]:
         """
         获取用于 LLM 的消息格式
@@ -174,6 +179,7 @@ class MemoryManager:
         context = await self.get_context(
             session_id=session_id,
             include_summary=include_summary,
+            user_id=user_id,
         )
         
         messages = []
@@ -204,6 +210,13 @@ class MemoryManager:
                     f"{bound_profile.get('name', '')} / {bound_profile.get('grade', '')} / "
                     f"{bound_profile.get('subject', '')}"
                 ),
+            })
+
+        long_term_profile = context.get("long_term_profile") or {}
+        if long_term_profile:
+            messages.append({
+                "role": "system",
+                "content": f"以下是跨会话稳定用户画像：\n{long_term_profile}",
             })
         
         for msg in context.get("messages", []):
@@ -449,3 +462,10 @@ class MemoryManager:
     async def get_bound_profile(self, session_id: str) -> Optional[Dict[str, Any]]:
         await self._refresh_memory_ttls(session_id)
         return await self.active.get_bound_profile(session_id)
+
+    async def get_long_term_profile(self, user_id: str) -> Dict[str, Any]:
+        await self.user_profile.refresh_ttl(user_id)
+        return await self.user_profile.get_profile(user_id)
+
+    async def update_long_term_profile(self, user_id: str, updates: Dict[str, Any]) -> Dict[str, Any]:
+        return await self.user_profile.upsert_profile(user_id, updates)

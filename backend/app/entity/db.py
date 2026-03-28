@@ -222,6 +222,11 @@ class DBChatSession(Base):
         cascade="all, delete-orphan",
         order_by="DBSessionRAGChunk.created_at",
     )
+    long_term_rag_chunks: Mapped[list["DBLongTermRAGChunk"]] = relationship(
+        back_populates="source_session",
+        cascade="all, delete-orphan",
+        order_by="DBLongTermRAGChunk.created_at",
+    )
 
 
 # ─── 2. 对话消息 ───────────────────────────────────────────
@@ -436,6 +441,40 @@ class DBSessionRAGChunk(Base):
 
     __table_args__ = (
         Index("idx_session_rag_chunks_session_id", "session_id"),
+    )
+
+class DBLongTermRAGChunk(Base):
+    __tablename__ = "long_term_rag_chunks"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=_new_uuid
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    source_session_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("chat_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    turn_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding = mapped_column(
+        Vector(settings.EMBEDDING_DIMENSIONS), nullable=True
+    )
+    metadata_: Mapped[dict | None] = mapped_column(
+        "metadata", JSONB, nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow
+    )
+
+    source_session: Mapped["DBChatSession"] = relationship(back_populates="long_term_rag_chunks")
+
+    __table_args__ = (
+        Index("idx_long_term_rag_chunks_user_id", "user_id"),
     )
 
 # ─── 9 RAG 知识库-PDF ──────────────────────────────────────
