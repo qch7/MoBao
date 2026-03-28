@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field
 from app.agents.core.llm_factory import create_agent_llm
 from app.agents.core.prompt_loader import load_prompt_section
 from app.agents.core.state import SystemState
+from app.agents.debug.prompt_debug import render_agent_prompt
+from app.agents.memory.memory_formatter import format_memory_context
 
 logger = logging.getLogger(__name__)
 
@@ -19,12 +21,53 @@ class RouteResponse(BaseModel):
     reasoning: str = Field(description="Why this route is chosen.")
 
 
+async def _repair_supervisor_json(
+    llm,
+    raw_output: str,
+    current_input: str,
+    has_blueprint: bool,
+    intent_complete: bool,
+) -> RouteResponse:
+    parser = PydanticOutputParser(pydantic_object=RouteResponse)
+    repair_prompt = ChatPromptTemplate.from_messages(
+        [
+            ("system", load_prompt_section("supervisor.repair_json")),
+            (
+                "user",
+                "current_input={current_input}\n"
+                "has_blueprint={has_blueprint}\n"
+                "intent_complete={intent_complete}\n"
+                "raw_output={raw_output}",
+            ),
+        ]
+    )
+    repair_chain = repair_prompt | llm | parser
+    repaired = await repair_chain.ainvoke(
+        {
+            "current_input": current_input,
+            "has_blueprint": has_blueprint,
+            "intent_complete": intent_complete,
+            "raw_output": raw_output,
+            "format_instructions": parser.get_format_instructions(),
+        }
+    )
+    logger.info(
+        "Supervisor JSON repaired successfully | raw_preview=%s | repaired_route=%s",
+        raw_output[:200],
+        repaired.next_node,
+    )
+    return repaired
+
+
 async def supervisor_node(state: SystemState) -> dict:
     messages = state.get("messages", [])
     current_input = state.get("current_input", "")
     file_ids = state.get("file_ids", []) or []
     blueprint = state.get("blueprint", {}) or {}
     teacher_intent = state.get("teacher_intent", {}) or {}
+    memory_context = state.get("memory_context")
+    
+    memory_context_str = format_memory_context(memory_context)
 
     if file_ids:
         logger.info(
@@ -60,16 +103,38 @@ async def supervisor_node(state: SystemState) -> dict:
         ]
     )
 
-    chain = prompt | llm | parser
-    result = await chain.ainvoke(
-        {
-            "messages": messages,
-            "current_input": current_input,
-            "has_blueprint": bool(blueprint),
-            "intent_complete": bool(teacher_intent.get("is_complete")),
-            "format_instructions": parser.get_format_instructions(),
-        }
+    has_blueprint = bool(blueprint)
+    intent_complete = bool(teacher_intent.get("is_complete"))
+
+    formatted_messages = prompt.format_messages(
+        messages=messages,
+        current_input=current_input,
+        has_blueprint=has_blueprint,
+        intent_complete=intent_complete,
+        memory_context=memory_context_str,
+        format_instructions=parser.get_format_instructions(),
     )
+    render_agent_prompt("supervisor", formatted_messages)
+
+    raw_response = await llm.ainvoke(formatted_messages)
+    raw_output = raw_response.content if hasattr(raw_response, "content") else str(raw_response)
+    logger.info("Supervisor raw output received | preview=%s", str(raw_output)[:400])
+
+    try:
+        result = parser.parse(raw_output)
+    except Exception as parse_exc:
+        logger.warning(
+            "Supervisor output parsing failed, attempting repair | error=%s | raw_preview=%s",
+            parse_exc,
+            str(raw_output)[:400],
+        )
+        result = await _repair_supervisor_json(
+            llm=llm,
+            raw_output=str(raw_output),
+            current_input=current_input,
+            has_blueprint=has_blueprint,
+            intent_complete=intent_complete,
+        )
 
     route = result.next_node
     stage = {
@@ -81,7 +146,7 @@ async def supervisor_node(state: SystemState) -> dict:
     next_best_action = {
         "interviewer": "继续澄清需求或回答资料相关问题。",
         "architect": "整理教学蓝图与内容结构。",
-        "generate": "开始生成课件产物。",
+        # "generate": "开始生成课件产物。",
         "finish": "等待老师下一步指令。",
     }.get(route, "")
     plan_steps = {

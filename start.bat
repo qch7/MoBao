@@ -26,6 +26,12 @@ echo.
 
 set "PROJECT_ROOT=%~dp0"
 
+REM 日志目录：按 年/月/日 组织，文件名带时间戳
+for /f "delims=" %%d in ('powershell -NoProfile -Command "Get-Date -Format 'yyyy\\MM\\dd'"') do set "LOG_SUB=%%d"
+for /f "delims=" %%t in ('powershell -NoProfile -Command "Get-Date -Format 'HH-mm-ss'"') do set "RUN_TS=%%t"
+set "LOG_DIR=%PROJECT_ROOT%logs\!LOG_SUB!"
+if not exist "!LOG_DIR!" mkdir "!LOG_DIR!"
+
 REM ==================================================
 REM  Step 1: Check Environment
 REM ==================================================
@@ -165,17 +171,29 @@ if exist "%PROJECT_ROOT%backend\venv\Scripts\activate.bat" (
         set "BACKEND_CMD=cd /d %PROJECT_ROOT%backend && echo [Backend] Starting FastAPI... && python -m uvicorn app.main:app --reload --host 0.0.0.0 --port 8000"
     )
 )
+REM --- 后端：直接启动（Python logging 已写入文件） ---
 start "MoBao-Backend" cmd /k "!BACKEND_CMD!"
 
 REM Wait for backend
 echo Waiting for backend to start (3s)...
 timeout /t 3 /nobreak >nul
 
-REM Start frontend (new window)
-start "MoBao-Frontend" cmd /k "cd /d %PROJECT_ROOT%frontend && echo [Frontend] Starting Vite dev server... && npm run dev"
+REM --- 前端：生成启动脚本（Tee-Object 同时显示终端 + 写文件） ---
+set "FRONTEND_RUNNER=%PROJECT_ROOT%_run_frontend.bat"
+(
+    echo @echo off
+    echo cd /d %PROJECT_ROOT%frontend
+    echo echo [Frontend] Starting Vite dev server...
+    REM 使用 Node.js 处理数据流以完美兼容所有字符编码，替代 PowerShell Tee
+    set "LOG_PATH=!LOG_DIR!\frontend_!RUN_TS!.log"
+    set "LOG_PATH=!LOG_PATH:\=\\!"
+    echo npm run dev 2^>^&1 ^| node -e "const fs=require('fs'); process.stdin.pipe(fs.createWriteStream('!LOG_PATH!', {flags:'a'})); process.stdin.pipe(process.stdout);"
+) > "!FRONTEND_RUNNER!"
+start "MoBao-Frontend" cmd /k "!FRONTEND_RUNNER!"
 
 echo.
 echo [OK] All services started in new windows!
 echo     Close those windows to stop the services.
+echo     Log dir: !LOG_DIR!
 echo.
 pause

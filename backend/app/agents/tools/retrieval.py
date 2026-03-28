@@ -3,6 +3,7 @@ import logging
 import uuid
 from typing import Iterable
 
+import httpx
 from langchain_community.utilities import SerpAPIWrapper
 from sqlalchemy import select
 
@@ -14,6 +15,13 @@ logger = logging.getLogger(__name__)
 
 
 class AgentRetrievalToolset:
+    def _web_search_provider(self) -> str:
+        if settings.TAVILY_API_KEY:
+            return "tavily"
+        if settings.SERPAPI_API_KEY:
+            return "serpapi"
+        return "serpapi"
+
     def _score_file_match(self, file: DBUploadedFile, query: str) -> int:
         if not query:
             return 1
@@ -107,12 +115,9 @@ class AgentRetrievalToolset:
         )
         return output
 
-    async def web_search(self, query: str) -> str:
-        logger.info("Agent retrieval started | tool=web_search | query=%s", query)
+    async def _web_search_serpapi(self, query: str) -> str:
         if not settings.SERPAPI_API_KEY:
-            logger.warning(
-                "Agent retrieval skipped | tool=web_search | reason=missing_serpapi_key"
-            )
+            logger.warning("Agent retrieval skipped | tool=web_search | provider=serpapi | reason=missing_key")
             return "未配置 SERPAPI_API_KEY，暂时无法进行网页搜索。"
         try:
             search = SerpAPIWrapper(
@@ -120,16 +125,67 @@ class AgentRetrievalToolset:
                 params={"hl": "zh-cn", "gl": "cn"},
             )
             result = await asyncio.to_thread(search.run, query)
-            final_result = result or "网页搜索未返回有效结果。"
-            logger.info(
-                "Agent retrieval finished | tool=web_search | result_length=%s | result_preview=%s",
-                len(final_result),
-                final_result[:200],
-            )
-            return final_result
+            return result or "网页搜索未返回有效结果。"
         except Exception as exc:
-            logger.warning("Web search failed: %s", exc)
+            logger.warning("Web search failed | provider=serpapi | error=%s", exc)
             return f"网页搜索失败：{exc}"
+
+    async def _web_search_tavily(self, query: str) -> str:
+        if not settings.TAVILY_API_KEY:
+            logger.warning("Agent retrieval skipped | tool=web_search | provider=tavily | reason=missing_key")
+            return "未配置 TAVILY_API_KEY，暂时无法进行网页搜索。"
+
+        payload = {
+            "api_key": settings.TAVILY_API_KEY,
+            "query": query,
+            "search_depth": settings.TAVILY_SEARCH_DEPTH,
+            "max_results": settings.TAVILY_MAX_RESULTS,
+            "include_answer": True,
+            "include_raw_content": False,
+        }
+        try:
+            async with httpx.AsyncClient(timeout=30.0) as client:
+                response = await client.post("https://api.tavily.com/search", json=payload)
+                response.raise_for_status()
+                data = response.json()
+        except Exception as exc:
+            logger.warning("Web search failed | provider=tavily | error=%s", exc)
+            return f"网页搜索失败：{exc}"
+
+        answer = str(data.get("answer", "")).strip()
+        results = data.get("results") or []
+        lines: list[str] = []
+        if answer:
+            lines.append(f"概览：{answer}")
+        for index, item in enumerate(results[: settings.TAVILY_MAX_RESULTS], 1):
+            title = str(item.get("title", "")).strip()
+            content = str(item.get("content", "")).strip()
+            url = str(item.get("url", "")).strip()
+            snippet = content[:280] + ("..." if len(content) > 280 else "")
+            lines.append(f"[结果{index}] {title}\n{snippet}\n来源：{url}")
+
+        return "\n\n".join(lines) if lines else "网页搜索未返回有效结果。"
+
+    async def web_search(self, query: str) -> str:
+        provider = self._web_search_provider()
+        logger.info(
+            "Agent retrieval started | tool=web_search | provider=%s | query=%s",
+            provider,
+            query,
+        )
+
+        if provider == "tavily":
+            final_result = await self._web_search_tavily(query)
+        else:
+            final_result = await self._web_search_serpapi(query)
+
+        logger.info(
+            "Agent retrieval finished | tool=web_search | provider=%s | result_length=%s | result_preview=%s",
+            provider,
+            len(final_result),
+            final_result[:200],
+        )
+        return final_result
 
 
 agent_retrieval_toolset = AgentRetrievalToolset()

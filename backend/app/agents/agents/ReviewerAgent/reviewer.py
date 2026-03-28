@@ -24,6 +24,7 @@ async def review_js_code(
     js_code: str,
     intent_dict: dict,
     blueprint: dict,
+    js_filename: str = "",
     llm_configs: dict | None = None,
 ) -> ReviewResult:
     """审查 Codex 生成的 JS 代码，返回 ReviewResult。
@@ -52,6 +53,7 @@ async def review_js_code(
             "blueprint_json": json.dumps(blueprint, ensure_ascii=False),
             "intent_json": json.dumps(intent_dict, ensure_ascii=False),
             "js_code": js_code,
+            "js_filename": js_filename,
             "format_instructions": parser.get_format_instructions(),
         })
         logger.info(
