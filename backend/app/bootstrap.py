@@ -21,7 +21,7 @@ from app.routers import (
     knowledge_router,
     profile_router,
     workspace_router,
-    tts_router
+    TTS_router
 )
 
 try:
@@ -153,7 +153,7 @@ def register_routes(app: FastAPI) -> None:
     app.include_router(courseware_router.router)
     app.include_router(knowledge_router.router)
     app.include_router(workspace_router.router)
-    app.include_router(tts_router.router)
+    app.include_router(TTS_router.router)
 
 def register_static_mounts(app: FastAPI) -> None:
     app.mount("/outputs", StaticFiles(directory=settings.OUTPUT_DIR), name="outputs")
