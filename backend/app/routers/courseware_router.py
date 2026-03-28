@@ -127,7 +127,9 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
                     session_id=str(session.id), 
                     reference_summary=reference_summary, 
                     rag_context=rag_context,
-                    blueprint=session.blueprint
+                    blueprint=session.blueprint,
+                    enable_web_search=request.enable_web_search,
+                    enable_ai_image=request.enable_ai_image,
                 )
             except Exception as codex_err:
                 logger.warning(f"Codex PPT 生成失败，回退到 python-pptx: {codex_err}")

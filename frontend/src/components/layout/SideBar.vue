@@ -15,7 +15,7 @@
         v-for="item in navItems"
         :key="item.path"
         class="nav-item"
-        :class="{ active: activePath === item.path }"
+        :class="{ active: isActive(item.path) }"
         @click="forceNavigate(item.path)"
       >
         <span class="nav-icon seal-mini">{{ item.icon }}</span>
@@ -35,8 +35,9 @@
 </template>
 
 <script setup>
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { computed } from 'vue'
+import { chatApi } from '../../api'
 
 defineProps({
   user: {
@@ -48,18 +49,45 @@ defineProps({
 defineEmits(['logout'])
 
 const route = useRoute()
+const router = useRouter()
+
+// 当前激活路径（支持 /generate 前缀匹配）
 const activePath = computed(() => route.path)
+const isActive = (itemPath) => {
+  if (itemPath === '/generate') {
+    return route.path.startsWith('/generate')
+  }
+  return route.path.startsWith(itemPath)
+}
 
 // 导航项配置
 const navItems = [
   { path: '/lobby', label: '工作台', icon: '首' },
   { path: '/chat', label: '墨宝对话', icon: '话' },
+  { path: '/generate', label: '课件工坊', icon: '造' },
   { path: '/knowledge', label: '藏书阁', icon: '阁' },
   { path: '/profile', label: '个人中心', icon: '我' },
 ]
 
-// 强制刷新跳转
-const forceNavigate = (path) => {
+// 导航跳转（课件工坊使用最近会话）
+const forceNavigate = async (path) => {
+  if (path === '/generate') {
+    // 如果已经在 /generate 页面，不跳转
+    if (route.path.startsWith('/generate')) return
+    try {
+      const res = await chatApi.getSessions()
+      const sessions = res.data || []
+      if (sessions.length > 0) {
+        const latestId = sessions[0].id
+        window.location.href = `/generate/${latestId}`
+      } else {
+        window.location.href = '/chat'
+      }
+    } catch {
+      window.location.href = '/chat'
+    }
+    return
+  }
   window.location.href = path
 }
 </script>

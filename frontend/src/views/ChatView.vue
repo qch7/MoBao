@@ -321,16 +321,14 @@
             <el-button
               type="success"
               :disabled="!currentSessionId"
-              :loading="loading.courseware"
               @click="handleGenerateCourseware"
             >
-              生成课件
+              前往生成
             </el-button>
           </div>
         </aside>
       </section>
     </section>
-  </div>
   <!-- Live2D 数字人组件 -->
     <Live2DCharacter
       ref="live2dRef"
@@ -348,6 +346,7 @@
       greeting="你好呀~ 有什么可以帮你的吗？"
       @ready="onCharacterReady"
     />
+  </div>
 </template>
 
 <script setup>
@@ -832,25 +831,9 @@ const handleSend = async () => {
   }
 }
 
-const handleGenerateCourseware = async () => {
+const handleGenerateCourseware = () => {
   if (!currentSessionId.value) return
-  loading.value.courseware = true
-  try {
-    const res = await coursewareApi.generate({
-      session_id: currentSessionId.value,
-    })
-    const id = res.data?.id
-    if (id) {
-      ElMessage.success('课件生成任务已创建')
-      router.push({ name: 'Preview', params: { coursewareId: id } })
-    } else {
-      ElMessage.warning('课件生成接口未返回课件ID')
-    }
-  } catch (e) {
-    ElMessage.error('课件生成失败，请检查后端服务')
-  } finally {
-    loading.value.courseware = false
-  }
+  window.location.href = `/generate/${currentSessionId.value}`
 }
 
 onMounted(() => {

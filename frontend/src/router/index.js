@@ -32,6 +32,11 @@ const routes = [
         component: () => import('../views/PreviewView.vue'),
     },
     {
+        path: '/generate/:sessionId',
+        name: 'Generate',
+        component: () => import('../views/GenerateView.vue'),
+    },
+    {
         path: '/knowledge',
         name: 'Knowledge',
         component: () => import('../views/KnowledgeView.vue'),
