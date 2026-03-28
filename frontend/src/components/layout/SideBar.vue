@@ -11,22 +11,16 @@
     </div>
 
     <nav class="sidebar-nav">
-      <router-link to="/lobby" class="nav-item" active-class="active">
-        <span class="nav-icon seal-mini">首</span>
-        <span class="nav-label">工作台</span>
-      </router-link>
-      <router-link to="/chat" class="nav-item" active-class="active">
-        <span class="nav-icon seal-mini">话</span>
-        <span class="nav-label">墨宝对话</span>
-      </router-link>
-      <router-link to="/knowledge" class="nav-item" active-class="active">
-        <span class="nav-icon seal-mini">阁</span>
-        <span class="nav-label">藏书阁</span>
-      </router-link>
-      <router-link to="/profile" class="nav-item" active-class="active">
-        <span class="nav-icon seal-mini">我</span>
-        <span class="nav-label">个人中心</span>
-      </router-link>
+      <div
+        v-for="item in navItems"
+        :key="item.path"
+        class="nav-item"
+        :class="{ active: activePath === item.path }"
+        @click="forceNavigate(item.path)"
+      >
+        <span class="nav-icon seal-mini">{{ item.icon }}</span>
+        <span class="nav-label">{{ item.label }}</span>
+      </div>
     </nav>
 
     <div class="sidebar-footer">
@@ -41,6 +35,9 @@
 </template>
 
 <script setup>
+import { useRoute } from 'vue-router'
+import { computed } from 'vue'
+
 defineProps({
   user: {
     type: Object,
@@ -49,6 +46,22 @@ defineProps({
 })
 
 defineEmits(['logout'])
+
+const route = useRoute()
+const activePath = computed(() => route.path)
+
+// 导航项配置
+const navItems = [
+  { path: '/lobby', label: '工作台', icon: '首' },
+  { path: '/chat', label: '墨宝对话', icon: '话' },
+  { path: '/knowledge', label: '藏书阁', icon: '阁' },
+  { path: '/profile', label: '个人中心', icon: '我' },
+]
+
+// 强制刷新跳转
+const forceNavigate = (path) => {
+  window.location.href = path
+}
 </script>
 
 <style scoped>

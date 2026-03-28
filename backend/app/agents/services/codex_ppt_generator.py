@@ -27,7 +27,7 @@ class CodexPptGeneratorService:
         self._workspace_output_root = self._workspace / "output"
         self._timeout = settings.CODEX_TIMEOUT
         self._sandbox = settings.CODEX_SANDBOX
-
+        self._model = settings.CODEX_MODEL
     async def generate(
         self,
         intent: TeachingIntent,
@@ -190,6 +190,7 @@ class CodexPptGeneratorService:
                 str(codex_js_path),
                 "exec",
                 "--skip-git-repo-check",
+                "--model", self._model,
                 "--cd",
                 str(workdir),
                 "--sandbox",
