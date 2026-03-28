@@ -1,31 +1,41 @@
-# PPT 生成指引
+# PPT Generation Guide
 
-你在这个工作目录中，需要使用 `pptxgenjs` 库生成教学用 PPT 文件。
+You are working inside the `backend/pptxgenjs` runtime used to generate teaching PPT files with `pptxgenjs`.
 
-## 可用依赖
+## Available dependencies
 
-- `pptxgenjs`：用于生成 PPTX 文件的 Node.js 库
-- `./pptxgenjs_helpers/`：一套辅助模块，提供布局检测、图片尺寸、SVG 转换等功能
+- `pptxgenjs`: Node.js library for generating `.pptx` files
+- `pptxgenjs_helpers/`: helper modules for layout checks, SVG conversion, image sizing, and similar utilities
 
-## 生成规则
+## Working directory expectations
 
-1. 生成一个 **单独的 `.js` 文件**，运行后直接在当前目录产出 `.pptx` 文件
-2. 文件名使用小写英文 + 下划线，如 `lesson_output.js`
-3. 使用 `pptx.writeFile({ fileName: "输出文件名.pptx" })` 保存文件
-4. 幻灯片尺寸使用宽屏 `LAYOUT_WIDE`（13.333 x 7.5 英寸）
-5. 语言设置为 `zh-CN`
+- The active working directory may be `output/<session-id>/` instead of the runtime root.
+- Create the target `.js` file in the current working directory only.
+- Save the generated `.pptx`, `.png`, and `.txt` artifacts in the current working directory only.
+- When importing helpers from a nested `output/<session-id>/` directory, use relative paths like `../../pptxgenjs_helpers/...`.
 
-## helpers 使用示例
+## Generation rules
+
+1. Generate one standalone `.js` file that can be executed directly with Node.js.
+2. Save the PPT with `pptx.writeFile({ fileName: "output-file.pptx" })`.
+3. Use `LAYOUT_WIDE` for slide size.
+4. Keep the output compatible with Chinese content and use `Microsoft YaHei` where appropriate.
+5. Do not create extra directories or write files outside the current working directory.
+
+## Helper example
 
 ```javascript
 const PptxGenJS = require("pptxgenjs");
-const { imageSizingContain } = require("./pptxgenjs_helpers/image");
-const { svgToDataUri } = require("./pptxgenjs_helpers/svg");
+const { imageSizingContain } = require("../../pptxgenjs_helpers/image");
+const { svgToDataUri } = require("../../pptxgenjs_helpers/svg");
 const {
   warnIfSlideHasOverlaps,
   warnIfSlideElementsOutOfBounds,
-} = require("./pptxgenjs_helpers/layout");
+} = require("../../pptxgenjs_helpers/layout");
 ```
 
-## 禁止
-- 不要修改 `pptxgenjs_helpers/` 目录中的代码
+## Do not
+
+- Do not modify files inside `pptxgenjs_helpers/`
+- Do not write to absolute Windows paths
+- Do not create temp directories outside the current working directory
