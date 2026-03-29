@@ -27,11 +27,6 @@ const routes = [
         component: () => import('../views/ChatView.vue'),
     },
     {
-        path: '/preview/:coursewareId',
-        name: 'Preview',
-        component: () => import('../views/PreviewView.vue'),
-    },
-    {
         path: '/generate/:sessionId',
         name: 'Generate',
         component: () => import('../views/GenerateView.vue'),
