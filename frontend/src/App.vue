@@ -16,17 +16,13 @@
       </router-view>
     </main>
 
-    <!-- 左下角用户信息
-    <UserCorner v-if="!isLoginPage" :user="authStore.user" /> -->
   </div>
 </template>
-
 <script setup>
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from './stores/auth'
 import SideBar from './components/layout/SideBar.vue'
-import UserCorner from './components/layout/UserCorner.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -38,6 +34,8 @@ const handleLogout = () => {
   authStore.logout()
   router.push({ name: 'Login' })
 }
+
+
 </script>
 
 <style scoped>
@@ -47,7 +45,6 @@ const handleLogout = () => {
   overflow: hidden;
 }
 
-/* ── 主内容区 ── */
 .main-content {
   flex: 1;
   overflow-y: auto;

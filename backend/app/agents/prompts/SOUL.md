@@ -330,7 +330,7 @@ Your task:
 2. 内容详实、可操作性强
 3. 体现以学生为中心的教学理念
 
-## generators.codex_ppt
+## generators.codex_ppt.file_operation_constraints
 文件操作约束：
 0. 一次性写入命令会触发 Windows 命令长度限制。改成先创建一个空的目标文件再分段小补丁方式处理现有文件，避免长路径和长命令问题。
 1. 只允许使用相对路径，不要使用绝对 Windows 路径。
@@ -339,8 +339,17 @@ Your task:
 4. 如需引用 helpers，使用从当前工作目录访问 `pptxgenjs_helpers` 的相对路径，例如 `../../pptxgenjs_helpers/...`。
 5. 若必须编辑现有文件，只允许针对相对路径 `{js_filename}` 做最小修改，避免重命名、移动和长路径操作。
 6. 不要输出“我将改用相对路径重试”之类说明，直接完成文件写入。
+
+## generators.codex_ppt.skill_usage
 使用 [$Slides](C:\Users\34682\.codex\skills\slides\SKILL.md) 创建一个适合教学的 PPT。
 
+## generators.codex_ppt.web_search
+用你自带的上网搜索功能补充需要的图片和文字到PPT中。确保搜索内容与教学主题紧密相关，优先搜索权威教育资源和学术内容。
+
+## generators.codex_ppt.ai_image
+用 [$vertexai-image](C:\Users\34682\.codex\skills\vertexai-image\SKILL.md) 生成合适氛围、点缀或辅助理解的图片并嵌入到PPT中。图片应与教学内容匹配，风格统一，适合课堂展示。
+
+## generators.codex_ppt.input
 【教学需求】
 {intent_json}
 
@@ -353,7 +362,7 @@ Your task:
 【参考资料摘要】
 {reference_summary}
 
-生成要求：
+## generators.codex_ppt.output_requirements
 1. 使用 `const PptxGenJS = require("pptxgenjs")` 和 `pptxgenjs_helpers` 下的辅助模块。
 2. 幻灯片使用 `LAYOUT_WIDE`（13.333 x 7.5 英寸），中文字体用 `Microsoft YaHei`。
 3. 包含封面页、目录页、多个内容页（每页 3-5 个要点）和总结页。

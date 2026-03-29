@@ -199,6 +199,9 @@ class GenerateRequest(BaseModel):
     generate_word: bool = True
     generate_game: bool = False
     game_type: str = "quiz"              # quiz, matching, sorting
+    mode: str = "fast"                   # fast, deep_research
+    enable_web_search: bool = False
+    enable_ai_image: bool = False
 
 
 class ModifyRequest(BaseModel):

@@ -1,0 +1,942 @@
+<template>
+  <div class="generate-page">
+    <section class="layout">
+      <div class="panel glass-card">
+        <div class="header">
+          <div>
+            <h2>课件生成工作台</h2>
+            <p class="sub">配置生成参数，并在右侧直接查看实时预览。</p>
+          </div>
+          <button class="ghost-btn" @click="goBack">返回对话</button>
+        </div>
+
+        <div class="section">
+          <h3>教学意图</h3>
+          <div v-if="intentTags.length" class="tags">
+            <span v-for="tag in intentTags" :key="tag.label" class="tag">
+              {{ tag.label }}：{{ tag.value }}
+            </span>
+          </div>
+          <p v-else class="hint">当前没有读取到完整教学意图，可以返回对话继续补充。</p>
+        </div>
+
+        <div class="section">
+          <h3>生成模式</h3>
+          <div class="card-grid">
+            <button class="choice" :class="{ active: mode === 'fast' }" @click="selectMode('fast')">
+              快速模式
+            </button>
+            <button
+              class="choice"
+              :class="{ active: mode === 'deep_research' }"
+              @click="selectMode('deep_research')"
+            >
+              深度调研
+            </button>
+          </div>
+          <div v-if="mode === 'deep_research'" class="stack">
+            <label class="toggle"><span>联网搜索</span><el-switch v-model="enableWebSearch" /></label>
+            <label class="toggle"><span>AI 图片生成</span><el-switch v-model="enableAiImage" /></label>
+          </div>
+        </div>
+
+        <div class="section">
+          <h3>生成内容</h3>
+          <div class="checks">
+            <label><el-checkbox v-model="generatePpt" /> PPT 幻灯片</label>
+            <label><el-checkbox v-model="generateWord" /> Word 教案</label>
+            <label><el-checkbox v-model="generateGame" /> 互动小游戏</label>
+          </div>
+          <div v-if="generateGame" class="stack">
+            <span class="small-label">游戏类型</span>
+            <el-select v-model="gameType" size="small" style="width: 180px">
+              <el-option label="选择题" value="quiz" />
+              <el-option label="连线配对" value="matching" />
+              <el-option label="排序游戏" value="sorting" />
+              <el-option label="填空游戏" value="fillblank" />
+            </el-select>
+          </div>
+        </div>
+
+        <div class="section">
+          <button class="primary-btn" :disabled="!canGenerate" @click="startGenerate">
+            {{ generating ? '正在生成...' : '开始生成' }}
+          </button>
+          <p v-if="!currentSessionId" class="hint">当前没有可用会话，无法发起生成。</p>
+          <p v-else-if="generating" class="hint">课件生成后会自动加载 PPT、Word 和小游戏预览。</p>
+        </div>
+
+        <div v-if="courseware.id" class="section">
+          <h3>导出与操作</h3>
+          <div class="stack">
+            <button v-if="courseware.ppt_path" class="ghost-btn wide" @click="download('ppt')">下载 PPT</button>
+            <button v-if="courseware.word_path" class="ghost-btn wide" @click="download('word')">下载 Word</button>
+            <button v-if="courseware.game_path" class="ghost-btn wide" @click="download('game')">下载小游戏</button>
+          </div>
+          <div class="action-row">
+            <button class="ghost-btn wide" :disabled="generating" @click="startGenerate">重新生成</button>
+            <button class="ghost-btn wide" @click="goBack">返回对话</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel glass-card preview-panel">
+        <div class="header">
+          <div>
+            <h2>实时预览</h2>
+            <p class="sub">{{ statusText }}</p>
+          </div>
+        </div>
+
+        <div v-if="hydratingCourseware || (generating && !courseware.id)" class="state">
+          正在加载课件预览...
+        </div>
+        <div v-else-if="!courseware.id" class="state">
+          生成完成后，预览会直接显示在这里。
+        </div>
+        <template v-else>
+          <div class="tags">
+            <span v-if="courseware.topic" class="tag">主题：{{ courseware.topic }}</span>
+            <span v-if="courseware.subject" class="tag">学科：{{ courseware.subject }}</span>
+            <span v-if="courseware.grade_level" class="tag">学段：{{ courseware.grade_level }}</span>
+          </div>
+
+          <el-tabs v-model="activeTab" class="tabs">
+            <el-tab-pane v-if="courseware.ppt_path" label="PPT 预览" name="ppt">
+              <div class="preview-shell">
+                <div v-if="previewLoading.ppt" class="state">PPT 正在加载...</div>
+                <div v-else-if="pptData" class="office-wrap">
+                  <VueOfficePptx :src="pptData" class="office-view" @rendered="onPptRendered" @error="onPptError" />
+                </div>
+                <div v-else class="fallback">
+                  <p>{{ previewError.ppt || 'PPT 在线预览不可用，已回退到结构摘要。' }}</p>
+                  <div v-if="pptOutlineSlides.length" class="outline-list">
+                    <div v-for="(slide, index) in pptOutlineSlides" :key="index" class="outline-item">
+                      <strong>{{ slide.title || `第 ${index + 1} 页` }}</strong>
+                      <p>{{ slide.notes || formatSlideContent(slide.content) }}</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </el-tab-pane>
+
+            <el-tab-pane v-if="courseware.word_path" label="Word 预览" name="word">
+              <div class="preview-shell">
+                <div v-if="previewLoading.word" class="state">Word 正在加载...</div>
+                <div v-else-if="wordData" class="office-wrap">
+                  <VueOfficeDocx :src="wordData" class="office-view" @rendered="onWordRendered" @error="onWordError" />
+                </div>
+                <div v-else class="fallback">
+                  <p>{{ previewError.word || 'Word 在线预览不可用，已回退到摘要。' }}</p>
+                  <pre class="plain-text">{{ lessonPlanFallbackText }}</pre>
+                </div>
+              </div>
+            </el-tab-pane>
+
+            <el-tab-pane v-if="courseware.game_path" label="小游戏预览" name="game">
+              <div class="preview-shell">
+                <div v-if="previewLoading.game" class="state">小游戏正在加载...</div>
+                <div v-else-if="gameHtml" class="game-wrap">
+                  <iframe
+                    class="game-frame"
+                    :srcdoc="gameHtml"
+                    title="小游戏预览"
+                    sandbox="allow-scripts allow-same-origin"
+                  ></iframe>
+                  <button class="ghost-btn" @click="download('game')">在新窗口打开</button>
+                </div>
+                <div v-else class="fallback">
+                  <p>{{ previewError.game || '小游戏预览不可用，可以直接下载查看。' }}</p>
+                </div>
+              </div>
+            </el-tab-pane>
+          </el-tabs>
+        </template>
+      </div>
+    </section>
+  </div>
+</template>
+
+<script setup>
+import { computed, onUnmounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import VueOfficeDocx from '@vue-office/docx'
+import '@vue-office/docx/lib/index.css'
+import VueOfficePptx from '@vue-office/pptx'
+import { chatApi, coursewareApi } from '../api'
+
+const route = useRoute()
+const router = useRouter()
+
+const mode = ref('fast')
+const enableWebSearch = ref(false)
+const enableAiImage = ref(false)
+const generatePpt = ref(true)
+const generateWord = ref(true)
+const generateGame = ref(false)
+const gameType = ref('quiz')
+const generating = ref(false)
+const hydratingCourseware = ref(false)
+
+const intentData = ref(null)
+const courseware = ref({})
+const activeTab = ref('ppt')
+const resolvedSessionId = ref('')
+
+const pptData = ref(null)
+const wordData = ref(null)
+const gameHtml = ref('')
+
+const previewLoading = ref({ ppt: false, word: false, game: false })
+const previewError = ref({ ppt: '', word: '', game: '' })
+
+const routeCoursewareId = computed(() => {
+  const queryId = typeof route.query.coursewareId === 'string' ? route.query.coursewareId : ''
+  const paramId = typeof route.params.coursewareId === 'string' ? route.params.coursewareId : ''
+  return queryId || paramId
+})
+
+const currentSessionId = computed(() => {
+  const routeSessionId = typeof route.params.sessionId === 'string' ? route.params.sessionId : ''
+  return routeSessionId || resolvedSessionId.value || courseware.value.session_id || ''
+})
+
+const canGenerate = computed(() => {
+  return Boolean(currentSessionId.value) && !generating.value && (generatePpt.value || generateWord.value || generateGame.value)
+})
+
+const statusText = computed(() => {
+  if (!courseware.value.id) return '等待生成'
+  if (previewLoading.value.ppt || previewLoading.value.word || previewLoading.value.game) return '预览加载中'
+  return '预览已就绪'
+})
+
+const intentTags = computed(() => {
+  if (!intentData.value) return []
+  const tags = []
+  if (intentData.value.subject) tags.push({ label: '学科', value: intentData.value.subject })
+  if (intentData.value.topic) tags.push({ label: '主题', value: intentData.value.topic })
+  if (intentData.value.grade_level) tags.push({ label: '学段', value: intentData.value.grade_level })
+  if (intentData.value.duration) tags.push({ label: '时长', value: intentData.value.duration })
+  return tags
+})
+
+const pptOutlineSlides = computed(() => courseware.value?.ppt_outline?.slides || [])
+
+const lessonPlanFallbackText = computed(() => {
+  const plan = courseware.value?.lesson_plan
+  if (!plan) return '当前没有可展示的教案摘要信息。'
+  const lines = []
+  if (plan.title) lines.push(`标题：${plan.title}`)
+  if (plan.subject) lines.push(`学科：${plan.subject}`)
+  if (plan.grade_level) lines.push(`学段：${plan.grade_level}`)
+  if (plan.duration) lines.push(`课时：${plan.duration}`)
+  if (plan.teaching_goals?.length) lines.push(`教学目标：${plan.teaching_goals.join('；')}`)
+  if (plan.teaching_focus) lines.push(`教学重点：${plan.teaching_focus}`)
+  if (plan.teaching_difficulty) lines.push(`教学难点：${plan.teaching_difficulty}`)
+  if (plan.homework?.length) lines.push(`课后作业：${plan.homework.join('；')}`)
+  return lines.join('\n\n') || '当前没有可展示的教案摘要信息。'
+})
+
+const selectMode = (selectedMode) => {
+  mode.value = selectedMode
+  if (selectedMode === 'fast') {
+    enableWebSearch.value = false
+    enableAiImage.value = false
+  } else {
+    enableWebSearch.value = true
+  }
+}
+
+const resetPreviewFlags = () => {
+  previewLoading.value = { ppt: false, word: false, game: false }
+  previewError.value = { ppt: '', word: '', game: '' }
+  gameHtml.value = ''
+}
+
+const revokePreviewUrls = () => {
+  pptData.value = null
+  wordData.value = null
+}
+
+const onPptRendered = () => console.log('PPT 渲染成功')
+const onPptError = (e) => {
+  console.error('PPT 渲染失败', e)
+  previewError.value.ppt = '渲染时发生错误，可能是该幻灯片包含不支持的格式结构。'
+  pptData.value = null
+}
+
+const onWordRendered = () => console.log('Word 渲染成功')
+const onWordError = (e) => {
+  console.error('Word 渲染失败', e)
+  previewError.value.word = '渲染时发生错误。'
+  wordData.value = null
+}
+
+const clearGeneratedResult = () => {
+  courseware.value = {}
+  activeTab.value = 'ppt'
+  resetPreviewFlags()
+  revokePreviewUrls()
+}
+
+const chooseFirstTab = (detail) => {
+  if (detail.ppt_path) activeTab.value = 'ppt'
+  else if (detail.word_path) activeTab.value = 'word'
+  else if (detail.game_path) activeTab.value = 'game'
+}
+
+const formatSlideContent = (content) => {
+  if (!Array.isArray(content) || content.length === 0) return '暂无内容摘要。'
+  return content.join('；')
+}
+
+const fetchIntent = async (sessionId) => {
+  if (!sessionId) {
+    intentData.value = null
+    return
+  }
+  try {
+    const response = await chatApi.getIntent(sessionId)
+    intentData.value = response.data || null
+  } catch (error) {
+    console.warn('fetchIntent failed', error)
+    intentData.value = null
+  }
+}
+
+const loadPptPreview = async (coursewareId) => {
+  previewLoading.value.ppt = true
+  previewError.value.ppt = ''
+  try {
+    const response = await coursewareApi.previewPptBlob(coursewareId)
+    pptData.value = response.data
+  } catch (error) {
+    console.error('loadPptPreview failed', error)
+    previewError.value.ppt = 'PPT 文件已生成，但加载失败。'
+  } finally {
+    previewLoading.value.ppt = false
+  }
+}
+
+const loadWordPreview = async (coursewareId) => {
+  previewLoading.value.word = true
+  previewError.value.word = ''
+  try {
+    const response = await coursewareApi.previewWordBlob(coursewareId)
+    wordData.value = response.data
+  } catch (error) {
+    console.error('loadWordPreview failed', error)
+    previewError.value.word = 'Word 文件已生成，但加载失败。'
+  } finally {
+    previewLoading.value.word = false
+  }
+}
+
+const loadGamePreview = async (coursewareId) => {
+  previewLoading.value.game = true
+  previewError.value.game = ''
+  try {
+    const response = await coursewareApi.previewGame(coursewareId)
+    gameHtml.value = response.data?.html || ''
+    if (!gameHtml.value) previewError.value.game = '没有获取到可嵌入的游戏 HTML。'
+  } catch (error) {
+    console.error('loadGamePreview failed', error)
+    previewError.value.game = '小游戏文件已生成，但嵌入预览加载失败。'
+  } finally {
+    previewLoading.value.game = false
+  }
+}
+
+const loadPreviewAssets = async (detail) => {
+  revokePreviewUrls()
+  resetPreviewFlags()
+  const tasks = []
+  if (detail.ppt_path) tasks.push(loadPptPreview(detail.id))
+  if (detail.word_path) tasks.push(loadWordPreview(detail.id))
+  if (detail.game_path) tasks.push(loadGamePreview(detail.id))
+  if (tasks.length) await Promise.allSettled(tasks)
+}
+
+const loadCourseware = async (coursewareId, options = {}) => {
+  const { silent = false } = options
+  if (!coursewareId) {
+    clearGeneratedResult()
+    return
+  }
+
+  hydratingCourseware.value = true
+  try {
+    const detail = await coursewareApi.get(coursewareId)
+    courseware.value = detail.data || {}
+    if (courseware.value.session_id) resolvedSessionId.value = courseware.value.session_id
+    chooseFirstTab(courseware.value)
+    await loadPreviewAssets(courseware.value)
+  } catch (error) {
+    console.error('loadCourseware failed', error)
+    clearGeneratedResult()
+    if (!silent) ElMessage.error('加载课件预览失败，请稍后重试。')
+  } finally {
+    hydratingCourseware.value = false
+  }
+}
+
+const initializePage = async () => {
+  const previewId = routeCoursewareId.value
+  const routeSessionId = typeof route.params.sessionId === 'string' ? route.params.sessionId : ''
+
+  resolvedSessionId.value = routeSessionId || ''
+
+  if (previewId) {
+    await loadCourseware(previewId, { silent: true })
+    await fetchIntent(currentSessionId.value)
+    return
+  }
+
+  clearGeneratedResult()
+  await fetchIntent(routeSessionId)
+
+  if (routeSessionId) {
+    try {
+      const dbResp = await coursewareApi.getBySessionId(routeSessionId)
+      if (dbResp.data && dbResp.data.id) {
+        await loadCourseware(dbResp.data.id, { silent: true })
+      }
+    } catch (e) {
+      if (e.response?.status !== 404) {
+        console.warn('Failed to check existing courseware', e)
+      }
+    }
+  }
+}
+
+const startGenerate = async () => {
+  if (!canGenerate.value) return
+  generating.value = true
+  clearGeneratedResult()
+
+  try {
+    const response = await coursewareApi.generate({
+      session_id: currentSessionId.value,
+      generate_ppt: generatePpt.value,
+      generate_word: generateWord.value,
+      generate_game: generateGame.value,
+      game_type: gameType.value,
+      mode: mode.value,
+      enable_web_search: enableWebSearch.value,
+      enable_ai_image: enableAiImage.value,
+    })
+
+    const generatedId = response.data?.id
+    if (!generatedId) {
+      ElMessage.warning('生成接口没有返回课件 ID。')
+      return
+    }
+
+    await loadCourseware(generatedId)
+    ElMessage.success('课件生成完成，预览已更新。')
+  } catch (error) {
+    console.error('startGenerate failed', error)
+    ElMessage.error('课件生成失败，请检查后端服务后重试。')
+  } finally {
+    generating.value = false
+  }
+}
+
+const download = (type) => {
+  if (!courseware.value.id) return
+  let url = ''
+  if (type === 'ppt') url = coursewareApi.downloadPpt(courseware.value.id)
+  else if (type === 'word') url = coursewareApi.downloadWord(courseware.value.id)
+  else if (type === 'game') url = coursewareApi.downloadGame(courseware.value.id)
+  if (url) window.open(url, '_blank', 'noopener')
+}
+
+const goBack = () => {
+  if (currentSessionId.value) {
+    router.push({ name: 'ChatSession', params: { sessionId: currentSessionId.value } })
+    return
+  }
+  router.push({ name: 'Chat' })
+}
+
+watch(
+  () => [route.params.sessionId, route.params.coursewareId, route.query.coursewareId],
+  () => {
+    initializePage()
+  },
+  { immediate: true }
+)
+
+onUnmounted(() => {
+  revokePreviewUrls()
+})
+</script>
+
+<style scoped>
+/* Base Page Style */
+.generate-page {
+  min-height: 100vh;
+  padding: 32px 40px;
+  background-color: var(--bg-body, #faf9f6);
+  background-image: radial-gradient(circle at top left, rgba(197, 61, 67, 0.03), transparent 40%),
+                    radial-gradient(circle at bottom right, rgba(91, 140, 90, 0.04), transparent 50%);
+}
+
+/* Layout */
+.layout {
+  display: grid;
+  grid-template-columns: 380px 1fr;
+  gap: 24px;
+  max-width: 1440px;
+  margin: 0 auto;
+}
+
+/* Glass Panels */
+.panel {
+  min-height: calc(100vh - 64px);
+  background: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  border-radius: 20px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.03), 0 4px 12px rgba(0, 0, 0, 0.02);
+  padding: 28px;
+  display: flex;
+  flex-direction: column;
+  transition: all 0.3s ease;
+}
+
+.preview-panel {
+  padding-right: 24px;
+}
+
+/* Header & Typography */
+.header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 28px;
+  border-bottom: 1px solid rgba(0,0,0,0.06);
+  padding-bottom: 20px;
+}
+
+.header h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ink-black, #1a1a1a);
+  letter-spacing: 0.5px;
+}
+
+.sub {
+  margin: 8px 0 0;
+  color: var(--text-muted, #888);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.section {
+  position: relative;
+}
+
+.section + .section {
+  margin-top: 28px;
+  padding-top: 28px;
+}
+
+.section + .section::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(0,0,0,0.06), transparent);
+}
+
+.section h3 {
+  margin: 0 0 16px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-secondary, #4a4a4a);
+  letter-spacing: 0.5px;
+}
+
+/* Tags & Badges */
+.tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(197, 61, 67, 0.15);
+  background: rgba(197, 61, 67, 0.04);
+  font-size: 13px;
+  color: var(--cinnabar, #c4464a);
+  font-weight: 500;
+  letter-spacing: 0.5px;
+  transition: transform 0.2s ease;
+}
+.tag:hover {
+  transform: translateY(-1px);
+}
+
+/* Buttons & Selectable Cards */
+.card-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.choice,
+.ghost-btn,
+.primary-btn {
+  border-radius: 12px;
+  padding: 12px 18px;
+  font-size: 14px;
+  cursor: pointer;
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  font-family: inherit;
+  font-weight: 500;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+}
+
+.choice,
+.ghost-btn {
+  border: 1px solid var(--border-color, #e5e5e5);
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--ink-black, #333);
+}
+
+.choice:hover:not(:disabled),
+.ghost-btn:hover:not(:disabled) {
+  border-color: rgba(197, 61, 67, 0.4);
+  background: rgba(255, 255, 255, 1);
+  box-shadow: 0 4px 12px rgba(197, 61, 67, 0.05);
+  transform: translateY(-1px);
+}
+
+.choice.active {
+  border-color: var(--cinnabar, #c4464a);
+  color: var(--cinnabar, #c4464a);
+  background: rgba(197, 61, 67, 0.06);
+  font-weight: 600;
+  box-shadow: 0 0 0 3px rgba(197, 61, 67, 0.1);
+}
+
+.primary-btn {
+  width: 100%;
+  border: none;
+  background: linear-gradient(135deg, #d35054, #ac373b);
+  color: white;
+  font-weight: 600;
+  letter-spacing: 1px;
+  padding: 16px;
+  font-size: 15px;
+  box-shadow: 0 6px 20px rgba(197, 61, 67, 0.3);
+}
+
+.primary-btn:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 25px rgba(197, 61, 67, 0.4);
+  background: linear-gradient(135deg, #df5b5f, #b94246);
+}
+
+.primary-btn:disabled,
+.ghost-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none !important;
+  box-shadow: none !important;
+}
+
+.ghost-btn.wide {
+  width: 100%;
+  padding: 14px 18px;
+}
+
+/* Forms & Toggles */
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 16px;
+}
+
+.toggle {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+  background: rgba(255, 255, 255, 0.6);
+  border: 1px solid var(--border-color, #eee);
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink-black);
+  transition: background 0.2s;
+}
+.toggle:hover {
+  background: rgba(255, 255, 255, 0.9);
+}
+
+.checks {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.checks label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  background: rgba(255, 255, 255, 0.7);
+  border: 1px solid var(--border-color, #e5e5e5);
+  border-radius: 12px;
+  cursor: pointer;
+  transition: all 0.2s;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.checks label:hover {
+  border-color: rgba(197, 61, 67, 0.3);
+  background: rgba(255, 255, 255, 0.9);
+}
+
+/* Add an active state using Vue dynamic classes if possible, 
+   but since we can't edit HTML without risking bugs, we just rely on the internal el-checkbox active state. */
+.checks label:has(.el-checkbox.is-checked) {
+  border-color: rgba(91, 140, 90, 0.4);
+  background: rgba(91, 140, 90, 0.05);
+  color: var(--ink-black);
+}
+
+.small-label,
+.hint {
+  color: var(--text-muted, #888);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.hint {
+  margin: 12px 0 0;
+  padding: 12px;
+  background: rgba(0,0,0,0.02);
+  border-radius: 10px;
+}
+
+.action-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+/* Right Panel states */
+.state,
+.fallback {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  height: 100%;
+  padding: 40px;
+  color: var(--text-muted, #888);
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.6;
+  background: rgba(255, 255, 255, 0.3);
+  border-radius: 16px;
+  border: 1px dashed var(--border-color, #ccc);
+}
+
+/* Tabs overriding Element Plus */
+.tabs {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin-top: 16px;
+}
+
+.tabs :deep(.el-tabs__header) {
+  margin-bottom: 20px;
+}
+.tabs :deep(.el-tabs__nav-wrap::after) {
+  height: 1px;
+  background-color: var(--border-color, #ececec);
+}
+.tabs :deep(.el-tabs__item) {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition: color 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.tabs :deep(.el-tabs__item.is-active) {
+  color: var(--cinnabar, #c4464a);
+  font-weight: 600;
+}
+.tabs :deep(.el-tabs__active-bar) {
+  background-color: var(--cinnabar, #c4464a);
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+}
+.tabs :deep(.el-tabs__content) {
+  flex: 1;
+  min-height: 0;
+}
+.tabs :deep(.el-tab-pane) {
+  height: 100%;
+}
+
+/* Previews container */
+.preview-shell {
+  height: 100%;
+  border: 1px solid rgba(0,0,0,0.08);
+  border-radius: 16px;
+  background: rgba(255, 252, 245, 0.8);
+  box-shadow: inset 0 2px 10px rgba(0,0,0,0.02);
+  overflow: hidden;
+  position: relative;
+}
+
+.office-wrap {
+  height: 100%;
+  overflow: auto;
+  background: #fdfbf7;
+}
+
+.office-view {
+  min-height: 100%;
+}
+
+/* Outline fallback styling */
+.outline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin-top: 24px;
+  width: 100%;
+  max-width: 600px;
+}
+
+.outline-item {
+  padding: 16px 20px;
+  border-radius: 14px;
+  border: 1px solid rgba(0,0,0,0.06);
+  background: #fff;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.02);
+  text-align: left;
+}
+
+.outline-item strong {
+  display: block;
+  font-size: 15px;
+  color: var(--ink-black);
+  margin-bottom: 8px;
+}
+
+.outline-item p,
+.plain-text {
+  margin: 0;
+  white-space: pre-wrap;
+  line-height: 1.7;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+
+.plain-text {
+  text-align: left;
+  background: #fff;
+  padding: 24px;
+  border-radius: 14px;
+  border: 1px solid rgba(0,0,0,0.06);
+  width: 100%;
+  max-width: 680px;
+  overflow-y: auto;
+  max-height: 60vh;
+}
+
+/* Game Preview */
+.game-wrap {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px;
+  background: #fcfcfc;
+}
+
+.game-frame {
+  flex: 1;
+  width: 100%;
+  min-height: 480px;
+  border: 1px solid rgba(0,0,0,0.08);
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(0,0,0,0.04);
+}
+
+.game-wrap .ghost-btn {
+  align-self: flex-end;
+  border-color: var(--cinnabar);
+  color: var(--cinnabar);
+  background: transparent;
+}
+.game-wrap .ghost-btn:hover {
+  background: rgba(197, 61, 67, 0.05);
+}
+
+/* Responsive */
+@media (max-width: 1200px) {
+  .generate-page {
+    padding: 20px;
+  }
+  .layout {
+    grid-template-columns: 340px 1fr;
+    gap: 20px;
+  }
+}
+
+@media (max-width: 992px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+  .panel {
+    min-height: auto;
+  }
+  .game-frame {
+    min-height: 400px;
+  }
+}
+
+@media (max-width: 768px) {
+  .generate-page {
+    padding: 16px;
+  }
+  .header {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .card-grid,
+  .action-row {
+    grid-template-columns: 1fr;
+  }
+  .checks label {
+    padding: 12px;
+  }
+}
+</style>

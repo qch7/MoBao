@@ -27,7 +27,7 @@ class CodexPptGeneratorService:
         self._workspace_output_root = self._workspace / "output"
         self._timeout = settings.CODEX_TIMEOUT
         self._sandbox = settings.CODEX_SANDBOX
-
+        self._model = settings.CODEX_MODEL
     async def generate(
         self,
         intent: TeachingIntent,
@@ -35,6 +35,8 @@ class CodexPptGeneratorService:
         reference_summary: str = "",
         rag_context: str = "",
         blueprint: Optional[dict] = None,
+        enable_web_search: bool = False,
+        enable_ai_image: bool = False,
     ) -> str:
         """Run the full Codex -> review -> Node.js -> move-artifacts flow."""
         topic_str = intent.topic or "lesson"
@@ -54,6 +56,8 @@ class CodexPptGeneratorService:
             rag_context=rag_context,
             blueprint=blueprint,
             helper_import_path=helper_import_path,
+            enable_web_search=enable_web_search,
+            enable_ai_image=enable_ai_image,
         )
 
         logger.info("Calling Codex CLI to generate PPT script: %s", js_filename)
@@ -160,14 +164,28 @@ class CodexPptGeneratorService:
         rag_context: str,
         blueprint: Optional[dict],
         helper_import_path: str,
+        enable_web_search: bool = False,
+        enable_ai_image: bool = False,
     ) -> str:
-        prompt = load_prompt_section("generators.codex_ppt").format(
+        prompt = load_prompt_section("generators.codex_ppt.file_operation_constraints")
+        prompt += load_prompt_section("generators.codex_ppt.skill_usage")
+
+        # 深度调研模式：根据前端开关加入对应提示词
+        if enable_web_search:
+            prompt += load_prompt_section("generators.codex_ppt.web_search")
+        if enable_ai_image:
+            prompt += load_prompt_section("generators.codex_ppt.ai_image")
+
+        prompt += load_prompt_section("generators.codex_ppt.input").format(
             js_filename=js_filename,
             pptx_filename=pptx_filename,
             intent_json=json.dumps(intent.model_dump(), ensure_ascii=False),
             blueprint_json=json.dumps(blueprint or {}, ensure_ascii=False),
             rag_context=rag_context or "none",
             reference_summary=reference_summary or "none",
+        )
+        prompt += load_prompt_section("generators.codex_ppt.output_requirements").format(
+            pptx_filename=pptx_filename,
         )
         return prompt.replace("\r\n", "  ").replace("\n", "  ")
 
@@ -190,6 +208,7 @@ class CodexPptGeneratorService:
                 str(codex_js_path),
                 "exec",
                 "--skip-git-repo-check",
+                "--model", self._model,
                 "--cd",
                 str(workdir),
                 "--sandbox",

@@ -82,7 +82,7 @@ class Settings(BaseSettings):
     KNOWLEDGE_DIR: str = "./data/knowledge_base"
 
     # 数据库配置（敏感信息，应在 .env 中配置）
-    DATABASE_URL: str = "postgresql+asyncpg://postgres:123@localhost:5432/edu_agent"
+    DATABASE_URL: str = "postgresql+asyncpg://postgres:postgres@localhost:5432/edu_agent"
 
     # 服务器配置
     HOST: str = "0.0.0.0"
@@ -107,6 +107,7 @@ class Settings(BaseSettings):
     CODEX_WORKSPACE: str = "./pptxgenjs"        # Codex 工作目录（含 pptxgenjs_helpers）
     CODEX_TIMEOUT: int = 1200                    # Codex 执行超时（秒）= 20 分钟
     CODEX_SANDBOX: str = "danger-full-access"       # Codex sandbox 模式
+    CODEX_MODEL: str = "gpt-5.3-codex"
 
     # --- langsmith 工作流追踪配置 ---
     LANGCHAIN_API_KEY: Optional[str] = None

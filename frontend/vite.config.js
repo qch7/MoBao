@@ -21,4 +21,18 @@ export default defineConfig({
             '@': '/src',
         },
     },
+    build: {
+    outDir: 'dist',
+    assetsDir: 'assets',
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          live2d: ['live2d-render']
+        }
+      }
+    }
+  },
+  optimizeDeps: {
+    include: ['live2d-render']
+  }
 })

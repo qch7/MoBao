@@ -21,6 +21,7 @@ from app.routers import (
     knowledge_router,
     profile_router,
     workspace_router,
+    TTS_router
 )
 
 try:
@@ -135,7 +136,7 @@ async def log_requests(request: Request, call_next):
 def register_middleware(app: FastAPI) -> None:
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.CORS_ORIGINS,
+        allow_origins=["*"],   # 允许所有源（仅开发测试）
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -152,7 +153,7 @@ def register_routes(app: FastAPI) -> None:
     app.include_router(courseware_router.router)
     app.include_router(knowledge_router.router)
     app.include_router(workspace_router.router)
-
+    app.include_router(TTS_router.router)
 
 def register_static_mounts(app: FastAPI) -> None:
     app.mount("/outputs", StaticFiles(directory=settings.OUTPUT_DIR), name="outputs")

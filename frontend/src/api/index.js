@@ -77,11 +77,15 @@ export const fileApi = {
 export const coursewareApi = {
     generate: (data) => api.post('/courseware/generate', data, { timeout: 300000 }),
     get: (id) => api.get(`/courseware/${id}`),
+    getBySessionId: (sessionId) => api.get(`/courseware/session/${sessionId}`),
     modify: (data) => api.post('/courseware/modify', data, { timeout: 300000 }),
     downloadPpt: (id) => `/api/courseware/${id}/download/ppt`,
     downloadWord: (id) => `/api/courseware/${id}/download/word`,
     downloadGame: (id) => `/api/courseware/${id}/download/game`,
     previewGame: (id) => api.get(`/courseware/${id}/preview/game`),
+    // 预览用：获取文件 Buffer 供 vue-office 渲染
+    previewPptBlob: (id) => api.get(`/courseware/${id}/download/ppt`, { responseType: 'arraybuffer' }),
+    previewWordBlob: (id) => api.get(`/courseware/${id}/download/word`, { responseType: 'arraybuffer' }),
 }
 
 // 知识库相关API

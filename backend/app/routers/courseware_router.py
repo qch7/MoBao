@@ -127,7 +127,9 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
                     session_id=str(session.id), 
                     reference_summary=reference_summary, 
                     rag_context=rag_context,
-                    blueprint=session.blueprint
+                    blueprint=session.blueprint,
+                    enable_web_search=request.enable_web_search,
+                    enable_ai_image=request.enable_ai_image,
                 )
             except Exception as codex_err:
                 logger.warning(f"Codex PPT 生成失败，回退到 python-pptx: {codex_err}")
@@ -230,6 +232,33 @@ async def get_courseware(courseware_id: str, user: DBUser = Depends(get_current_
         "subject": intent.get("subject", ""),
         "created_at": db_result.created_at.isoformat(),
         "error_message": db_result.error_message,
+    }
+
+
+@router.get("/session/{session_id}")
+async def get_courseware_by_session(session_id: str, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """获取与特定关联会话的最新一次生成的课件结果"""
+    result = await db.execute(
+        select(DBCoursewareResult)
+        .join(DBChatSession, DBCoursewareResult.session_id == DBChatSession.id)
+        .where(
+            DBChatSession.id == _uuid.UUID(session_id),
+            DBChatSession.user_id == user.id,
+        ).order_by(DBCoursewareResult.created_at.desc())
+    )
+    db_result = result.scalars().first()
+    
+    if not db_result:
+        raise HTTPException(status_code=404, detail="未找到该会话关联的课件")
+
+    return {
+        "id": str(db_result.id),
+        "session_id": str(db_result.session_id),
+        "status": db_result.status,
+        "ppt_path": db_result.ppt_path,
+        "word_path": db_result.word_path,
+        "game_path": db_result.game_path,
+        "created_at": db_result.created_at.isoformat(),
     }
 
 
