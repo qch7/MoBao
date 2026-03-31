@@ -1,91 +1,96 @@
 <template>
   <div class="generate-page">
-    <section class="layout">
-      <div class="panel glass-card">
-        <div class="header">
-          <div>
-            <h2>课件生成工作台</h2>
-            <p class="sub">配置生成参数，并在右侧直接查看实时预览。</p>
-          </div>
-          <button class="ghost-btn" @click="goBack">返回对话</button>
+    <section class="layout" :class="{ expanded: previewExpanded }">
+      <div v-show="!previewExpanded" class="panel glass-card control-panel">
+        <div class="ctrl-header">
+          <h2>课件工作台</h2>
+          <button class="back-link" @click="goBack">← 返回对话</button>
         </div>
 
-        <div class="section">
-          <h3>教学意图</h3>
-          <div v-if="intentTags.length" class="tags">
-            <span v-for="tag in intentTags" :key="tag.label" class="tag">
-              {{ tag.label }}：{{ tag.value }}
-            </span>
+        <div class="ctrl-body">
+          <div class="ctrl-section">
+            <div class="ctrl-section-title">教学意图</div>
+            <div v-if="intentTags.length" class="tags">
+              <span v-for="tag in intentTags" :key="tag.label" class="tag">
+                {{ tag.label }}：{{ tag.value }}
+              </span>
+            </div>
+            <p v-else class="hint">暂无完整教学意图，可返回对话补充。</p>
           </div>
-          <p v-else class="hint">当前没有读取到完整教学意图，可以返回对话继续补充。</p>
+
+          <div class="ctrl-section">
+            <div class="ctrl-section-title">生成模式</div>
+            <div class="card-grid">
+              <button class="choice" :class="{ active: mode === 'fast' }" @click="selectMode('fast')">
+                快速模式
+              </button>
+              <button
+                class="choice"
+                :class="{ active: mode === 'deep_research' }"
+                @click="selectMode('deep_research')"
+              >
+                深度调研
+              </button>
+            </div>
+            <div v-if="mode === 'deep_research'" class="stack">
+              <label class="toggle"><span>联网搜索</span><el-switch v-model="enableWebSearch" /></label>
+              <label class="toggle"><span>AI 图片生成</span><el-switch v-model="enableAiImage" /></label>
+            </div>
+          </div>
+
+          <div class="ctrl-section">
+            <div class="ctrl-section-title">生成内容</div>
+            <div class="checks">
+              <label><el-checkbox v-model="generatePpt" /> PPT 幻灯片</label>
+              <label><el-checkbox v-model="generateWord" /> Word 教案</label>
+              <label><el-checkbox v-model="generateGame" /> 互动小游戏</label>
+            </div>
+            <div v-if="generateGame" class="stack">
+              <span class="small-label">游戏类型</span>
+              <el-select v-model="gameType" size="small" style="width: 100%">
+                <el-option label="选择题" value="quiz" />
+                <el-option label="连线配对" value="matching" />
+                <el-option label="排序游戏" value="sorting" />
+                <el-option label="填空游戏" value="fillblank" />
+              </el-select>
+            </div>
+          </div>
         </div>
 
-        <div class="section">
-          <h3>生成模式</h3>
-          <div class="card-grid">
-            <button class="choice" :class="{ active: mode === 'fast' }" @click="selectMode('fast')">
-              快速模式
-            </button>
-            <button
-              class="choice"
-              :class="{ active: mode === 'deep_research' }"
-              @click="selectMode('deep_research')"
-            >
-              深度调研
-            </button>
-          </div>
-          <div v-if="mode === 'deep_research'" class="stack">
-            <label class="toggle"><span>联网搜索</span><el-switch v-model="enableWebSearch" /></label>
-            <label class="toggle"><span>AI 图片生成</span><el-switch v-model="enableAiImage" /></label>
-          </div>
-        </div>
-
-        <div class="section">
-          <h3>生成内容</h3>
-          <div class="checks">
-            <label><el-checkbox v-model="generatePpt" /> PPT 幻灯片</label>
-            <label><el-checkbox v-model="generateWord" /> Word 教案</label>
-            <label><el-checkbox v-model="generateGame" /> 互动小游戏</label>
-          </div>
-          <div v-if="generateGame" class="stack">
-            <span class="small-label">游戏类型</span>
-            <el-select v-model="gameType" size="small" style="width: 180px">
-              <el-option label="选择题" value="quiz" />
-              <el-option label="连线配对" value="matching" />
-              <el-option label="排序游戏" value="sorting" />
-              <el-option label="填空游戏" value="fillblank" />
-            </el-select>
-          </div>
-        </div>
-
-        <div class="section">
+        <div class="ctrl-footer">
           <button class="primary-btn" :disabled="!canGenerate" @click="startGenerate">
             {{ generating ? '正在生成...' : '开始生成' }}
           </button>
-          <p v-if="!currentSessionId" class="hint">当前没有可用会话，无法发起生成。</p>
-          <p v-else-if="generating" class="hint">课件生成后会自动加载 PPT、Word 和小游戏预览。</p>
-        </div>
+          <p v-if="!currentSessionId" class="hint compact">当前没有可用会话，无法发起生成。</p>
+          <p v-else-if="generating" class="hint compact">生成后会自动加载预览。</p>
 
-        <div v-if="courseware.id" class="section">
-          <h3>导出与操作</h3>
-          <div class="stack">
-            <button v-if="courseware.ppt_path" class="ghost-btn wide" @click="download('ppt')">下载 PPT</button>
-            <button v-if="courseware.word_path" class="ghost-btn wide" @click="download('word')">下载 Word</button>
-            <button v-if="courseware.game_path" class="ghost-btn wide" @click="download('game')">下载小游戏</button>
-          </div>
-          <div class="action-row">
-            <button class="ghost-btn wide" :disabled="generating" @click="startGenerate">重新生成</button>
-            <button class="ghost-btn wide" @click="goBack">返回对话</button>
-          </div>
+          <template v-if="courseware.id">
+            <div class="export-grid">
+              <button v-if="courseware.ppt_path" class="ghost-btn wide" @click="download('ppt')">下载 PPT</button>
+              <button v-if="courseware.word_path" class="ghost-btn wide" @click="download('word')">下载 Word</button>
+              <button v-if="courseware.game_path" class="ghost-btn wide" @click="download('game')">下载游戏</button>
+              <button class="ghost-btn wide" :disabled="generating" @click="startGenerate">重新生成</button>
+            </div>
+          </template>
         </div>
       </div>
 
       <div class="panel glass-card preview-panel">
-        <div class="header">
-          <div>
-            <h2>实时预览</h2>
-            <p class="sub">{{ statusText }}</p>
+        <div class="header preview-header">
+          <div class="preview-title-group">
+            <div>
+              <h2>实时预览</h2>
+              <p class="sub">{{ statusText }}</p>
+            </div>
+            <el-tabs v-if="courseware.id" v-model="activeTab" class="header-tabs">
+              <el-tab-pane v-if="courseware.ppt_path" label="PPT 预览" name="ppt" />
+              <el-tab-pane v-if="courseware.word_path" label="Word 预览" name="word" />
+              <el-tab-pane v-if="courseware.game_path" label="小游戏预览" name="game" />
+            </el-tabs>
           </div>
+          <button class="ghost-btn expand-btn" @click="togglePreviewExpanded">
+            {{ previewExpanded ? '收起预览' : '展开预览' }}
+          </button>
         </div>
 
         <div v-if="hydratingCourseware || (generating && !courseware.id)" class="state">
@@ -101,56 +106,53 @@
             <span v-if="courseware.grade_level" class="tag">学段：{{ courseware.grade_level }}</span>
           </div>
 
-          <el-tabs v-model="activeTab" class="tabs">
-            <el-tab-pane v-if="courseware.ppt_path" label="PPT 预览" name="ppt">
-              <div class="preview-shell">
-                <div v-if="previewLoading.ppt" class="state">PPT 正在加载...</div>
-                <div v-else-if="pptData" class="office-wrap">
-                  <VueOfficePptx :src="pptData" class="office-view" @rendered="onPptRendered" @error="onPptError" />
-                </div>
-                <div v-else class="fallback">
-                  <p>{{ previewError.ppt || 'PPT 在线预览不可用，已回退到结构摘要。' }}</p>
-                  <div v-if="pptOutlineSlides.length" class="outline-list">
-                    <div v-for="(slide, index) in pptOutlineSlides" :key="index" class="outline-item">
-                      <strong>{{ slide.title || `第 ${index + 1} 页` }}</strong>
-                      <p>{{ slide.notes || formatSlideContent(slide.content) }}</p>
-                    </div>
+          <div class="tab-content-area">
+            <div v-show="activeTab === 'ppt' && courseware.ppt_path" class="preview-shell">
+              <div v-if="previewLoading.ppt" class="state">PPT 正在加载...</div>
+              <div v-else-if="pptPdfUrl" class="pdf-wrap">
+                <iframe class="pdf-frame" :src="pptPdfUrl" title="PPT PDF 预览"></iframe>
+              </div>
+              <div v-else-if="pptData" class="office-wrap">
+                <VueOfficePptx :src="pptData" class="office-view" @rendered="onPptRendered" @error="onPptError" />
+              </div>
+              <div v-else class="fallback">
+                <p>{{ previewError.ppt || 'PPT 在线预览不可用，已回退到结构摘要。' }}</p>
+                <div v-if="pptOutlineSlides.length" class="outline-list">
+                  <div v-for="(slide, index) in pptOutlineSlides" :key="index" class="outline-item">
+                    <strong>{{ slide.title || `第 ${index + 1} 页` }}</strong>
+                    <p>{{ slide.notes || formatSlideContent(slide.content) }}</p>
                   </div>
                 </div>
               </div>
-            </el-tab-pane>
+            </div>
 
-            <el-tab-pane v-if="courseware.word_path" label="Word 预览" name="word">
-              <div class="preview-shell">
-                <div v-if="previewLoading.word" class="state">Word 正在加载...</div>
-                <div v-else-if="wordData" class="office-wrap">
-                  <VueOfficeDocx :src="wordData" class="office-view" @rendered="onWordRendered" @error="onWordError" />
-                </div>
-                <div v-else class="fallback">
-                  <p>{{ previewError.word || 'Word 在线预览不可用，已回退到摘要。' }}</p>
-                  <pre class="plain-text">{{ lessonPlanFallbackText }}</pre>
-                </div>
+            <div v-show="activeTab === 'word' && courseware.word_path" class="preview-shell">
+              <div v-if="previewLoading.word" class="state">Word 正在加载...</div>
+              <div v-else-if="wordData" class="office-wrap word-wrap">
+                <VueOfficeDocx :src="wordData" class="office-view word-view" @rendered="onWordRendered" @error="onWordError" />
               </div>
-            </el-tab-pane>
+              <div v-else class="fallback">
+                <p>{{ previewError.word || 'Word 在线预览不可用，已回退到摘要。' }}</p>
+                <pre class="plain-text">{{ lessonPlanFallbackText }}</pre>
+              </div>
+            </div>
 
-            <el-tab-pane v-if="courseware.game_path" label="小游戏预览" name="game">
-              <div class="preview-shell">
-                <div v-if="previewLoading.game" class="state">小游戏正在加载...</div>
-                <div v-else-if="gameHtml" class="game-wrap">
-                  <iframe
-                    class="game-frame"
-                    :srcdoc="gameHtml"
-                    title="小游戏预览"
-                    sandbox="allow-scripts allow-same-origin"
-                  ></iframe>
-                  <button class="ghost-btn" @click="download('game')">在新窗口打开</button>
-                </div>
-                <div v-else class="fallback">
-                  <p>{{ previewError.game || '小游戏预览不可用，可以直接下载查看。' }}</p>
-                </div>
+            <div v-show="activeTab === 'game' && courseware.game_path" class="preview-shell">
+              <div v-if="previewLoading.game" class="state">小游戏正在加载...</div>
+              <div v-else-if="gameHtml" class="game-wrap">
+                <iframe
+                  class="game-frame"
+                  :srcdoc="gameHtml"
+                  title="小游戏预览"
+                  sandbox="allow-scripts allow-same-origin"
+                ></iframe>
+                <button class="ghost-btn" @click="download('game')">在新窗口打开</button>
               </div>
-            </el-tab-pane>
-          </el-tabs>
+              <div v-else class="fallback">
+                <p>{{ previewError.game || '小游戏预览不可用，可以直接下载查看。' }}</p>
+              </div>
+            </div>
+          </div>
         </template>
       </div>
     </section>
@@ -178,12 +180,14 @@ const generateGame = ref(false)
 const gameType = ref('quiz')
 const generating = ref(false)
 const hydratingCourseware = ref(false)
+const previewExpanded = ref(false)
 
 const intentData = ref(null)
 const courseware = ref({})
 const activeTab = ref('ppt')
 const resolvedSessionId = ref('')
 
+const pptPdfUrl = ref('')
 const pptData = ref(null)
 const wordData = ref(null)
 const gameHtml = ref('')
@@ -256,6 +260,8 @@ const resetPreviewFlags = () => {
 }
 
 const revokePreviewUrls = () => {
+  if (pptPdfUrl.value) URL.revokeObjectURL(pptPdfUrl.value)
+  pptPdfUrl.value = ''
   pptData.value = null
   wordData.value = null
 }
@@ -310,8 +316,8 @@ const loadPptPreview = async (coursewareId) => {
   previewLoading.value.ppt = true
   previewError.value.ppt = ''
   try {
-    const response = await coursewareApi.previewPptBlob(coursewareId)
-    pptData.value = response.data
+    const response = await coursewareApi.previewPptPdfBlob(coursewareId)
+    pptPdfUrl.value = URL.createObjectURL(response.data)
   } catch (error) {
     console.error('loadPptPreview failed', error)
     previewError.value.ppt = 'PPT 文件已生成，但加载失败。'
@@ -461,6 +467,10 @@ const goBack = () => {
   router.push({ name: 'Chat' })
 }
 
+const togglePreviewExpanded = () => {
+  previewExpanded.value = !previewExpanded.value
+}
+
 watch(
   () => [route.params.sessionId, route.params.coursewareId, route.query.coursewareId],
   () => {
@@ -478,7 +488,7 @@ onUnmounted(() => {
 /* Base Page Style */
 .generate-page {
   min-height: 100vh;
-  padding: 32px 40px;
+  padding: 24px 32px;
   background-color: var(--bg-body, #faf9f6);
   background-image: radial-gradient(circle at top left, rgba(197, 61, 67, 0.03), transparent 40%),
                     radial-gradient(circle at bottom right, rgba(91, 140, 90, 0.04), transparent 50%);
@@ -487,81 +497,220 @@ onUnmounted(() => {
 /* Layout */
 .layout {
   display: grid;
-  grid-template-columns: 380px 1fr;
-  gap: 24px;
+  grid-template-columns: 340px 1fr;
+  gap: 20px;
   max-width: 1440px;
   margin: 0 auto;
+  align-items: stretch;
+}
+
+.layout.expanded {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: none;
 }
 
 /* Glass Panels */
 .panel {
-  min-height: calc(100vh - 64px);
-  background: rgba(255, 255, 255, 0.85);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(255, 255, 255, 0.5);
+  height: calc(100vh - 48px);
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid rgba(255, 255, 255, 0.6);
   border-radius: 20px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.03), 0 4px 12px rgba(0, 0, 0, 0.02);
-  padding: 28px;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.04), 0 2px 8px rgba(0, 0, 0, 0.02);
   display: flex;
   flex-direction: column;
   transition: all 0.3s ease;
 }
 
 .preview-panel {
-  padding-right: 24px;
+  padding: 24px;
+  min-height: 0;
+  overflow: hidden;
 }
 
-/* Header & Typography */
-.header {
+.layout.expanded .preview-panel {
+  width: 100%;
+  height: calc(100vh - 48px);
+}
+
+/* Control panel – no scroll, content fits */
+.control-panel {
+  overflow: hidden;
+  padding: 0;
+  background: linear-gradient(165deg, rgba(255,255,255,0.92) 0%, rgba(252,248,243,0.95) 100%);
+  border: 1px solid rgba(197, 61, 67, 0.08);
+}
+
+/* ───── Control Panel Internal Layout ───── */
+.ctrl-header {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
-  margin-bottom: 28px;
-  border-bottom: 1px solid rgba(0,0,0,0.06);
-  padding-bottom: 20px;
+  align-items: center;
+  padding: 18px 22px 14px;
+  border-bottom: 1px solid rgba(0,0,0,0.05);
+  background: linear-gradient(135deg, rgba(197,61,67,0.04) 0%, transparent 60%);
+  border-radius: 20px 20px 0 0;
+}
+.ctrl-header h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink-black, #1a1a1a);
+  letter-spacing: 0.3px;
+}
+.back-link {
+  background: none;
+  border: none;
+  color: var(--text-muted, #999);
+  font-size: 13px;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 6px;
+  transition: all 0.2s;
+  font-family: inherit;
+}
+.back-link:hover {
+  color: var(--cinnabar, #c4464a);
+  background: rgba(197,61,67,0.05);
 }
 
-.header h2 {
+.ctrl-body {
+  flex: 1;
+  padding: 12px 20px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ctrl-section {
+  padding: 10px 0;
+}
+.ctrl-section + .ctrl-section {
+  border-top: 1px solid rgba(0,0,0,0.04);
+}
+
+.ctrl-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary, #555);
+  letter-spacing: 0.3px;
+  text-transform: none;
+}
+.sec-badge {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #d35054, #ac373b);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+  box-shadow: 0 2px 6px rgba(197,61,67,0.25);
+}
+
+.ctrl-footer {
+  padding: 14px 20px 18px;
+  border-top: 1px solid rgba(0,0,0,0.05);
+  background: linear-gradient(0deg, rgba(252,248,243,1) 0%, transparent 100%);
+  border-radius: 0 0 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.export-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* ───── Preview Panel Header ───── */
+.preview-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 14px;
+  padding-bottom: 0;
+  gap: 16px;
+}
+
+.preview-title-group {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  flex: 1;
+  min-width: 0;
+}
+
+/* Inline header tabs */
+.header-tabs {
   margin: 0;
-  font-size: 22px;
+  flex-shrink: 0;
+}
+.header-tabs :deep(.el-tabs__header) {
+  margin: 0;
+  border-bottom: none;
+}
+.header-tabs :deep(.el-tabs__nav-wrap::after) {
+  display: none;
+}
+.header-tabs :deep(.el-tabs__item) {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  padding: 0 16px;
+  height: 36px;
+  line-height: 36px;
+  transition: color 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.header-tabs :deep(.el-tabs__item.is-active) {
+  color: var(--cinnabar, #c4464a);
+  font-weight: 600;
+}
+.header-tabs :deep(.el-tabs__active-bar) {
+  background-color: var(--cinnabar, #c4464a);
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+}
+.header-tabs :deep(.el-tabs__content) {
+  display: none;
+}
+
+/* Tab content area */
+.tab-content-area {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.preview-header h2 {
+  margin: 0;
+  font-size: 20px;
   font-weight: 700;
   color: var(--ink-black, #1a1a1a);
   letter-spacing: 0.5px;
+  white-space: nowrap;
 }
 
 .sub {
-  margin: 8px 0 0;
+  margin: 2px 0 0;
   color: var(--text-muted, #888);
-  font-size: 13px;
-  line-height: 1.5;
+  font-size: 12px;
+  line-height: 1.4;
 }
 
-.section {
-  position: relative;
-}
-
-.section + .section {
-  margin-top: 28px;
-  padding-top: 28px;
-}
-
-.section + .section::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 1px;
-  background: linear-gradient(90deg, rgba(0,0,0,0.06), transparent);
-}
-
-.section h3 {
-  margin: 0 0 16px;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text-secondary, #4a4a4a);
-  letter-spacing: 0.5px;
+.expand-btn {
+  flex-shrink: 0;
+  min-width: 100px;
 }
 
 /* Tags & Badges */
@@ -592,15 +741,15 @@ onUnmounted(() => {
 .card-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: 8px;
 }
 
 .choice,
 .ghost-btn,
 .primary-btn {
-  border-radius: 12px;
-  padding: 12px 18px;
-  font-size: 14px;
+  border-radius: 10px;
+  padding: 10px 14px;
+  font-size: 13px;
   cursor: pointer;
   transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
   font-family: inherit;
@@ -640,15 +789,16 @@ onUnmounted(() => {
   background: linear-gradient(135deg, #d35054, #ac373b);
   color: white;
   font-weight: 600;
-  letter-spacing: 1px;
-  padding: 16px;
-  font-size: 15px;
-  box-shadow: 0 6px 20px rgba(197, 61, 67, 0.3);
+  letter-spacing: 0.5px;
+  padding: 13px 16px;
+  font-size: 14px;
+  box-shadow: 0 4px 16px rgba(197, 61, 67, 0.3);
+  border-radius: 12px;
 }
 
 .primary-btn:hover:not(:disabled) {
-  transform: translateY(-2px);
-  box-shadow: 0 8px 25px rgba(197, 61, 67, 0.4);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 20px rgba(197, 61, 67, 0.4);
   background: linear-gradient(135deg, #df5b5f, #b94246);
 }
 
@@ -662,26 +812,27 @@ onUnmounted(() => {
 
 .ghost-btn.wide {
   width: 100%;
-  padding: 14px 18px;
+  padding: 9px 12px;
+  font-size: 12px;
 }
 
 /* Forms & Toggles */
 .stack {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  margin-top: 16px;
+  gap: 8px;
+  margin-top: 10px;
 }
 
 .toggle {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 12px 16px;
+  padding: 8px 12px;
   background: rgba(255, 255, 255, 0.6);
   border: 1px solid var(--border-color, #eee);
-  border-radius: 12px;
-  font-size: 13px;
+  border-radius: 8px;
+  font-size: 12px;
   font-weight: 500;
   color: var(--ink-black);
   transition: background 0.2s;
@@ -693,20 +844,20 @@ onUnmounted(() => {
 .checks {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 6px;
 }
 
 .checks label {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
+  gap: 10px;
+  padding: 9px 12px;
   background: rgba(255, 255, 255, 0.7);
   border: 1px solid var(--border-color, #e5e5e5);
-  border-radius: 12px;
+  border-radius: 8px;
   cursor: pointer;
   transition: all 0.2s;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
   color: var(--text-secondary);
 }
@@ -716,8 +867,6 @@ onUnmounted(() => {
   background: rgba(255, 255, 255, 0.9);
 }
 
-/* Add an active state using Vue dynamic classes if possible, 
-   but since we can't edit HTML without risking bugs, we just rely on the internal el-checkbox active state. */
 .checks label:has(.el-checkbox.is-checked) {
   border-color: rgba(91, 140, 90, 0.4);
   background: rgba(91, 140, 90, 0.05);
@@ -727,22 +876,20 @@ onUnmounted(() => {
 .small-label,
 .hint {
   color: var(--text-muted, #888);
-  font-size: 13px;
-  line-height: 1.5;
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .hint {
-  margin: 12px 0 0;
-  padding: 12px;
+  margin: 8px 0 0;
+  padding: 8px 10px;
   background: rgba(0,0,0,0.02);
-  border-radius: 10px;
+  border-radius: 8px;
 }
-
-.action-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  margin-top: 16px;
+.hint.compact {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  font-size: 11px;
 }
 
 /* Right Panel states */
@@ -763,48 +910,14 @@ onUnmounted(() => {
   border: 1px dashed var(--border-color, #ccc);
 }
 
-/* Tabs overriding Element Plus */
-.tabs {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  margin-top: 16px;
-}
-
-.tabs :deep(.el-tabs__header) {
-  margin-bottom: 20px;
-}
-.tabs :deep(.el-tabs__nav-wrap::after) {
-  height: 1px;
-  background-color: var(--border-color, #ececec);
-}
-.tabs :deep(.el-tabs__item) {
-  font-size: 15px;
-  font-weight: 500;
-  color: var(--text-secondary);
-  transition: color 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-}
-.tabs :deep(.el-tabs__item.is-active) {
-  color: var(--cinnabar, #c4464a);
-  font-weight: 600;
-}
-.tabs :deep(.el-tabs__active-bar) {
-  background-color: var(--cinnabar, #c4464a);
-  height: 3px;
-  border-radius: 3px 3px 0 0;
-}
-.tabs :deep(.el-tabs__content) {
-  flex: 1;
-  min-height: 0;
-}
-.tabs :deep(.el-tab-pane) {
-  height: 100%;
+.preview-panel > .tags {
+  display: none;
 }
 
 /* Previews container */
 .preview-shell {
   height: 100%;
+  min-height: 0;
   border: 1px solid rgba(0,0,0,0.08);
   border-radius: 16px;
   background: rgba(255, 252, 245, 0.8);
@@ -813,14 +926,74 @@ onUnmounted(() => {
   position: relative;
 }
 
+.layout.expanded .preview-shell {
+  min-height: calc(100vh - 210px);
+}
+
 .office-wrap {
   height: 100%;
   overflow: auto;
   background: #fdfbf7;
 }
 
+.word-wrap {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  max-height: 100%;
+  padding: 16px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.pdf-wrap {
+  height: 100%;
+  padding: 16px;
+  background: #fcfcfc;
+}
+
+.pdf-frame {
+  width: 100%;
+  height: 100%;
+  min-height: 720px;
+  border: 1px solid rgba(0,0,0,0.08);
+  border-radius: 14px;
+  background: #fff;
+}
+
 .office-view {
   min-height: 100%;
+}
+
+.word-view {
+  width: 100%;
+  min-width: 0;
+  min-height: 100%;
+}
+
+.word-view :deep(.docx-wrapper) {
+  width: 100%;
+  height: auto !important;
+  min-width: 0;
+  padding: 0 !important;
+  background: transparent !important;
+  overflow: visible !important;
+}
+
+.word-view :deep(.docx) {
+  width: min(100%, 960px) !important;
+  max-width: 100% !important;
+  margin: 0 auto !important;
+  box-sizing: border-box;
+}
+
+.word-view :deep(.docx > section) {
+  box-sizing: border-box;
+  max-width: 100% !important;
+  margin-left: auto !important;
+  margin-right: auto !important;
 }
 
 /* Outline fallback styling */
@@ -903,11 +1076,11 @@ onUnmounted(() => {
 /* Responsive */
 @media (max-width: 1200px) {
   .generate-page {
-    padding: 20px;
+    padding: 16px;
   }
   .layout {
-    grid-template-columns: 340px 1fr;
-    gap: 20px;
+    grid-template-columns: 300px 1fr;
+    gap: 16px;
   }
 }
 
@@ -915,28 +1088,47 @@ onUnmounted(() => {
   .layout {
     grid-template-columns: 1fr;
   }
+  .layout.expanded {
+    grid-template-columns: 1fr;
+  }
   .panel {
+    height: auto;
     min-height: auto;
+  }
+  .preview-panel,
+  .layout.expanded .preview-panel {
+    height: 70vh;
   }
   .game-frame {
     min-height: 400px;
+  }
+  .pdf-frame {
+    min-height: 560px;
   }
 }
 
 @media (max-width: 768px) {
   .generate-page {
-    padding: 16px;
+    padding: 12px;
   }
-  .header {
-    flex-direction: column;
-    align-items: stretch;
+  .ctrl-header {
+    padding: 14px 16px 12px;
+  }
+  .ctrl-body {
+    padding: 10px 14px 6px;
+  }
+  .ctrl-footer {
+    padding: 10px 14px 14px;
   }
   .card-grid,
-  .action-row {
+  .export-grid {
     grid-template-columns: 1fr;
   }
-  .checks label {
-    padding: 12px;
+  .expand-btn {
+    width: 100%;
+  }
+  .preview-header {
+    flex-wrap: wrap;
   }
 }
 </style>

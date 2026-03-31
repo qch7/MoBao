@@ -1,6 +1,11 @@
 """课件生成 API（PostgreSQL 持久化版）"""
+import asyncio
 import logging
 import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
 from typing import Optional
 import uuid as _uuid
 from fastapi import APIRouter, HTTPException, Depends
@@ -29,6 +34,80 @@ def _safe_getsize(path: str | None) -> int:
         return os.path.getsize(path)
     except Exception:
         return 0
+
+
+def _resolve_soffice_path() -> str | None:
+    configured = os.getenv("SOFFICE_PATH")
+    if configured and os.path.exists(configured):
+        return configured
+
+    discovered = shutil.which("soffice") or shutil.which("soffice.exe") or shutil.which("soffice.com")
+    if discovered:
+        return discovered
+
+    common_windows_path = Path(r"C:\Program Files\LibreOffice\program\soffice.com")
+    if common_windows_path.exists():
+        return str(common_windows_path)
+
+    return None
+
+
+def _build_preview_pdf_path(source_path: str) -> Path:
+    source = Path(source_path)
+    return source.with_name(f"{source.stem}.preview.pdf")
+
+
+def _convert_office_to_pdf(source_path: str) -> str:
+    soffice_path = _resolve_soffice_path()
+    if not soffice_path:
+        raise RuntimeError("LibreOffice 未安装或未配置 SOFFICE_PATH，无法生成 PDF 预览")
+
+    source = Path(source_path)
+    if not source.exists():
+        raise FileNotFoundError(f"源文件不存在: {source}")
+
+    preview_pdf = _build_preview_pdf_path(source_path)
+    if preview_pdf.exists() and preview_pdf.stat().st_mtime >= source.stat().st_mtime:
+        return str(preview_pdf)
+
+    with tempfile.TemporaryDirectory(prefix="courseware-preview-") as temp_dir:
+        output_dir = Path(temp_dir)
+        command = [
+            soffice_path,
+            "--headless",
+            "--convert-to",
+            "pdf",
+            "--outdir",
+            str(output_dir),
+            str(source),
+        ]
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        if completed.returncode != 0:
+            raise RuntimeError(
+                "LibreOffice 转 PDF 失败: "
+                f"{completed.stderr.strip() or completed.stdout.strip() or 'unknown error'}"
+            )
+
+        generated_pdf = output_dir / f"{source.stem}.pdf"
+        if not generated_pdf.exists():
+            raise RuntimeError("LibreOffice 转换已执行，但未找到输出的 PDF 文件")
+
+        preview_pdf.parent.mkdir(parents=True, exist_ok=True)
+        if preview_pdf.exists():
+            preview_pdf.unlink()
+        shutil.move(str(generated_pdf), str(preview_pdf))
+
+    return str(preview_pdf)
+
+
+async def _ensure_preview_pdf(source_path: str) -> str:
+    return await asyncio.to_thread(_convert_office_to_pdf, source_path)
 
 
 # ─── 内部工具函数 ────────────────────────────────────────────
@@ -273,6 +352,29 @@ async def download_ppt(courseware_id: str, user: DBUser = Depends(get_current_us
         path=db_result.ppt_path,
         filename=filename,
         media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    )
+
+
+@router.get("/{courseware_id}/preview/ppt-pdf")
+async def preview_ppt_as_pdf(courseware_id: str, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """将 PPT 转为 PDF 后返回，供前端稳定预览"""
+    db_result = await _get_courseware(db, courseware_id, user.id)
+    if not db_result or not db_result.ppt_path:
+        raise HTTPException(status_code=404, detail="PPT文件不存在")
+
+    try:
+        pdf_path = await _ensure_preview_pdf(db_result.ppt_path)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="PPT文件不存在")
+    except RuntimeError as exc:
+        logger.error("PPT 预览 PDF 生成失败: %s", exc)
+        raise HTTPException(status_code=500, detail=str(exc))
+
+    filename = os.path.basename(pdf_path)
+    return FileResponse(
+        path=pdf_path,
+        filename=filename,
+        media_type="application/pdf",
     )
 
 

@@ -83,6 +83,7 @@ export const coursewareApi = {
     downloadWord: (id) => `/api/courseware/${id}/download/word`,
     downloadGame: (id) => `/api/courseware/${id}/download/game`,
     previewGame: (id) => api.get(`/courseware/${id}/preview/game`),
+    previewPptPdfBlob: (id) => api.get(`/courseware/${id}/preview/ppt-pdf`, { responseType: 'blob' }),
     // 预览用：获取文件 Buffer 供 vue-office 渲染
     previewPptBlob: (id) => api.get(`/courseware/${id}/download/ppt`, { responseType: 'arraybuffer' }),
     previewWordBlob: (id) => api.get(`/courseware/${id}/download/word`, { responseType: 'arraybuffer' }),
