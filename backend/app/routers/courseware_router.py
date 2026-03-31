@@ -22,10 +22,24 @@ from app.agents.services.game_generator import game_generator_service
 from app.agents.services.rag_service import rag_service
 from app.services.auth_service import get_current_user
 from app.database import get_db
+from app.config import settings
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/courseware", tags=["课件生成"])
+
+# ─── 常量与工具函数 ────────────────────────────────────────
+
+EXTENSION_KIND_MAP = {
+    ".pptx": "ppt", ".ppt": "ppt",
+    ".docx": "word", ".doc": "word",
+    ".html": "game", ".htm": "game",
+    ".js": "script",
+    ".png": "image", ".jpg": "image", ".jpeg": "image",
+    ".txt": "text",
+    ".pdf": "pdf",
+}
+
 
 def _safe_getsize(path: str | None) -> int:
     if not path:
@@ -110,6 +124,11 @@ async def _ensure_preview_pdf(source_path: str) -> str:
     return await asyncio.to_thread(_convert_office_to_pdf, source_path)
 
 
+def _infer_kind(filename: str) -> str:
+    ext = Path(filename).suffix.lower()
+    return EXTENSION_KIND_MAP.get(ext, "other")
+
+
 # ─── 内部工具函数 ────────────────────────────────────────────
 
 async def _get_courseware(
@@ -165,6 +184,93 @@ async def _collect_context(
     return reference_summary, rag_context
 
 
+async def _scan_and_register_outputs(
+    db: AsyncSession,
+    output_dir: str,
+    user_id: _uuid.UUID,
+    session_id: _uuid.UUID,
+    courseware_id: _uuid.UUID,
+    metadata_map: dict[str, dict] = None,
+) -> list[DBOutputedFile]:
+    """扫描 output_dir 下所有文件，为新增的文件创建 DBOutputedFile 记录。
+    如果文件已在数据库中，则跳过（避免重复插入）。"""
+    if metadata_map is None:
+        metadata_map = {}
+
+    dir_path = Path(output_dir)
+    if not dir_path.is_dir():
+        logger.warning("产出目录不存在，跳过扫描: %s", output_dir)
+        return []
+
+    # 先查出数据库中该课件已绑定的所有文件名
+    exist_result = await db.execute(
+        select(DBOutputedFile.filename)
+        .where(DBOutputedFile.courseware_id == courseware_id)
+    )
+    existing_filenames = set(exist_result.scalars().all())
+
+    registered: list[DBOutputedFile] = []
+    added_count = 0
+    
+    for file_path in sorted(dir_path.iterdir()):
+        if not file_path.is_file():
+            continue
+
+        # 跳过预览用的 PDF 文件
+        if file_path.name.endswith(".preview.pdf"):
+            continue
+
+        filename = file_path.name
+        
+        # 如果文件已存在且无需更新 metadata，跳过
+        if filename in existing_filenames:
+            # TODO: 如果后续有更新元数据/文件大小的需求，可以在这里执行 Update
+            continue
+
+        kind = _infer_kind(filename)
+        meta = metadata_map.get(kind)
+
+        record = DBOutputedFile(
+            user_id=user_id,
+            session_id=session_id,
+            courseware_id=courseware_id,
+            kind=kind,
+            filename=filename,
+            file_path=str(file_path),
+            file_size=_safe_getsize(str(file_path)),
+            metadata_json=meta,
+        )
+        db.add(record)
+        registered.append(record)
+        added_count += 1
+
+    if added_count > 0:
+        await db.flush()
+        logger.info(
+            "动态扫描目录 %s，新增发现并注册了 %d 个兜底文件",
+            output_dir, added_count,
+        )
+
+    # 查出合并后的全量列表并返回
+    final_result = await db.execute(
+        select(DBOutputedFile)
+        .where(DBOutputedFile.courseware_id == courseware_id)
+        .order_by(DBOutputedFile.created_at)
+    )
+    return list(final_result.scalars().all())
+
+
+def _serialize_output_file(f: DBOutputedFile) -> dict:
+    return {
+        "id": str(f.id),
+        "kind": f.kind,
+        "filename": f.filename,
+        "file_size": f.file_size,
+        "metadata": f.metadata_json,
+        "created_at": f.created_at.isoformat() if f.created_at else None,
+    }
+
+
 # ─── API 路由 ──────────────────────────────────────────────
 
 @router.post("/generate")
@@ -193,6 +299,9 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
     db.add(db_result)
     await db.flush()
 
+    # 用于收集结构化元数据，后续附加到文件记录中
+    metadata_map: dict[str, dict] = {}
+
     try:
         # 收集上下文（附件摘要 + RAG）
         reference_summary, rag_context = await _collect_context(db, session, intent)
@@ -201,7 +310,7 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
         if request.generate_ppt:
             ppt_outline = None
             try:
-                ppt_path = await codex_ppt_generator_service.generate(
+                await codex_ppt_generator_service.generate(
                     intent=intent, 
                     session_id=str(session.id), 
                     reference_summary=reference_summary, 
@@ -212,58 +321,39 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
                 )
             except Exception as codex_err:
                 logger.warning(f"Codex PPT 生成失败，回退到 python-pptx: {codex_err}")
-                ppt_path, ppt_outline = await ppt_generator_service.generate(
+                _, ppt_outline = await ppt_generator_service.generate(
                     intent, str(session.id), reference_summary, rag_context
                 )
-            db_result.ppt_path = ppt_path
             if ppt_outline is not None:
-                db_result.ppt_outline = ppt_outline.model_dump()
-            db.add(DBOutputedFile(
-                user_id=user.id,
-                session_id=session.id,
-                courseware_id=db_result.id,
-                kind="ppt",
-                filename=os.path.basename(ppt_path),
-                file_path=ppt_path,
-                file_size=_safe_getsize(ppt_path),
-            ))
+                metadata_map["ppt"] = ppt_outline.model_dump()
 
         # 生成Word教案
         if request.generate_word:
-            word_path, lesson_plan = await word_generator_service.generate(
+            _, lesson_plan = await word_generator_service.generate(
                 intent=intent, 
                 session_id=str(session.id), 
                 reference_summary=reference_summary, 
                 rag_context=rag_context,
             )
-            db_result.word_path = word_path
             if lesson_plan is not None:
-                db_result.lesson_plan = lesson_plan.model_dump()
-            db.add(DBOutputedFile(
-                user_id=user.id,
-                session_id=session.id,
-                courseware_id=db_result.id,
-                kind="word",
-                filename=os.path.basename(word_path),
-                file_path=word_path,
-                file_size=_safe_getsize(word_path),
-            ))
+                metadata_map["word"] = lesson_plan.model_dump()
 
         # 生成互动游戏
         if request.generate_game:
-            game_path = await game_generator_service.generate(
+            await game_generator_service.generate(
                 intent, str(session.id), request.game_type
             )
-            db_result.game_path = game_path
-            db.add(DBOutputedFile(
-                user_id=user.id,
-                session_id=session.id,
-                courseware_id=db_result.id,
-                kind="game",
-                filename=os.path.basename(game_path),
-                file_path=game_path,
-                file_size=_safe_getsize(game_path),
-            ))
+
+        # 扫描产出目录，批量入库
+        output_dir = os.path.join(settings.OUTPUT_DIR, str(session.id))
+        files = await _scan_and_register_outputs(
+            db=db,
+            output_dir=output_dir,
+            user_id=user.id,
+            session_id=session.id,
+            courseware_id=db_result.id,
+            metadata_map=metadata_map,
+        )
 
         db_result.status = CoursewareStatus.COMPLETED.value
         await db.flush()
@@ -271,9 +361,7 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
         return {
             "id": str(db_result.id),
             "status": db_result.status,
-            "ppt_path": db_result.ppt_path,
-            "word_path": db_result.word_path,
-            "game_path": db_result.game_path,
+            "files": [_serialize_output_file(f) for f in files],
             "message": "课件生成成功！",
         }
 
@@ -297,15 +385,22 @@ async def get_courseware(courseware_id: str, user: DBUser = Depends(get_current_
     session = session_result.scalar_one_or_none()
     intent = (session.teaching_intent or {}) if session else {}
 
+    # ======= 新增：获取时先扫描目录进行兜底拾遗，捕获异步产生的文件 =======
+    output_dir = os.path.join(settings.OUTPUT_DIR, str(db_result.session_id))
+    files = await _scan_and_register_outputs(
+        db=db,
+        output_dir=output_dir,
+        user_id=user.id,
+        session_id=db_result.session_id,
+        courseware_id=db_result.id,
+    )
+    await db.commit() # 确保新增文件被永久保存
+
     return {
         "id": str(db_result.id),
         "session_id": str(db_result.session_id),
         "status": db_result.status,
-        "ppt_path": db_result.ppt_path,
-        "word_path": db_result.word_path,
-        "game_path": db_result.game_path,
-        "ppt_outline": db_result.ppt_outline,
-        "lesson_plan": db_result.lesson_plan,
+        "files": [_serialize_output_file(f) for f in files],
         "topic": intent.get("topic", ""),
         "grade_level": intent.get("grade_level", ""),
         "subject": intent.get("subject", ""),
@@ -316,7 +411,7 @@ async def get_courseware(courseware_id: str, user: DBUser = Depends(get_current_
 
 @router.get("/session/{session_id}")
 async def get_courseware_by_session(session_id: str, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    """获取与特定关联会话的最新一次生成的课件结果"""
+    """获取与特定关联会话的最新一次生成的课件结果（兼容通过多智能体在后台生成文件的场景）"""
     result = await db.execute(
         select(DBCoursewareResult)
         .join(DBChatSession, DBCoursewareResult.session_id == DBChatSession.id)
@@ -327,95 +422,242 @@ async def get_courseware_by_session(session_id: str, user: DBUser = Depends(get_
     )
     db_result = result.scalars().first()
     
+    output_dir = os.path.join(settings.OUTPUT_DIR, str(session_id))
+    dir_path = Path(output_dir)
+    has_files = dir_path.is_dir() and any(f.is_file() for f in dir_path.iterdir())
+    
     if not db_result:
-        raise HTTPException(status_code=404, detail="未找到该会话关联的课件")
+        if not has_files:
+            raise HTTPException(status_code=404, detail="未找到该会话关联的课件")
+        
+        # 智能体可能绕过了/generate接口直接写入了文件，我们需要为其懒加载一个 CoursewareResult
+        session_exec = await db.execute(
+            select(DBChatSession).where(
+                DBChatSession.id == _uuid.UUID(session_id),
+                DBChatSession.user_id == user.id,
+            )
+        )
+        chat_session = session_exec.scalar_one_or_none()
+        if not chat_session:
+            raise HTTPException(status_code=404, detail="会话不存在")
+            
+        db_result = DBCoursewareResult(
+            session_id=chat_session.id,
+            status=CoursewareStatus.COMPLETED.value
+        )
+        db.add(db_result)
+        await db.flush()
+
+    # ======= 新增：获取时先扫描目录进行兜底拾遗，捕获异步产生的文件 =======
+    files = await _scan_and_register_outputs(
+        db=db,
+        output_dir=output_dir,
+        user_id=user.id,
+        session_id=db_result.session_id,
+        courseware_id=db_result.id,
+    )
+    await db.commit()
 
     return {
         "id": str(db_result.id),
         "session_id": str(db_result.session_id),
         "status": db_result.status,
-        "ppt_path": db_result.ppt_path,
-        "word_path": db_result.word_path,
-        "game_path": db_result.game_path,
+        "files": [_serialize_output_file(f) for f in files],
         "created_at": db_result.created_at.isoformat(),
     }
 
 
+@router.get("/{courseware_id}/files")
+async def list_courseware_files(courseware_id: str, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """列出某次课件生成的所有产出文件"""
+    db_result = await _get_courseware(db, courseware_id, user.id)
+    if not db_result:
+        raise HTTPException(status_code=404, detail="课件不存在")
+
+    files_result = await db.execute(
+        select(DBOutputedFile)
+        .where(DBOutputedFile.courseware_id == db_result.id)
+        .order_by(DBOutputedFile.created_at)
+    )
+    files = files_result.scalars().all()
+    return [_serialize_output_file(f) for f in files]
+
+
+# ─── 通用文件下载 / 预览 ───────────────────────────────────
+
+async def _get_output_file(
+    db: AsyncSession,
+    file_id: str,
+    user_id: _uuid.UUID,
+) -> DBOutputedFile:
+    """获取产出文件记录（带用户归属校验）"""
+    result = await db.execute(
+        select(DBOutputedFile).where(
+            DBOutputedFile.id == file_id,
+            DBOutputedFile.user_id == user_id,
+        )
+    )
+    record = result.scalar_one_or_none()
+    if not record:
+        raise HTTPException(status_code=404, detail="文件不存在")
+    if not os.path.exists(record.file_path):
+        raise HTTPException(status_code=404, detail="文件已被删除或不可用")
+    return record
+
+
+@router.get("/files/{file_id}/download")
+async def download_file(file_id: str, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """通用文件下载"""
+    record = await _get_output_file(db, file_id, user.id)
+
+    media_types = {
+        "ppt": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "word": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "game": "text/html",
+        "pdf": "application/pdf",
+        "image": "image/png",
+    }
+    media_type = media_types.get(record.kind, "application/octet-stream")
+
+    return FileResponse(
+        path=record.file_path,
+        filename=record.filename,
+        media_type=media_type,
+    )
+
+
+@router.get("/files/{file_id}/preview")
+async def preview_file(file_id: str, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """通用文件预览
+
+    - PPT: 转 PDF 返回
+    - Word: 返回文件 blob
+    - HTML (game): 返回 { html: ... } JSON
+    - 其他: 直接返回文件
+    """
+    record = await _get_output_file(db, file_id, user.id)
+
+    # PPT → 转 PDF 预览
+    if record.kind == "ppt":
+        try:
+            pdf_path = await _ensure_preview_pdf(record.file_path)
+        except FileNotFoundError:
+            raise HTTPException(status_code=404, detail="PPT文件不存在")
+        except RuntimeError as exc:
+            logger.error("PPT 预览 PDF 生成失败: %s", exc)
+            raise HTTPException(status_code=500, detail=str(exc))
+        return FileResponse(
+            path=pdf_path,
+            filename=os.path.basename(pdf_path),
+            media_type="application/pdf",
+        )
+
+    # Game (HTML) → 返回 JSON 嵌入内容
+    if record.kind == "game":
+        with open(record.file_path, "r", encoding="utf-8") as f:
+            content = f.read()
+        return {"html": content}
+
+    # Word / 其他 → 直接返回文件
+    media_types = {
+        "word": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "pdf": "application/pdf",
+        "image": "image/png",
+    }
+    media_type = media_types.get(record.kind, "application/octet-stream")
+    return FileResponse(
+        path=record.file_path,
+        filename=record.filename,
+        media_type=media_type,
+    )
+
+
+# ─── 兼容旧端点（逐步废弃） ────────────────────────────────
+
+async def _find_file_by_kind(
+    db: AsyncSession,
+    courseware_id: str,
+    user_id: _uuid.UUID,
+    kind: str,
+) -> DBOutputedFile:
+    """按 kind 查找课件关联的产出文件"""
+    db_result = await _get_courseware(db, courseware_id, user_id)
+    if not db_result:
+        raise HTTPException(status_code=404, detail="课件不存在")
+
+    file_result = await db.execute(
+        select(DBOutputedFile).where(
+            DBOutputedFile.courseware_id == db_result.id,
+            DBOutputedFile.kind == kind,
+        ).order_by(DBOutputedFile.created_at.desc())
+    )
+    record = file_result.scalars().first()
+    if not record or not os.path.exists(record.file_path):
+        raise HTTPException(status_code=404, detail=f"{kind.upper()} 文件不存在")
+    return record
+
+
 @router.get("/{courseware_id}/download/ppt")
 async def download_ppt(courseware_id: str, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    """下载PPT文件"""
-    db_result = await _get_courseware(db, courseware_id, user.id)
-    if not db_result or not db_result.ppt_path:
-        raise HTTPException(status_code=404, detail="PPT文件不存在")
-    filename = os.path.basename(db_result.ppt_path)
+    """下载PPT文件（兼容旧接口）"""
+    record = await _find_file_by_kind(db, courseware_id, user.id, "ppt")
     return FileResponse(
-        path=db_result.ppt_path,
-        filename=filename,
+        path=record.file_path,
+        filename=record.filename,
         media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
     )
 
 
 @router.get("/{courseware_id}/preview/ppt-pdf")
 async def preview_ppt_as_pdf(courseware_id: str, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    """将 PPT 转为 PDF 后返回，供前端稳定预览"""
-    db_result = await _get_courseware(db, courseware_id, user.id)
-    if not db_result or not db_result.ppt_path:
-        raise HTTPException(status_code=404, detail="PPT文件不存在")
-
+    """将 PPT 转为 PDF 后返回（兼容旧接口）"""
+    record = await _find_file_by_kind(db, courseware_id, user.id, "ppt")
     try:
-        pdf_path = await _ensure_preview_pdf(db_result.ppt_path)
+        pdf_path = await _ensure_preview_pdf(record.file_path)
     except FileNotFoundError:
         raise HTTPException(status_code=404, detail="PPT文件不存在")
     except RuntimeError as exc:
         logger.error("PPT 预览 PDF 生成失败: %s", exc)
         raise HTTPException(status_code=500, detail=str(exc))
-
-    filename = os.path.basename(pdf_path)
     return FileResponse(
         path=pdf_path,
-        filename=filename,
+        filename=os.path.basename(pdf_path),
         media_type="application/pdf",
     )
 
 
 @router.get("/{courseware_id}/download/word")
 async def download_word(courseware_id: str, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    """下载Word文件"""
-    db_result = await _get_courseware(db, courseware_id, user.id)
-    if not db_result or not db_result.word_path:
-        raise HTTPException(status_code=404, detail="Word文件不存在")
-    filename = os.path.basename(db_result.word_path)
+    """下载Word文件（兼容旧接口）"""
+    record = await _find_file_by_kind(db, courseware_id, user.id, "word")
     return FileResponse(
-        path=db_result.word_path,
-        filename=filename,
+        path=record.file_path,
+        filename=record.filename,
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     )
 
 
 @router.get("/{courseware_id}/download/game")
 async def download_game(courseware_id: str, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    """下载互动游戏HTML"""
-    db_result = await _get_courseware(db, courseware_id, user.id)
-    if not db_result or not db_result.game_path:
-        raise HTTPException(status_code=404, detail="游戏文件不存在")
-    filename = os.path.basename(db_result.game_path)
+    """下载互动游戏HTML（兼容旧接口）"""
+    record = await _find_file_by_kind(db, courseware_id, user.id, "game")
     return FileResponse(
-        path=db_result.game_path,
-        filename=filename,
+        path=record.file_path,
+        filename=record.filename,
         media_type="text/html",
     )
 
 
 @router.get("/{courseware_id}/preview/game")
 async def preview_game(courseware_id: str, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    """预览互动游戏"""
-    db_result = await _get_courseware(db, courseware_id, user.id)
-    if not db_result or not db_result.game_path:
-        raise HTTPException(status_code=404, detail="游戏文件不存在")
-    with open(db_result.game_path, "r", encoding="utf-8") as f:
+    """预览互动游戏（兼容旧接口）"""
+    record = await _find_file_by_kind(db, courseware_id, user.id, "game")
+    with open(record.file_path, "r", encoding="utf-8") as f:
         content = f.read()
     return {"html": content}
 
+
+# ─── 修改重新生成 ──────────────────────────────────────────
 
 @router.post("/modify")
 async def modify_courseware(request: ModifyRequest, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
@@ -440,12 +682,21 @@ async def modify_courseware(request: ModifyRequest, user: DBUser = Depends(get_c
     # 重建上下文（与首次生成一致）
     reference_summary, rag_context = await _collect_context(db, session, intent)
 
+    # 查询该课件已有的文件类型，用于决定重新生成哪些
+    existing_files_result = await db.execute(
+        select(DBOutputedFile.kind)
+        .where(DBOutputedFile.courseware_id == db_result.id)
+    )
+    existing_kinds = set(existing_files_result.scalars().all())
+
+    metadata_map: dict[str, dict] = {}
+
     try:
-        # 重新生成PPT（优先 Codex，fallback python-pptx）
-        if db_result.ppt_path:
+        # 重新生成PPT
+        if "ppt" in existing_kinds:
             ppt_outline = None
             try:
-                ppt_path = await codex_ppt_generator_service.generate(
+                await codex_ppt_generator_service.generate(
                     intent=intent, 
                     session_id=str(db_result.session_id),
                     reference_summary=reference_summary,
@@ -454,50 +705,42 @@ async def modify_courseware(request: ModifyRequest, user: DBUser = Depends(get_c
                 )
             except Exception as codex_err:
                 logger.warning(f"Codex PPT 修改生成失败，回退: {codex_err}")
-                ppt_path, ppt_outline = await ppt_generator_service.generate(
+                _, ppt_outline = await ppt_generator_service.generate(
                     intent, str(db_result.session_id),
                     reference_summary=reference_summary,
                     rag_context=rag_context,
                 )
-            db_result.ppt_path = ppt_path
             if ppt_outline is not None:
-                db_result.ppt_outline = ppt_outline.model_dump()
-            db.add(DBOutputedFile(
-                user_id=user.id,
-                session_id=db_result.session_id,
-                courseware_id=db_result.id,
-                kind="ppt",
-                filename=os.path.basename(ppt_path),
-                file_path=ppt_path,
-                file_size=_safe_getsize(ppt_path),
-            ))
+                metadata_map["ppt"] = ppt_outline.model_dump()
 
         # 重新生成Word
-        if db_result.word_path:
-            word_path, lesson_plan = await word_generator_service.generate(
+        if "word" in existing_kinds:
+            _, lesson_plan = await word_generator_service.generate(
                 intent=intent, 
                 session_id=str(db_result.session_id),
                 reference_summary=reference_summary,
                 rag_context=rag_context,
             )
-            db_result.word_path = word_path
             if lesson_plan is not None:
-                db_result.lesson_plan = lesson_plan.model_dump()
-            db.add(DBOutputedFile(
-                user_id=user.id,
-                session_id=db_result.session_id,
-                courseware_id=db_result.id,
-                kind="word",
-                filename=os.path.basename(word_path),
-                file_path=word_path,
-                file_size=_safe_getsize(word_path),
-            ))
+                metadata_map["word"] = lesson_plan.model_dump()
+
+        # 扫描产出目录，批量入库
+        output_dir = os.path.join(settings.OUTPUT_DIR, str(db_result.session_id))
+        files = await _scan_and_register_outputs(
+            db=db,
+            output_dir=output_dir,
+            user_id=user.id,
+            session_id=db_result.session_id,
+            courseware_id=db_result.id,
+            metadata_map=metadata_map,
+        )
 
         await db.flush()
 
         return {
             "id": str(db_result.id),
             "status": "completed",
+            "files": [_serialize_output_file(f) for f in files],
             "message": "课件已根据修改意见重新生成",
         }
     except Exception as e:

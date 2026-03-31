@@ -100,3 +100,4 @@ _run_backend.bat
 _run_frontend.bat
 
 test/
+.VSCodeCounter/

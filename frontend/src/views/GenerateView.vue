@@ -66,9 +66,14 @@
 
           <template v-if="courseware.id">
             <div class="export-grid">
-              <button v-if="courseware.ppt_path" class="ghost-btn wide" @click="download('ppt')">下载 PPT</button>
-              <button v-if="courseware.word_path" class="ghost-btn wide" @click="download('word')">下载 Word</button>
-              <button v-if="courseware.game_path" class="ghost-btn wide" @click="download('game')">下载游戏</button>
+              <button
+                v-for="f in downloadableFiles"
+                :key="f.id"
+                class="ghost-btn wide"
+                @click="downloadByFileId(f.id)"
+              >
+                下载 {{ kindLabel(f.kind) }}
+              </button>
               <button class="ghost-btn wide" :disabled="generating" @click="startGenerate">重新生成</button>
             </div>
           </template>
@@ -82,10 +87,13 @@
               <h2>实时预览</h2>
               <p class="sub">{{ statusText }}</p>
             </div>
-            <el-tabs v-if="courseware.id" v-model="activeTab" class="header-tabs">
-              <el-tab-pane v-if="courseware.ppt_path" label="PPT 预览" name="ppt" />
-              <el-tab-pane v-if="courseware.word_path" label="Word 预览" name="word" />
-              <el-tab-pane v-if="courseware.game_path" label="小游戏预览" name="game" />
+            <el-tabs v-if="previewableTabs.length" v-model="activeTab" class="header-tabs">
+              <el-tab-pane
+                v-for="tab in previewableTabs"
+                :key="tab.name"
+                :label="tab.label"
+                :name="tab.name"
+              />
             </el-tabs>
           </div>
           <button class="ghost-btn expand-btn" @click="togglePreviewExpanded">
@@ -107,7 +115,8 @@
           </div>
 
           <div class="tab-content-area">
-            <div v-show="activeTab === 'ppt' && courseware.ppt_path" class="preview-shell">
+            <!-- PPT 预览 -->
+            <div v-show="activeTab === 'ppt'" class="preview-shell">
               <div v-if="previewLoading.ppt" class="state">PPT 正在加载...</div>
               <div v-else-if="pptPdfUrl" class="pdf-wrap">
                 <iframe class="pdf-frame" :src="pptPdfUrl" title="PPT PDF 预览"></iframe>
@@ -126,7 +135,8 @@
               </div>
             </div>
 
-            <div v-show="activeTab === 'word' && courseware.word_path" class="preview-shell">
+            <!-- Word 预览 -->
+            <div v-show="activeTab === 'word'" class="preview-shell">
               <div v-if="previewLoading.word" class="state">Word 正在加载...</div>
               <div v-else-if="wordData" class="office-wrap word-wrap">
                 <VueOfficeDocx :src="wordData" class="office-view word-view" @rendered="onWordRendered" @error="onWordError" />
@@ -137,7 +147,8 @@
               </div>
             </div>
 
-            <div v-show="activeTab === 'game' && courseware.game_path" class="preview-shell">
+            <!-- 小游戏预览 -->
+            <div v-show="activeTab === 'game'" class="preview-shell">
               <div v-if="previewLoading.game" class="state">小游戏正在加载...</div>
               <div v-else-if="gameHtml" class="game-wrap">
                 <iframe
@@ -146,7 +157,7 @@
                   title="小游戏预览"
                   sandbox="allow-scripts allow-same-origin"
                 ></iframe>
-                <button class="ghost-btn" @click="download('game')">在新窗口打开</button>
+                <button class="ghost-btn" @click="downloadFirstOfKind('game')">在新窗口打开</button>
               </div>
               <div v-else class="fallback">
                 <p>{{ previewError.game || '小游戏预览不可用，可以直接下载查看。' }}</p>
@@ -184,6 +195,7 @@ const previewExpanded = ref(false)
 
 const intentData = ref(null)
 const courseware = ref({})
+const coursewareFiles = ref([])  // 产出文件列表
 const activeTab = ref('ppt')
 const resolvedSessionId = ref('')
 
@@ -194,6 +206,8 @@ const gameHtml = ref('')
 
 const previewLoading = ref({ ppt: false, word: false, game: false })
 const previewError = ref({ ppt: '', word: '', game: '' })
+
+// ── Computed ──
 
 const routeCoursewareId = computed(() => {
   const queryId = typeof route.query.coursewareId === 'string' ? route.query.coursewareId : ''
@@ -226,10 +240,48 @@ const intentTags = computed(() => {
   return tags
 })
 
-const pptOutlineSlides = computed(() => courseware.value?.ppt_outline?.slides || [])
+// 从文件列表中找到各 kind 的文件
+const filesByKind = computed(() => {
+  const map = {}
+  for (const f of coursewareFiles.value) {
+    if (!map[f.kind]) map[f.kind] = []
+    map[f.kind].push(f)
+  }
+  return map
+})
 
+// 可下载的主要文件（ppt/word/game）
+const downloadableFiles = computed(() => {
+  const mainKinds = ['ppt', 'word', 'game']
+  const result = []
+  for (const kind of mainKinds) {
+    const files = filesByKind.value[kind]
+    if (files && files.length > 0) {
+      result.push(files[0])  // 取最新的一个
+    }
+  }
+  return result
+})
+
+// 预览标签页
+const previewableTabs = computed(() => {
+  const tabs = []
+  if (filesByKind.value.ppt) tabs.push({ name: 'ppt', label: 'PPT 预览' })
+  if (filesByKind.value.word) tabs.push({ name: 'word', label: 'Word 预览' })
+  if (filesByKind.value.game) tabs.push({ name: 'game', label: '小游戏预览' })
+  return tabs
+})
+
+// 从文件 metadata 中获取 outline
+const pptOutlineSlides = computed(() => {
+  const pptFile = (filesByKind.value.ppt || [])[0]
+  return pptFile?.metadata?.slides || []
+})
+
+// 从文件 metadata 中获取 lesson plan fallback
 const lessonPlanFallbackText = computed(() => {
-  const plan = courseware.value?.lesson_plan
+  const wordFile = (filesByKind.value.word || [])[0]
+  const plan = wordFile?.metadata
   if (!plan) return '当前没有可展示的教案摘要信息。'
   const lines = []
   if (plan.title) lines.push(`标题：${plan.title}`)
@@ -242,6 +294,13 @@ const lessonPlanFallbackText = computed(() => {
   if (plan.homework?.length) lines.push(`课后作业：${plan.homework.join('；')}`)
   return lines.join('\n\n') || '当前没有可展示的教案摘要信息。'
 })
+
+// ── Methods ──
+
+const kindLabel = (kind) => {
+  const labels = { ppt: 'PPT', word: 'Word', game: '游戏' }
+  return labels[kind] || kind
+}
 
 const selectMode = (selectedMode) => {
   mode.value = selectedMode
@@ -282,15 +341,16 @@ const onWordError = (e) => {
 
 const clearGeneratedResult = () => {
   courseware.value = {}
+  coursewareFiles.value = []
   activeTab.value = 'ppt'
   resetPreviewFlags()
   revokePreviewUrls()
 }
 
-const chooseFirstTab = (detail) => {
-  if (detail.ppt_path) activeTab.value = 'ppt'
-  else if (detail.word_path) activeTab.value = 'word'
-  else if (detail.game_path) activeTab.value = 'game'
+const chooseFirstTab = () => {
+  if (filesByKind.value.ppt) activeTab.value = 'ppt'
+  else if (filesByKind.value.word) activeTab.value = 'word'
+  else if (filesByKind.value.game) activeTab.value = 'game'
 }
 
 const formatSlideContent = (content) => {
@@ -312,11 +372,13 @@ const fetchIntent = async (sessionId) => {
   }
 }
 
-const loadPptPreview = async (coursewareId) => {
+// ── 基于文件列表的预览加载 ──
+
+const loadPptPreview = async (fileId) => {
   previewLoading.value.ppt = true
   previewError.value.ppt = ''
   try {
-    const response = await coursewareApi.previewPptPdfBlob(coursewareId)
+    const response = await coursewareApi.previewFileBlob(fileId)
     pptPdfUrl.value = URL.createObjectURL(response.data)
   } catch (error) {
     console.error('loadPptPreview failed', error)
@@ -326,11 +388,11 @@ const loadPptPreview = async (coursewareId) => {
   }
 }
 
-const loadWordPreview = async (coursewareId) => {
+const loadWordPreview = async (fileId) => {
   previewLoading.value.word = true
   previewError.value.word = ''
   try {
-    const response = await coursewareApi.previewWordBlob(coursewareId)
+    const response = await coursewareApi.previewFileBuffer(fileId)
     wordData.value = response.data
   } catch (error) {
     console.error('loadWordPreview failed', error)
@@ -340,11 +402,11 @@ const loadWordPreview = async (coursewareId) => {
   }
 }
 
-const loadGamePreview = async (coursewareId) => {
+const loadGamePreview = async (fileId) => {
   previewLoading.value.game = true
   previewError.value.game = ''
   try {
-    const response = await coursewareApi.previewGame(coursewareId)
+    const response = await coursewareApi.previewFile(fileId)
     gameHtml.value = response.data?.html || ''
     if (!gameHtml.value) previewError.value.game = '没有获取到可嵌入的游戏 HTML。'
   } catch (error) {
@@ -355,13 +417,18 @@ const loadGamePreview = async (coursewareId) => {
   }
 }
 
-const loadPreviewAssets = async (detail) => {
+const loadPreviewAssets = async () => {
   revokePreviewUrls()
   resetPreviewFlags()
   const tasks = []
-  if (detail.ppt_path) tasks.push(loadPptPreview(detail.id))
-  if (detail.word_path) tasks.push(loadWordPreview(detail.id))
-  if (detail.game_path) tasks.push(loadGamePreview(detail.id))
+
+  const pptFile = (filesByKind.value.ppt || [])[0]
+  const wordFile = (filesByKind.value.word || [])[0]
+  const gameFile = (filesByKind.value.game || [])[0]
+
+  if (pptFile) tasks.push(loadPptPreview(pptFile.id))
+  if (wordFile) tasks.push(loadWordPreview(wordFile.id))
+  if (gameFile) tasks.push(loadGamePreview(gameFile.id))
   if (tasks.length) await Promise.allSettled(tasks)
 }
 
@@ -376,9 +443,10 @@ const loadCourseware = async (coursewareId, options = {}) => {
   try {
     const detail = await coursewareApi.get(coursewareId)
     courseware.value = detail.data || {}
+    coursewareFiles.value = courseware.value.files || []
     if (courseware.value.session_id) resolvedSessionId.value = courseware.value.session_id
-    chooseFirstTab(courseware.value)
-    await loadPreviewAssets(courseware.value)
+    chooseFirstTab()
+    await loadPreviewAssets()
   } catch (error) {
     console.error('loadCourseware failed', error)
     clearGeneratedResult()
@@ -450,13 +518,14 @@ const startGenerate = async () => {
   }
 }
 
-const download = (type) => {
-  if (!courseware.value.id) return
-  let url = ''
-  if (type === 'ppt') url = coursewareApi.downloadPpt(courseware.value.id)
-  else if (type === 'word') url = coursewareApi.downloadWord(courseware.value.id)
-  else if (type === 'game') url = coursewareApi.downloadGame(courseware.value.id)
+const downloadByFileId = (fileId) => {
+  const url = coursewareApi.downloadFileUrl(fileId)
   if (url) window.open(url, '_blank', 'noopener')
+}
+
+const downloadFirstOfKind = (kind) => {
+  const file = (filesByKind.value[kind] || [])[0]
+  if (file) downloadByFileId(file.id)
 }
 
 const goBack = () => {
