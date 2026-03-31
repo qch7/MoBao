@@ -779,6 +779,7 @@ const handleSend = async () => {
       type: f.type,
     })),
   }
+
   messages.value.push(userMsg)
   inputText.value = ''
   clearAllFiles()
@@ -787,44 +788,77 @@ const handleSend = async () => {
   loading.value.send = true
   loading.value.reply = true
 
+  // ✅ 创建 AI 消息（用于流式更新）
+  const assistantMsg = {
+    role: 'assistant',
+    content: '',
+    time: new Date().toLocaleTimeString(),
+    toolSources: [],
+    toolSummary: '',
+  }
+  messages.value.push(assistantMsg)
+  const idx = messages.value.length - 1
+  await scrollToBottom()
+
   try {
     const payload = {
       session_id: currentSessionId.value,
       message: content,
       file_ids: successFiles.map(f => f.uploadedId).filter(Boolean),
     }
-    const res = await chatApi.send(payload)
-    const data = res.data || {}
 
-    if (data.session_id) {
-      currentSessionId.value = data.session_id
-      router.push({ name: 'ChatSession', params: { sessionId: data.session_id } })
-      fetchSessions()
-    }
+    await chatApi.streamSend(payload, (event) => {
+      const data = event.data
+      if (!data) return
 
-    const assistantMsg = {
-      role: 'assistant',
-      content: data.message || '课件智能体已收到你的需求，并正在进行分析与规划。',
-      time: new Date().toLocaleTimeString(),
-      toolSources: Array.isArray(data.tool_sources) ? data.tool_sources : [],
-      toolSummary: data.tool_summary || '',
-    }
-    messages.value.push(assistantMsg)
-    await scrollToBottom()
-    void narrateLatestAssistantReply(assistantMsg)
+      // ==============================
+      // 🔴 流式 chunk：实时追加 + 强制刷新视图
+      // ==============================
+      if (data.type === 'chunk') {
+        messages.value[idx].content += data.delta
+        messages.value = [...messages.value] // ✅ 强制 Vue 刷新
+        scrollToBottom()
+      }
 
-    if (data.teaching_intent) {
-      const intent = data.teaching_intent
-      const parts = []
-      if (intent.subject) parts.push(`学科: ${intent.subject}`)
-      if (intent.topic) parts.push(`主题: ${intent.topic}`)
-      if (intent.grade_level) parts.push(`学段: ${intent.grade_level}`)
-      if (intent.duration) parts.push(`时长: ${intent.duration}`)
-      intentSummary.value = parts.join(' | ') || ''
-    }
-    updateAgentState(data)
+      // ==============================
+      // 🟢 最终 done：完整渲染 MD + 状态更新
+      // ==============================
+      if (data.type === 'done') {
+        messages.value[idx].content = data.message
+        messages.value[idx].toolSources = data.tool_sources || []
+        messages.value[idx].toolSummary = data.tool_summary || ''
+        messages.value = [...messages.value]
+
+        if (data.session_id) {
+          currentSessionId.value = data.session_id
+          router.push({ name: 'ChatSession', params: { sessionId: data.session_id } })
+          fetchSessions()
+        }
+
+        // 教学意图
+        if (data.teaching_intent) {
+          const intent = data.teaching_intent
+          const parts = []
+          if (intent.subject) parts.push(`学科: ${intent.subject}`)
+          if (intent.topic) parts.push(`主题: ${intent.topic}`)
+          if (intent.grade_level) parts.push(`学段: ${intent.grade_level}`)
+          if (intent.duration) parts.push(`时长: ${intent.duration}`)
+          intentSummary.value = parts.join(' | ') || ''
+        }
+
+        updateAgentState(data)
+        scrollToBottom()
+        narrateLatestAssistantReply(messages.value[idx])
+      }
+
+      if (data.type === 'error') {
+        ElMessage.error(data.delta)
+      }
+    })
+
   } catch (e) {
-    ElMessage.error('发送消息失败，请稍后重试')
+    console.error('流式发送失败', e)
+    ElMessage.error('发送失败')
   } finally {
     loading.value.send = false
     loading.value.reply = false

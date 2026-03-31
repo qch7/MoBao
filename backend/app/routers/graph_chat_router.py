@@ -1,12 +1,15 @@
 """基于 LangGraph 的全新多模态对话智能体 API"""
+from tkinter import N
 import logging
-
+import asyncio
+import json
+from contextlib import suppress
 from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.entity import ChatRequest, ChatResponse, ChatSessionUpdateRequest
 from app.entity.db import DBUser
-from app.agents.services import graph_dialog_service, dialog_service
+from app.agents.services import chat, dialog_service,graph_dialog_service
 from app.services.auth_service import get_current_user
 from app.database import get_db
 
@@ -14,23 +17,67 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/agent/chat", tags=["多智能体分发交互"])
 
-@router.post("/send", response_model=ChatResponse)
+@router.post("/send")
 async def send_graph_message(
     request: ChatRequest,
     user: DBUser = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """
-    发送对话消息给基于 LangGraph 的多智能体系统。
-    系统自带 Supervisor 动态意图路由、自动多轮提问、自动RAG以及课件自动生成的图分发逻辑。
-    """
-    try:
-        response = await graph_dialog_service.process_graph_chat(db, request, user_id=user.id)
-        return response
-    except Exception as e:
-        logger.error("多智能体系统处理失败", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"多智能体系统处理失败: {str(e)}")
+)->StreamingResponse:
+    from app.database import AsyncSessionLocal
+    
+    queue: asyncio.Queue[bytes | None] = asyncio.Queue()
 
+    async def on_chunk(chunk: str) -> None:
+        await queue.put(_stream_payload_bytes({
+            "type": "chunk",
+            "delta": chunk
+        }))
+
+    async def produce() -> None:
+        async with AsyncSessionLocal() as db:
+            try:
+                # ✅ 调用流式方法
+                resp = await graph_dialog_service.process_graph_chat_stream(
+                    db=db,
+                    request=request,
+                    user_id=user.id,
+                    on_chunk=on_chunk
+                )
+
+                # ✅ 结束事件
+                await queue.put(_stream_payload_bytes({
+                    "type": "done",
+                    "delta": resp.message,
+                    **resp.model_dump()
+                }))
+
+            except Exception as e:
+                await queue.put(_stream_payload_bytes({
+                    "type": "error",
+                    "delta": str(e)
+                }))
+            finally:
+                await queue.put(None)
+
+    producer_task = asyncio.create_task(produce())
+
+    async def body():
+        try:
+            while True:
+                payload = await queue.get()
+                if payload is None:
+                    break
+                yield payload
+        finally:
+            if not producer_task.done():
+                producer_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await producer_task
+
+    return StreamingResponse(
+        body(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache"},
+    )
 # 此处重用现存逻辑来读取 DB，因为底层存取的表还是同一张表 (DBChatSession)
 @router.get("/sessions")
 async def list_sessions(
@@ -90,3 +137,17 @@ async def delete_session(
         raise HTTPException(status_code=400, detail="无效的会话ID")
     except LookupError:
         raise HTTPException(status_code=404, detail="会话不存在")
+
+import json  # 代码依赖json模块，必须导入
+
+def _stream_payload_bytes(payload: dict[str, object]) -> bytes:
+    """
+    将字典 payload 转换为 【NDJSON格式】 的字节流
+    格式规则：JSON字符串 + 换行符 + UTF-8编码
+    :param payload: 待序列化的字典
+    :return: 可直接用于网络传输的bytes
+    """
+    # 1. 序列化字典为JSON字符串（支持中文/特殊字符）
+    # 2. 追加换行符 \n（流式传输分隔符）
+    # 3. 编码为UTF-8字节流
+    return (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")

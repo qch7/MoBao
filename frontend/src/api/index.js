@@ -40,16 +40,41 @@ export const authApi = {
 
 // 对话相关API
 export const chatApi = {
-    // send: (data) => api.post('/chat/send', data),
-    // getSessions: () => api.get('/chat/sessions'),
-    // getSession: (id) => api.get(`/chat/sessions/${id}`),
-    // getIntent: (id) => api.get(`/chat/sessions/${id}/intent`),
-    send: (data) => api.post('/agent/chat/send', data), // 接入最新的 LangGraph 多智能体架构
+    send: (data) => api.post('/agent/chat/send', data),
     getSessions: () => api.get('/agent/chat/sessions'),
     getSession: (id) => api.get(`/agent/chat/sessions/${id}`),
-    getIntent: (id) => api.get(`/chat/sessions/${id}/intent`), // 仅获取数据库意图使用普通路由即可
+    getIntent: (id) => api.get(`/chat/sessions/${id}/intent`),
     updateSession: (id, data) => api.patch(`/agent/chat/sessions/${id}`, data),
     deleteSession: (id) => api.delete(`/agent/chat/sessions/${id}`),
+    streamSend: async (data, onEvent) => {
+  const token = localStorage.getItem('token')
+  const response = await fetch('/api/agent/chat/send', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+    body: JSON.stringify(data),
+  })
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+
+    const chunk = decoder.decode(value, { stream: true })
+    const items = chunk.match(/\{[\s\S]*?\}/g) || []
+
+    for (const item of items) {
+      try {
+        const json = JSON.parse(item)
+        onEvent({ data: json })
+      } catch (e) {}
+    }
+  }
+},    
 }
 
 // 工作台相关API

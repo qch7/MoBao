@@ -88,7 +88,7 @@ async def supervisor_node(state: SystemState) -> dict:
         }
 
     parser = PydanticOutputParser(pydantic_object=RouteResponse)
-    llm = create_agent_llm(state, "supervisor")
+    llm = create_agent_llm(state, "supervisor", streaming=True)
 
     prompt = ChatPromptTemplate.from_messages(
         [

@@ -39,7 +39,7 @@ async def review_js_code(
 
     # 构建一个精简的 state 用于 create_agent_llm
     mini_state = {"llm_configs": llm_configs or {}}
-    llm = create_agent_llm(mini_state, "reviewer")
+    llm = create_agent_llm(mini_state, "reviewer", streaming=True)
 
     prompt = ChatPromptTemplate.from_messages([
         ("system", load_prompt_section("reviewer.ppt_js")),
