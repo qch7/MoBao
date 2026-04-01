@@ -72,6 +72,9 @@ class Settings(BaseSettings):
     SESSION_RAG_TRIGGER_TURNS: int = 6
     SESSION_RAG_TOP_K: int = 4
 
+    # 是否开启流式输出
+    ENABLE_STREAMING: bool = True
+
     # 文件存储
     UPLOAD_DIR: str = "./data/uploads"
     OUTPUT_DIR: str = "./data/outputs"
@@ -106,6 +109,8 @@ class Settings(BaseSettings):
     CODEX_MODEL: str = "gpt-5.3-codex"
 
     # --- langsmith 工作流追踪配置 ---
+    LANGSMITH_ENABLED: bool = False
+    LANGSMITH_PROJECT: str = "MoBao-Project"
     LANGCHAIN_API_KEY: Optional[str] = None
 
     # Redis 配置

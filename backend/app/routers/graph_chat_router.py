@@ -2,18 +2,20 @@
 import logging
 
 from fastapi import APIRouter, HTTPException, Depends
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.entity import ChatRequest, ChatResponse, ChatSessionUpdateRequest
 from app.entity.db import DBUser
 from app.agents.services import graph_dialog_service, dialog_service
 from app.services.auth_service import get_current_user
 from app.database import get_db
+from app.config import settings
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/agent/chat", tags=["多智能体分发交互"])
 
-@router.post("/send", response_model=ChatResponse)
+@router.post("/send")
 async def send_graph_message(
     request: ChatRequest,
     user: DBUser = Depends(get_current_user),
@@ -24,8 +26,14 @@ async def send_graph_message(
     系统自带 Supervisor 动态意图路由、自动多轮提问、自动RAG以及课件自动生成的图分发逻辑。
     """
     try:
-        response = await graph_dialog_service.process_graph_chat(db, request, user_id=user.id)
-        return response
+        if getattr(settings, "ENABLE_STREAMING", False):
+            return StreamingResponse(
+                graph_dialog_service.process_graph_chat_stream(db, request, user_id=user.id),
+                media_type="text/event-stream",
+            )
+        else:
+            response = await graph_dialog_service.process_graph_chat(db, request, user_id=user.id)
+            return response
     except Exception as e:
         logger.error("多智能体系统处理失败", exc_info=True)
         raise HTTPException(status_code=500, detail=f"多智能体系统处理失败: {str(e)}")

@@ -2,7 +2,8 @@ import logging
 import re
 import uuid as _uuid
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, AsyncGenerator
+import json
 
 from sqlalchemy import select, update, func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -328,11 +329,19 @@ async def process_graph_chat(
             generated_labels.append("教案")
         latest_reply = f"我已经完成{'和'.join(generated_labels)}生成，您可以继续下载或提出修改意见。"
 
+    # 提取思考过程（Supervisor reasoning）
+    reasoning_parts = []
+    route_reason = final_state.get("route_reason", "")
+    if route_reason:
+        reasoning_parts.append(route_reason)
+    non_stream_reasoning = "\n".join(reasoning_parts) if reasoning_parts else None
+
     if latest_reply:
         assistant_msg = DBChatMessage(
             session_id=session.id,
             role=MessageRole.ASSISTANT.value,
             content=latest_reply,
+            reasoning=non_stream_reasoning,
         )
         db.add(assistant_msg)
         
@@ -423,3 +432,334 @@ async def process_graph_chat(
         active_memories=(memory_context or {}).get("active_memories", []),
         bound_profile=bound_profile,
     )
+
+
+async def process_graph_chat_stream(
+    db: AsyncSession, request: ChatRequest, user_id: Optional[_uuid.UUID] = None
+) -> AsyncGenerator[str, None]:
+    from app.agents.services.memory_service import (
+        ensure_session_exists,
+        add_message_to_memory,
+        get_memory_context,
+        check_and_summarize,
+        bind_profile_to_session,
+        get_bound_profile,
+        silently_extract_active_memories,
+    )
+    from langchain_core.utils.json import parse_partial_json
+
+    session = await get_or_create_session(db, request.session_id, user_id=user_id)
+    session_id = str(session.id)
+    user_id_str = str(user_id) if user_id else "anonymous"
+    is_new_session = request.session_id is None
+
+    try:
+        await ensure_session_exists(
+            session_id=session_id,
+            user_id=user_id_str,
+            metadata={
+                "title": session.title,
+                "created_at": session.created_at.isoformat() if session.created_at else None,
+            },
+        )
+        if is_new_session:
+            bound_profile = await _resolve_bound_profile_summary(
+                db=db,
+                user_id=user_id,
+                selected_profile_id=request.selected_profile_id,
+            )
+            if bound_profile:
+                await bind_profile_to_session(session_id, bound_profile)
+    except Exception as e:
+        logger.warning(f"Redis memory system unavailable: {e}")
+
+    user_msg = DBChatMessage(
+        session_id=session.id,
+        role=MessageRole.USER.value,
+        content=request.message,
+        attachments=request.file_ids or [],
+    )
+    db.add(user_msg)
+    await db.flush()
+
+    try:
+        await add_message_to_memory(
+            session_id=session_id,
+            role="user",
+            content=request.message,
+            metadata={"file_ids": request.file_ids},
+        )
+    except Exception as e:
+        logger.warning(f"Failed to add user message to memory: {e}")
+
+    command, payload = _extract_memory_command(request.message)
+    if command:
+        logger.info("Stream requested but explicit memory command detected. Falling back to sync.")
+        response = await process_graph_chat(db, request, user_id)
+        yield f"data: {json.dumps({'type': 'chunk', 'content': response.message})}\n\n"
+        yield f"data: {json.dumps({'type': 'final', 'data': response.model_dump()})}\n\n"
+        return
+
+    await db.execute(
+        update(DBChatSession)
+        .where(DBChatSession.id == session.id)
+        .values(updated_at=datetime.now(timezone.utc))
+    )
+
+    try:
+        extraction_result = await silently_extract_active_memories(
+            session_id=session_id,
+            user_text=request.message,
+        )
+        if extraction_result.get("stored"):
+            logger.info("Implicit active memory stored")
+    except Exception as e:
+        logger.warning("Implicit active memory extraction failed: %s", e)
+
+    memory_context = None
+    bound_profile = None
+    try:
+        memory_context = await get_memory_context(session_id, include_summary=True)
+        bound_profile = memory_context.get("bound_profile") if memory_context else None
+    except Exception:
+        pass
+
+    session_rag_context = ""
+    try:
+        user_turn_count = await _get_user_turn_count(db, session.id)
+        if settings.SESSION_RAG_ENABLED and user_turn_count >= settings.SESSION_RAG_TRIGGER_TURNS:
+            session_rag_context = await rag_service.get_session_augmented_context(
+                db=db,
+                session_id=session_id,
+                query=request.message,
+                top_k=settings.SESSION_RAG_TOP_K,
+            )
+    except Exception as e:
+        logger.warning("Failed to get session RAG context: %s", e)
+
+    persisted_rag_context = _strip_transient_session_rag_blocks(session.rag_context or "")
+    rag_context_parts = [persisted_rag_context]
+    if session_rag_context:
+        rag_context_parts.append(f"{SESSION_RAG_BLOCK_MARKER}\n" + session_rag_context)
+    effective_rag_context = "\n\n".join(part for part in rag_context_parts if part).strip()
+
+    llm_configs = await get_active_llm_configs_for_user(user_id, db)
+    initial_state = {
+        "messages": [],
+        "current_input": request.message,
+        "session_id": session_id,
+        "teacher_intent": session.teaching_intent or {},
+        "rag_context": effective_rag_context,
+        "blueprint": session.blueprint or {},
+        "required_outputs": ["ppt", "doc"],
+        "generated_files": {},
+        "llm_configs": llm_configs,
+        "next_route": None,
+        "error_occurred": False,
+        "file_ids": request.file_ids or [],
+        "current_stage": "clarifying",
+        "plan_steps": [],
+        "missing_fields": [],
+        "next_best_action": "",
+        "user_confirmation_required": False,
+        "route_reason": "",
+        "tool_summary": "",
+        "tool_sources": [],
+        "memory_context": memory_context,
+    }
+
+    app_graph = get_graph()
+    final_state = initial_state
+    
+    llm_accumulators = {}
+    yielded_reply_lens = {}
+    yielded_reasoning_lens = {}
+    final_reasonings_by_run = {}
+
+    try:
+        event_count = 0
+        async for event in app_graph.astream_events(initial_state, version="v2", config={"recursion_limit": 10}):
+            kind = event["event"]
+            run_id = event["run_id"]
+            event_count += 1
+            
+            # 调试：记录每种事件类型
+            if kind in ("on_chat_model_start", "on_chat_model_end", "on_chain_start", "on_chain_end"):
+                logger.info("Stream event #%d | kind=%s | name=%s | run_id=%s", event_count, kind, event.get("name", ""), run_id[:8])
+            
+            if kind == "on_chat_model_stream":
+                chunk = event["data"]["chunk"]
+                chunk_text = chunk.content if hasattr(chunk, "content") else ""
+                # 每个 run_id 只打印前 3 条 chunk 日志，避免日志刷屏
+                chunk_log_count = llm_accumulators.get(f"_log_{run_id}", 0)
+                if chunk_log_count < 3:
+                    logger.info("Stream chunk #%d | run_id=%s | content_len=%d | preview=%s",
+                                event_count, run_id[:8], len(chunk_text), repr(chunk_text[:80]) if chunk_text else "(empty)")
+                    llm_accumulators[f"_log_{run_id}"] = chunk_log_count + 1
+                if hasattr(chunk, "content") and chunk.content:
+                    if run_id not in llm_accumulators:
+                        llm_accumulators[run_id] = ""
+                        yielded_reply_lens[run_id] = 0
+                        yielded_reasoning_lens[run_id] = 0
+                        
+                    llm_accumulators[run_id] += chunk.content
+                    current_text = llm_accumulators[run_id]
+                    
+                    # 尝试用正则提前提取内容，解决通义千问 JSON 流式输出卡顿问题
+                    try:
+                        import re
+                        text_to_search = str(current_text)
+                        
+                        # 提取 reasoning
+                        reasoning_match = re.search(r'"reasoning"\s*:\s*"([^"]*)', text_to_search)
+                        if reasoning_match:
+                            reasoning_str = reasoning_match.group(1).replace('\\"', '"').replace('\\n', '\n')
+                            if len(reasoning_str) > yielded_reasoning_lens[run_id]:
+                                new_reasoning = reasoning_str[yielded_reasoning_lens[run_id]:]
+                                yielded_reasoning_lens[run_id] = len(reasoning_str)
+                                yield f"data: {json.dumps({'type': 'reasoning', 'content': new_reasoning})}\n\n"
+                                final_reasonings_by_run[run_id] = reasoning_str
+                                
+                        # 提取 reply_to_user
+                        reply_match = re.search(r'"reply_to_user"\s*:\s*"([^"]*)', text_to_search)
+                        if reply_match:
+                            reply_str = reply_match.group(1).replace('\\"', '"').replace('\\n', '\n')
+                            if len(reply_str) > yielded_reply_lens[run_id]:
+                                new_reply = reply_str[yielded_reply_lens[run_id]:]
+                                yielded_reply_lens[run_id] = len(reply_str)
+                                yield f"data: {json.dumps({'type': 'chunk', 'content': new_reply})}\n\n"
+                                
+                        # 降级：如果 parse_partial_json 能解析出完整或部分 dict，更新 final
+                        parsed_dict = parse_partial_json(text_to_search)
+                        if isinstance(parsed_dict, dict):
+                            if "reasoning" in parsed_dict:
+                                reasoning = parsed_dict["reasoning"]
+                                if isinstance(reasoning, str) and len(reasoning) > yielded_reasoning_lens[run_id]:
+                                    new_reasoning = reasoning[yielded_reasoning_lens[run_id]:]
+                                    yielded_reasoning_lens[run_id] = len(reasoning)
+                                    yield f"data: {json.dumps({'type': 'reasoning', 'content': new_reasoning})}\n\n"
+                                    final_reasonings_by_run[run_id] = reasoning
+                            
+                            if "reply_to_user" in parsed_dict:
+                                reply = parsed_dict["reply_to_user"]
+                                if isinstance(reply, str) and len(reply) > yielded_reply_lens[run_id]:
+                                    new_reply = reply[yielded_reply_lens[run_id]:]
+                                    yielded_reply_lens[run_id] = len(reply)
+                                    yield f"data: {json.dumps({'type': 'chunk', 'content': new_reply})}\n\n"
+                    except Exception as parse_ex:
+                        # 忽略解析错误，继续累加
+                        pass
+            elif kind == "on_chain_end" and len(event.get("parent_ids", [])) == 0 and event.get("name") == "LangGraph":
+                final_state = event["data"].get("output") or initial_state
+    except Exception as e:
+        logger.error("LangGraph streaming execution failed: %s", e)
+        yield f"data: {json.dumps({'type': 'error', 'content': str(e)})}\n\n"
+        return
+
+    new_messages = final_state.get("messages", [])
+    latest_reply = ""
+    if new_messages:
+        last_msg = new_messages[-1]
+        if hasattr(last_msg, "content"):
+            latest_reply = last_msg.content
+        elif isinstance(last_msg, dict):
+            latest_reply = last_msg.get("content", "")
+
+    generated_files = final_state.get("generated_files", {})
+    if not latest_reply and generated_files:
+        generated_labels = []
+        if "ppt" in generated_files:
+            generated_labels.append("PPT")
+        if "doc" in generated_files:
+            generated_labels.append("教案")
+        latest_reply = f"我已经完成{'和'.join(generated_labels)}生成，您可以继续下载或提出修改意见。"
+
+    final_reasoning_str = "\n".join(r for r in final_reasonings_by_run.values() if r)
+
+    if latest_reply:
+        assistant_msg = DBChatMessage(
+            session_id=session.id,
+            role=MessageRole.ASSISTANT.value,
+            content=latest_reply,
+            reasoning=final_reasoning_str or None,
+        )
+        db.add(assistant_msg)
+        try:
+            await add_message_to_memory(
+                session_id=session_id,
+                role="assistant",
+                content=latest_reply,
+            )
+            await check_and_summarize(session_id)
+        except Exception:
+            pass
+
+        try:
+            turn_index = await _get_user_turn_count(db, session.id)
+            await rag_service.add_session_turn(
+                db=db,
+                session_id=session_id,
+                turn_index=turn_index,
+                user_message=request.message,
+                assistant_message=latest_reply,
+                metadata={"source": "chat_round"},
+            )
+        except Exception:
+            pass
+
+    new_intent_dict = final_state.get("teacher_intent", {})
+    new_rag_context = final_state.get("rag_context", "")
+    new_blueprint = final_state.get("blueprint", {})
+    update_values = {}
+    if new_intent_dict:
+        update_values["teaching_intent"] = new_intent_dict
+    sanitized_new_rag_context = _strip_transient_session_rag_blocks(new_rag_context)
+    sanitized_persisted_rag_context = _strip_transient_session_rag_blocks(session.rag_context or "")
+    if sanitized_new_rag_context and sanitized_new_rag_context != sanitized_persisted_rag_context:
+        update_values["rag_context"] = sanitized_new_rag_context
+    if new_blueprint:
+        update_values["blueprint"] = new_blueprint
+    if new_intent_dict:
+        session.teaching_intent = new_intent_dict
+        derived_title = _derive_session_title(session)
+        if derived_title and derived_title != session.title:
+            update_values["title"] = derived_title
+            
+    if update_values:
+        await db.execute(
+            update(DBChatSession)
+            .where(DBChatSession.id == session.id)
+            .values(**update_values)
+        )
+    await db.commit()
+
+    intent_model = TeachingIntent(**new_intent_dict) if new_intent_dict else None
+    suggested_actions = []
+    if final_state.get("blueprint") and not generated_files:
+        suggested_actions.append("confirm_blueprint")
+    elif intent_model and intent_model.is_complete:
+        suggested_actions.append("generate_courseware")
+    if "ppt" in generated_files:
+        suggested_actions.append("download_ppt")
+    if "doc" in generated_files:
+        suggested_actions.append("download_doc")
+
+    final_response = ChatResponse(
+        session_id=str(session.id),
+        message=latest_reply or "（系统处理中没有返回新的文本消息）",
+        teaching_intent=intent_model,
+        is_intent_complete=intent_model.is_complete if intent_model else False,
+        suggested_actions=suggested_actions,
+        current_stage=final_state.get("current_stage", ""),
+        next_best_action=final_state.get("next_best_action", ""),
+        plan_steps=final_state.get("plan_steps", []),
+        missing_fields=final_state.get("missing_fields", []),
+        user_confirmation_required=bool(final_state.get("user_confirmation_required", False)),
+        generated_files=generated_files,
+        tool_summary=final_state.get("tool_summary", ""),
+        tool_sources=final_state.get("tool_sources", []),
+        active_memories=(memory_context or {}).get("active_memories", []),
+        bound_profile=bound_profile,
+    )
+
+    yield f"data: {json.dumps({'type': 'final', 'data': final_response.model_dump(mode='json')})}\n\n"

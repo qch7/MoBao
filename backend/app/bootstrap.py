@@ -1,4 +1,5 @@
 import logging
+import os
 import sys
 import time
 from contextlib import asynccontextmanager
@@ -71,6 +72,19 @@ def configure_logging() -> logging.Logger:
 
 
 app_logger = configure_logging()
+
+
+def configure_langsmith() -> None:
+    """根据 settings.LANGSMITH_ENABLED 配置 LangSmith 追踪环境变量。"""
+    if settings.LANGSMITH_ENABLED:
+        os.environ["LANGCHAIN_TRACING_V2"] = "true"
+        os.environ["LANGCHAIN_PROJECT"] = settings.LANGSMITH_PROJECT
+        if not os.environ.get("LANGCHAIN_API_KEY") and settings.LANGCHAIN_API_KEY:
+            os.environ["LANGCHAIN_API_KEY"] = settings.LANGCHAIN_API_KEY
+        app_logger.info("LangSmith 追踪已开启 | 项目: %s", settings.LANGSMITH_PROJECT)
+    else:
+        os.environ["LANGCHAIN_TRACING_V2"] = "false"
+        app_logger.info("LangSmith 追踪已关闭")
 
 
 async def seed_admin_user() -> None:
@@ -180,6 +194,7 @@ def register_system_routes(app: FastAPI) -> None:
 
 
 def create_app() -> FastAPI:
+    configure_langsmith()
     app = FastAPI(
         title=settings.APP_NAME,
         version=settings.APP_VERSION,

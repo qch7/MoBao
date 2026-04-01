@@ -185,6 +185,7 @@ async def get_session(db: AsyncSession, session_id: str, user_id: Optional[_uuid
             id=str(msg.id),
             role=MessageRole(msg.role),
             content=msg.content,
+            reasoning=msg.reasoning or None,
             timestamp=msg.created_at,
             attachments=msg.attachments or [],
         )
