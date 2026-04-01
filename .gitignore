@@ -97,4 +97,7 @@ frontend/.vs/
 frontend/package-lock.json
 frontend/package.json
 _run_backend.bat  
-_run_frontend.bat 
+_run_frontend.bat
+
+test/
+.VSCodeCounter/

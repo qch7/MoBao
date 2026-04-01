@@ -62,7 +62,15 @@ async def architect_node(state: SystemState) -> dict:
         )
         render_agent_prompt("architect", formatted_messages)
 
-        raw_response = await llm.ainvoke(formatted_messages)
+        chain = prompt | llm
+        raw_response = await chain.ainvoke(
+            {
+                "intent": json.dumps(intent, ensure_ascii=False),
+                "rag_context": rag_context,
+                "memory_context": memory_context_str,
+                "format_instructions": parser.get_format_instructions(),
+            }
+        )
         raw_output = raw_response.content if hasattr(raw_response, "content") else str(raw_response)
         logger.info("Architect raw output received | preview=%s", raw_output[:400])
         response_model = parser.parse(raw_output)

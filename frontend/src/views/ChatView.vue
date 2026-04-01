@@ -128,8 +128,12 @@
                   </span>
                   <span class="time">{{ msg.time }}</span>
                 </div>
+                <details v-if="msg.role === 'assistant' && msg.reasoning" class="reasoning-details">
+                  <summary>思考过程</summary>
+                  <div class="reasoning-content markdown-body" v-html="renderMarkdown(msg.reasoning)" />
+                </details>
                 <div
-                  v-if="msg.role === 'assistant'"
+                  v-if="msg.role === 'assistant' && msg.content"
                   class="bubble-content markdown-body"
                   v-html="renderMarkdown(typeof msg.content === 'string' ? msg.content : msg.content?.text || '')"
                 />
@@ -530,6 +534,7 @@ const fetchSessionDetail = async (id) => {
       id: m.id,
       role: m.role,
       content: m.content,
+      reasoning: m.reasoning || '',
       time: m.time || formatMessageTime(m.timestamp),
       attachments: toArray(m.attachments),
       files: toArray(m.files),
@@ -793,36 +798,173 @@ const handleSend = async () => {
       message: content,
       file_ids: successFiles.map(f => f.uploadedId).filter(Boolean),
     }
-    const res = await chatApi.send(payload)
-    const data = res.data || {}
 
-    if (data.session_id) {
-      currentSessionId.value = data.session_id
-      router.push({ name: 'ChatSession', params: { sessionId: data.session_id } })
-      fetchSessions()
+    const token = localStorage.getItem('token')
+    const headers = { 'Content-Type': 'application/json' }
+    if (token) headers['Authorization'] = `Bearer ${token}`
+
+    const response = await fetch('/api/agent/chat/send', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload)
+    })
+
+    if (!response.ok) {
+      throw new Error(`HTTP error! status: ${response.status}`)
     }
 
-    const assistantMsg = {
-      role: 'assistant',
-      content: data.message || '课件智能体已收到你的需求，并正在进行分析与规划。',
-      time: new Date().toLocaleTimeString(),
-      toolSources: Array.isArray(data.tool_sources) ? data.tool_sources : [],
-      toolSummary: data.tool_summary || '',
-    }
-    messages.value.push(assistantMsg)
-    await scrollToBottom()
-    void narrateLatestAssistantReply(assistantMsg)
+    const contentType = response.headers.get('content-type') || ''
+    if (contentType.includes('text/event-stream')) {
+      messages.value.push({
+        role: 'assistant',
+        content: '',
+        reasoning: '',
+        time: new Date().toLocaleTimeString(),
+        toolSources: [],
+        toolSummary: '',
+      })
+      const proxyMsg = messages.value[messages.value.length - 1]
+      await scrollToBottom()
 
-    if (data.teaching_intent) {
-      const intent = data.teaching_intent
-      const parts = []
-      if (intent.subject) parts.push(`学科: ${intent.subject}`)
-      if (intent.topic) parts.push(`主题: ${intent.topic}`)
-      if (intent.grade_level) parts.push(`学段: ${intent.grade_level}`)
-      if (intent.duration) parts.push(`时长: ${intent.duration}`)
-      intentSummary.value = parts.join(' | ') || ''
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder('utf-8')
+      let done = false
+      let buffer = ''
+
+      while (!done) {
+        const { value, done: readerDone } = await reader.read()
+        done = readerDone
+        if (value) {
+          buffer += decoder.decode(value, { stream: true })
+          const parts = buffer.split('\n\n')
+          buffer = parts.pop()
+
+          for (const part of parts) {
+            if (part.startsWith('data: ')) {
+              const dataStr = part.replace(/^data:\s*/, '').trim()
+              if (dataStr === '[DONE]') break
+              if (!dataStr) continue
+              try {
+                const edata = JSON.parse(dataStr)
+                if (edata.type === 'chunk') {
+                  proxyMsg.content += edata.content
+                  scrollToBottom()
+                } else if (edata.type === 'reasoning') {
+                  if (proxyMsg.reasoning === undefined) proxyMsg.reasoning = ''
+                  proxyMsg.reasoning += edata.content
+                  scrollToBottom()
+                } else if (edata.type === 'final') {
+                  const data = edata.data
+                  if (data.session_id) {
+                    currentSessionId.value = data.session_id
+                    if (route.params.sessionId !== data.session_id) {
+                      router.push({ name: 'ChatSession', params: { sessionId: data.session_id } })
+                    }
+                    // 局部更新会话列表，避免整体重渲染闪烁
+                    const idx = sessions.value.findIndex(s => s.id === data.session_id)
+                    const now = new Date()
+                    const displayTime = formatSessionTime(now.toISOString())
+                    if (idx >= 0) {
+                      // 已有会话：就地更新标题和时间
+                      const existing = sessions.value[idx]
+                      if (data.teaching_intent) {
+                        const parts = []
+                        if (data.teaching_intent.grade_level) parts.push(data.teaching_intent.grade_level)
+                        if (data.teaching_intent.subject) parts.push(data.teaching_intent.subject)
+                        if (data.teaching_intent.topic) parts.push(data.teaching_intent.topic)
+                        if (parts.length) existing.title = parts.join(' - ')
+                      }
+                      existing.updated_at = now.toISOString()
+                      existing.displayTime = displayTime
+                      // 移到列表顶部（非置顶区之后）
+                      if (idx > 0) {
+                        sessions.value.splice(idx, 1)
+                        const firstUnpinned = sessions.value.findIndex(s => !s.is_pinned)
+                        sessions.value.splice(firstUnpinned >= 0 ? firstUnpinned : 0, 0, existing)
+                      }
+                    } else {
+                      // 新会话：插入到列表顶部（非置顶区之后）
+                      const newSession = {
+                        id: data.session_id,
+                        title: '新课件对话',
+                        created_at: now.toISOString(),
+                        updated_at: now.toISOString(),
+                        is_pinned: false,
+                        stage: 'clarifying',
+                        displayTime,
+                      }
+                      if (data.teaching_intent) {
+                        const parts = []
+                        if (data.teaching_intent.grade_level) parts.push(data.teaching_intent.grade_level)
+                        if (data.teaching_intent.subject) parts.push(data.teaching_intent.subject)
+                        if (data.teaching_intent.topic) parts.push(data.teaching_intent.topic)
+                        if (parts.length) newSession.title = parts.join(' - ')
+                      }
+                      const firstUnpinned = sessions.value.findIndex(s => !s.is_pinned)
+                      sessions.value.splice(firstUnpinned >= 0 ? firstUnpinned : 0, 0, newSession)
+                    }
+                  }
+                  if (!proxyMsg.content) {
+                    proxyMsg.content = data.message || '课件智能体已收到你的需求...'
+                  }
+                  proxyMsg.toolSources = Array.isArray(data.tool_sources) ? data.tool_sources : []
+                  proxyMsg.toolSummary = data.tool_summary || ''
+                  
+                  if (data.teaching_intent) {
+                    const intent = data.teaching_intent
+                    const intentParts = []
+                    if (intent.subject) intentParts.push(`学科: ${intent.subject}`)
+                    if (intent.topic) intentParts.push(`主题: ${intent.topic}`)
+                    if (intent.grade_level) intentParts.push(`学段: ${intent.grade_level}`)
+                    if (intent.duration) intentParts.push(`时长: ${intent.duration}`)
+                    intentSummary.value = intentParts.join(' | ') || ''
+                  }
+                  updateAgentState(data)
+                  void narrateLatestAssistantReply(proxyMsg)
+                } else if (edata.type === 'error') {
+                   ElMessage.error(edata.content || '流式输出发生错误')
+                }
+              } catch (e) {
+                console.error('SSE JSON parse error:', e, dataStr)
+              }
+            }
+          }
+        }
+      }
+    } else {
+      const data = await response.json()
+      
+      if (data.session_id) {
+        currentSessionId.value = data.session_id
+        if (route.params.sessionId !== data.session_id) {
+          router.push({ name: 'ChatSession', params: { sessionId: data.session_id } })
+        }
+        fetchSessions()
+      }
+
+      const assistantMsg = {
+        role: 'assistant',
+        content: data.message || '课件智能体已收到你的需求，并正在进行分析与规划。',
+        reasoning: '',
+        time: new Date().toLocaleTimeString(),
+        toolSources: Array.isArray(data.tool_sources) ? data.tool_sources : [],
+        toolSummary: data.tool_summary || '',
+      }
+      messages.value.push(assistantMsg)
+      await scrollToBottom()
+      void narrateLatestAssistantReply(assistantMsg)
+
+      if (data.teaching_intent) {
+        const intent = data.teaching_intent
+        const intentParts = []
+        if (intent.subject) intentParts.push(`学科: ${intent.subject}`)
+        if (intent.topic) intentParts.push(`主题: ${intent.topic}`)
+        if (intent.grade_level) intentParts.push(`学段: ${intent.grade_level}`)
+        if (intent.duration) intentParts.push(`时长: ${intent.duration}`)
+        intentSummary.value = intentParts.join(' | ') || ''
+      }
+      updateAgentState(data)
     }
-    updateAgentState(data)
   } catch (e) {
     ElMessage.error('发送消息失败，请稍后重试')
   } finally {
@@ -1789,6 +1931,31 @@ const narrateLatestAssistantReply = async (msg) => {
 
 .intent-empty {
   padding-top: 6px;
+}
+
+.reasoning-details {
+  margin-bottom: 8px;
+  padding: 8px 12px;
+  background: var(--bg-overlay);
+  border: 1px dashed var(--border-color);
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.reasoning-details summary {
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.reasoning-details[open] summary {
+  margin-bottom: 8px;
+  color: var(--text-primary);
+}
+.reasoning-content {
+  font-size: 13px;
+  color: var(--text-secondary);
 }
 
 

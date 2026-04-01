@@ -139,7 +139,21 @@ async def interviewer_node(state: SystemState) -> dict:
             format_instructions=parser.get_format_instructions(),
         )
         render_agent_prompt("interviewer", formatted_messages)
-        raw_response = await llm.ainvoke(formatted_messages)
+        
+        # 不要向 llm.ainvoke 传递组装好的 Message 列表，而是用 LCEL chain
+        # 否则 astream_events 无法正确追踪 LLM 调用的内部 stream chunk！
+        chain = prompt | llm
+        raw_response = await chain.ainvoke(
+            {
+                "messages": messages,
+                "current_intent": json.dumps(current_intent, ensure_ascii=False),
+                "current_input": current_input,
+                "rag_context": rag_context or "",
+                "tool_context": tool_context or "",
+                "memory_context": memory_context_str,
+                "format_instructions": parser.get_format_instructions(),
+            }
+        )
         raw_output = raw_response.content if hasattr(raw_response, "content") else str(raw_response)
         logger.info("Interviewer raw output received | preview=%s", raw_output[:400])
 

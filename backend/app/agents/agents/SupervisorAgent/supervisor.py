@@ -116,7 +116,17 @@ async def supervisor_node(state: SystemState) -> dict:
     )
     render_agent_prompt("supervisor", formatted_messages)
 
-    raw_response = await llm.ainvoke(formatted_messages)
+    chain = prompt | llm
+    raw_response = await chain.ainvoke(
+        {
+            "messages": messages,
+            "current_input": current_input,
+            "has_blueprint": has_blueprint,
+            "intent_complete": intent_complete,
+            "memory_context": memory_context_str,
+            "format_instructions": parser.get_format_instructions(),
+        }
+    )
     raw_output = raw_response.content if hasattr(raw_response, "content") else str(raw_response)
     logger.info("Supervisor raw output received | preview=%s", str(raw_output)[:400])
 

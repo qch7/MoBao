@@ -79,11 +79,19 @@ export const coursewareApi = {
     get: (id) => api.get(`/courseware/${id}`),
     getBySessionId: (sessionId) => api.get(`/courseware/session/${sessionId}`),
     modify: (data) => api.post('/courseware/modify', data, { timeout: 300000 }),
+    // 新：文件列表
+    listFiles: (coursewareId) => api.get(`/courseware/${coursewareId}/files`),
+    // 新：通用文件下载 / 预览
+    downloadFileUrl: (fileId) => `/api/courseware/files/${fileId}/download`,
+    previewFile: (fileId) => api.get(`/courseware/files/${fileId}/preview`),
+    previewFileBlob: (fileId) => api.get(`/courseware/files/${fileId}/preview`, { responseType: 'blob' }),
+    previewFileBuffer: (fileId) => api.get(`/courseware/files/${fileId}/download`, { responseType: 'arraybuffer' }),
+    // 兼容旧接口
     downloadPpt: (id) => `/api/courseware/${id}/download/ppt`,
     downloadWord: (id) => `/api/courseware/${id}/download/word`,
     downloadGame: (id) => `/api/courseware/${id}/download/game`,
     previewGame: (id) => api.get(`/courseware/${id}/preview/game`),
-    // 预览用：获取文件 Buffer 供 vue-office 渲染
+    previewPptPdfBlob: (id) => api.get(`/courseware/${id}/preview/ppt-pdf`, { responseType: 'blob' }),
     previewPptBlob: (id) => api.get(`/courseware/${id}/download/ppt`, { responseType: 'arraybuffer' }),
     previewWordBlob: (id) => api.get(`/courseware/${id}/download/word`, { responseType: 'arraybuffer' }),
 }

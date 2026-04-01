@@ -39,6 +39,7 @@ class ChatMessage(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     role: MessageRole
     content: str
+    reasoning: Optional[str] = None
     timestamp: datetime = Field(default_factory=datetime.now)
     attachments: List[str] = Field(default_factory=list)  # 关联的文件ID列表
 

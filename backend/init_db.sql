@@ -67,9 +67,12 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     session_id UUID NOT NULL REFERENCES chat_sessions (id) ON DELETE CASCADE,
     role VARCHAR(20) NOT NULL,
     content TEXT NOT NULL,
+    reasoning TEXT,
     attachments JSONB DEFAULT '[]',
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+ALTER TABLE chat_messages ADD COLUMN IF NOT EXISTS reasoning TEXT;
 
 -- 3. 上传文件表
 CREATE TABLE IF NOT EXISTS uploaded_files (
@@ -90,11 +93,6 @@ CREATE TABLE IF NOT EXISTS courseware_results (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid (),
     session_id UUID NOT NULL REFERENCES chat_sessions (id) ON DELETE CASCADE,
     status VARCHAR(20) NOT NULL DEFAULT 'pending',
-    ppt_path VARCHAR(1000),
-    word_path VARCHAR(1000),
-    game_path VARCHAR(1000),
-    ppt_outline JSONB,
-    lesson_plan JSONB,
     error_message TEXT,
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -109,6 +107,7 @@ CREATE TABLE IF NOT EXISTS outputed_files (
     filename      VARCHAR(500) NOT NULL,
     file_path     VARCHAR(1000) NOT NULL,
     file_size     INTEGER DEFAULT 0,
+    metadata_json JSONB,
     created_at    TIMESTAMPTZ DEFAULT NOW()
 );
 

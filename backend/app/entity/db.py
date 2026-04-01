@@ -244,6 +244,7 @@ class DBChatMessage(Base):
     )
     role: Mapped[str] = mapped_column(String(20), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    reasoning: Mapped[str | None] = mapped_column(Text, nullable=True)
     attachments: Mapped[list] = mapped_column(JSONB, default=list)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow
@@ -312,12 +313,14 @@ class DBOutputedFile(Base):
     filename: Mapped[str] = mapped_column(String(500), nullable=False)
     file_path: Mapped[str] = mapped_column(String(1000), nullable=False)
     file_size: Mapped[int] = mapped_column(Integer, default=0)
+    metadata_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow
     )
 
     # 关系
     user: Mapped["DBUser | None"] = relationship(back_populates="outputed_files")
+    courseware: Mapped["DBCoursewareResult | None"] = relationship(back_populates="output_files")
 
 
 # ─── 4. 课件生成结果 ──────────────────────────────────────
@@ -336,11 +339,6 @@ class DBCoursewareResult(Base):
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="pending"
     )
-    ppt_path: Mapped[str | None] = mapped_column(String(1000), nullable=True)
-    word_path: Mapped[str | None] = mapped_column(String(1000), nullable=True)
-    game_path: Mapped[str | None] = mapped_column(String(1000), nullable=True)
-    ppt_outline: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
-    lesson_plan: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow
@@ -348,6 +346,11 @@ class DBCoursewareResult(Base):
 
     # 关系
     session: Mapped["DBChatSession"] = relationship(back_populates="courseware_results")
+    output_files: Mapped[list["DBOutputedFile"]] = relationship(
+        back_populates="courseware",
+        cascade="all, delete-orphan",
+        order_by="DBOutputedFile.created_at",
+    )
 
 
 # ─── 5. 知识库文档 ────────────────────────────────────────
