@@ -128,7 +128,7 @@
                   </span>
                   <span class="time">{{ msg.time }}</span>
                 </div>
-                <details v-if="msg.role === 'assistant' && msg.reasoning" class="reasoning-details">
+                <details v-if="msg.role === 'assistant' && msg.reasoning" class="reasoning-details" :open="msg.reasoningOpen">
                   <summary>思考过程</summary>
                   <div class="reasoning-content markdown-body" v-html="renderMarkdown(msg.reasoning)" />
                 </details>
@@ -787,11 +787,11 @@ const handleSend = async () => {
   messages.value.push(userMsg)
   inputText.value = ''
   clearAllFiles()
-  await scrollToBottom()
+  
 
   loading.value.send = true
   loading.value.reply = true
-
+  await scrollToBottom()
   try {
     const payload = {
       session_id: currentSessionId.value,
@@ -819,6 +819,7 @@ const handleSend = async () => {
         role: 'assistant',
         content: '',
         reasoning: '',
+        reasoningOpen: true,
         time: new Date().toLocaleTimeString(),
         toolSources: [],
         toolSummary: '',
@@ -920,6 +921,7 @@ const handleSend = async () => {
                     intentSummary.value = intentParts.join(' | ') || ''
                   }
                   updateAgentState(data)
+                  proxyMsg.reasoningOpen = false
                   void narrateLatestAssistantReply(proxyMsg)
                 } else if (edata.type === 'error') {
                    ElMessage.error(edata.content || '流式输出发生错误')
@@ -1941,6 +1943,7 @@ const narrateLatestAssistantReply = async (msg) => {
   border-radius: 6px;
   font-size: 13px;
   color: var(--text-secondary);
+  transition: all 0.3s ease;
 }
 .reasoning-details summary {
   cursor: pointer;
@@ -1948,6 +1951,7 @@ const narrateLatestAssistantReply = async (msg) => {
   user-select: none;
   font-weight: 500;
   color: var(--text-muted);
+  transition: color 0.3s ease;
 }
 .reasoning-details[open] summary {
   margin-bottom: 8px;
@@ -1956,6 +1960,11 @@ const narrateLatestAssistantReply = async (msg) => {
 .reasoning-content {
   font-size: 13px;
   color: var(--text-secondary);
+  animation: fadeIn 0.3s ease;
+}
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 
