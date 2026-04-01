@@ -44,7 +44,7 @@ async def architect_node(state: SystemState) -> dict:
     memory_context_str = format_memory_context(memory_context)
 
     parser = PydanticOutputParser(pydantic_object=ArchitectOutput)
-    llm = create_agent_llm(state, "architect", streaming=True)
+    llm = create_agent_llm(state, "architect")
 
     prompt = ChatPromptTemplate.from_messages(
         [

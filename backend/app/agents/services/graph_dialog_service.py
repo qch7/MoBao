@@ -3,7 +3,7 @@ import logging
 import re
 import uuid as _uuid
 from datetime import datetime, timezone
-from typing import AsyncGenerator, Optional, Callable, Awaitable
+from typing import AsyncGenerator, Optional
 
 from sqlalchemy import select, update, func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -19,9 +19,6 @@ from app.agents.services.llm_service import get_active_llm_configs_for_user
 logger = logging.getLogger(__name__)
 SESSION_RAG_BLOCK_MARKER = "【会话历史检索】"
 CROSS_SESSION_RAG_BLOCK_MARKER = "【跨会话历史检索】"
-
-# 流式回调定义
-StreamCallback = Callable[[str], Awaitable[None]]
 
 
 def _extract_memory_command(message: str) -> tuple[Optional[str], str]:
@@ -127,14 +124,8 @@ async def _get_user_turn_count(db: AsyncSession, session_id) -> int:
     return int(result.scalar() or 0)
 
 
-# ========================
-# ✨ 核心：改成流式版本
-# ========================
-async def process_graph_chat_stream(
-    db: AsyncSession,
-    request: ChatRequest,
-    user_id: Optional[_uuid.UUID] = None,
-    on_chunk: Optional[StreamCallback] = None
+async def process_graph_chat(
+    db: AsyncSession, request: ChatRequest, user_id: Optional[_uuid.UUID] = None
 ) -> ChatResponse:
     from app.agents.services.memory_service import (
         ensure_session_exists,
@@ -151,7 +142,6 @@ async def process_graph_chat_stream(
         extract_long_term_rag_memory,
     )
     
-    full_content = []  # 收集流式内容
     session = await get_or_create_session(db, request.session_id, user_id=user_id)
     session_id = str(session.id)
     user_id_str = str(user_id) if user_id else "anonymous"
@@ -196,7 +186,6 @@ async def process_graph_chat_stream(
     except Exception as e:
         logger.warning(f"Failed to add user message to memory: {e}")
 
-    # 记忆命令处理（非流式，直接返回）
     command, payload = _extract_memory_command(request.message)
     if command:
         reply = ""
@@ -247,11 +236,6 @@ async def process_graph_chat_stream(
             logger.warning("Active memory command failed: %s", e)
             reply = "抱歉，这次处理记忆指令时出了点问题，请稍后再试。"
 
-        # 流式返回记忆命令结果
-        if on_chunk:
-            full_content.append(reply)
-            await on_chunk(reply)
-
         assistant_msg = DBChatMessage(
             session_id=session.id,
             role=MessageRole.ASSISTANT.value,
@@ -284,7 +268,6 @@ async def process_graph_chat_stream(
         .values(updated_at=datetime.now(timezone.utc))
     )
 
-    # 隐式记忆提取
     try:
         extraction_result = await silently_extract_active_memories(
             session_id=session_id,
@@ -313,7 +296,6 @@ async def process_graph_chat_stream(
     except Exception as e:
         logger.warning("Long-term profile extraction failed: %s", e)
 
-    # 记忆上下文
     memory_context = None
     bound_profile = None
     try:
@@ -326,7 +308,6 @@ async def process_graph_chat_stream(
     except Exception as e:
         logger.warning(f"Failed to get memory context: {e}")
 
-    # RAG 上下文
     session_rag_context = ""
     cross_session_rag_context = ""
     try:
@@ -363,6 +344,7 @@ async def process_graph_chat_stream(
 
     llm_configs = await get_active_llm_configs_for_user(user_id, db)
     initial_state = {
+        # 历史上下文统一由 Redis memory 提供；DB 仅负责归档存储。
         "messages": [],
         "current_input": request.message,
         "session_id": session_id,
@@ -387,39 +369,15 @@ async def process_graph_chat_stream(
     }
 
     app_graph = get_graph()
-    final_state = initial_state
-
-    # ==============================
-    # ✅ 流式运行 LangGraph
-    # ==============================
     try:
-        if on_chunk:
-            async for event in app_graph.astream_events(
-                initial_state,
-                {"recursion_limit": 10},
-                version="v1"
-            ):
-                if event["event"] == "on_chat_model_stream":
-                    chunk = event["data"].get("chunk")
-                    if chunk and hasattr(chunk, "content") and chunk.content:
-                        content = chunk.content
-                        full_content.append(content)
-                        await on_chunk(content)
-
-            # 流完后再获取一次最终状态（保证数据一致）
-            final_state = await app_graph.ainvoke(initial_state, {"recursion_limit": 10})
-        else:
-            final_state = await app_graph.ainvoke(initial_state, {"recursion_limit": 10})
-
+        final_state = await app_graph.ainvoke(initial_state, {"recursion_limit": 10})
     except Exception as e:
         logger.error("LangGraph execution failed: %s", e)
         raise
 
-    # 后续逻辑完全不变
     new_messages = final_state.get("messages", [])
-    latest_reply = "".join(full_content) if full_content else ""
-    
-    if not latest_reply and new_messages:
+    latest_reply = ""
+    if new_messages:
         last_msg = new_messages[-1]
         if hasattr(last_msg, "content"):
             latest_reply = last_msg.content
@@ -434,8 +392,6 @@ async def process_graph_chat_stream(
         if "doc" in generated_files:
             generated_labels.append("教案")
         latest_reply = f"我已经完成{'和'.join(generated_labels)}生成，您可以继续下载或提出修改意见。"
-        if on_chunk:
-            await on_chunk(latest_reply)
 
     if latest_reply:
         assistant_msg = DBChatMessage(
@@ -494,7 +450,6 @@ async def process_graph_chat_stream(
         except Exception as e:
             logger.warning("Failed to index long-term cross-session memory: %s", e)
 
-    # 更新会话
     new_intent_dict = final_state.get("teacher_intent", {})
     new_rag_context = final_state.get("rag_context", "")
     new_blueprint = final_state.get("blueprint", {})
@@ -519,7 +474,6 @@ async def process_graph_chat_stream(
             .values(**update_values)
         )
 
-    # 构建返回
     intent_model = TeachingIntent(**new_intent_dict) if new_intent_dict else None
     suggested_actions = []
     current_stage = final_state.get("current_stage", "")

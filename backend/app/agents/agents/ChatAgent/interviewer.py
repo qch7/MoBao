@@ -95,7 +95,7 @@ async def interviewer_node(state: SystemState) -> dict:
     )
 
     parser = PydanticOutputParser(pydantic_object=InterviewerOutput)
-    llm = create_agent_llm(state, "interviewer", streaming=True)
+    llm = create_agent_llm(state, "interviewer")
 
     tool_context = ""
     display_summary = ""
