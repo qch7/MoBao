@@ -1,86 +1,6 @@
 <template>
   <div class="chat-page">
     <section class="chat-layout">
-      <!-- 会话列表 · 书签 -->
-      <aside class="chat-sessions glass-card">
-        <div class="section-header">
-          <div class="title-wrap serif">
-            <span class="header-seal">卷</span>
-            <span>对话卷宗</span>
-          </div>
-          <el-button
-            size="small"
-            class="new-session-btn"
-            @click="createNewSession"
-          >
-            新建
-          </el-button>
-        </div>
-
-        <el-scrollbar class="session-list">
-          <EmptyStateArt
-            v-if="sessions.length === 0 && !loading.sessions"
-            size="compact"
-            :show-image="false"
-            :description="'\u6682\u65e0\u5377\u5b97\uff0c\u5148\u4ece\u53f3\u4fa7\u63d0\u7b14\u5f00\u59cb\u3002'"
-          />
-          <el-skeleton
-            v-else-if="loading.sessions"
-            animated
-            :count="3"
-          >
-            <template #template>
-              <div class="session-item skeleton-item" />
-            </template>
-          </el-skeleton>
-          <div
-            v-else
-            v-for="s in sessions"
-            :key="s.id"
-            class="session-item"
-            :class="{ active: s.id === currentSessionId }"
-            @click="openSession(s.id)"
-          >
-            <div class="session-marker"></div>
-            <div class="session-info">
-              <div class="session-head">
-                <div class="session-title">
-                  <span class="session-title-text">{{ s.title || '未命名卷宗' }}</span>
-                  <span v-if="s.is_pinned" class="pin-badge">置顶</span>
-                </div>
-                <div class="session-actions" @click.stop>
-                  <el-dropdown
-                    trigger="click"
-                    @command="(cmd) => handleSessionCommand(cmd, s)"
-                  >
-                    <el-button
-                      text
-                      size="small"
-                      class="session-more-btn"
-                      :icon="MoreFilled"
-                      @click.stop
-                    />
-                    <template #dropdown>
-                      <el-dropdown-menu>
-                        <el-dropdown-item command="togglePin">
-                          {{ s.is_pinned ? '取消置顶' : '置顶' }}
-                        </el-dropdown-item>
-                        <el-dropdown-item command="rename">重命名</el-dropdown-item>
-                        <el-dropdown-item command="delete" divided class="danger-item">删除</el-dropdown-item>
-                      </el-dropdown-menu>
-                    </template>
-                  </el-dropdown>
-                </div>
-              </div>
-              <div class="session-meta">
-                <span class="session-time">{{ s.displayTime || '刚刚' }}</span>
-                <span class="tag" v-if="s.stage">{{ humanizeStage(s.stage) }}</span>
-              </div>
-            </div>
-          </div>
-        </el-scrollbar>
-      </aside>
-
       <!-- 对话 · 信笺 -->
       <section class="chat-main">
         <div class="chat-panel glass-card">
@@ -356,18 +276,17 @@
 <script setup>
 import { onMounted, ref, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
-import { MoreFilled } from '@element-plus/icons-vue'
-import { chatApi, fileApi, coursewareApi } from '../api'
+import { ElMessage } from 'element-plus'
+import { chatApi, fileApi } from '../api'
+import { useChatSessions } from '../composables/useChatSessions'
 import { renderMarkdown } from '../utils/renderMarkdown'
 import FileIcon from '../components/FileIcon.vue'
 import EmptyStateArt from '../components/EmptyStateArt.vue'
-import { Live2DCharacter } from '../components/Live2D'
 
 const route = useRoute()
 const router = useRouter()
+const { fetchSessions, upsertSession, formatSessionTime } = useChatSessions()
 
-const sessions = ref([])
 const messages = ref([])
 const currentSessionId = ref(null)
 const intentSummary = ref('')
@@ -382,7 +301,6 @@ const isVoiceRecognizing = ref(false)
 const voiceRecognition = ref(null)
 
 const loading = ref({
-  sessions: false,
   messages: false,
   send: false,
   reply: false,
@@ -435,46 +353,6 @@ const formatMessageTime = (timestamp) => {
   return date.toLocaleTimeString()
 }
 
-const formatSessionTime = (timestamp) => {
-  if (!timestamp) return ''
-  const date = new Date(timestamp)
-  if (Number.isNaN(date.getTime())) return ''
-
-  const now = new Date()
-  const sameYear = date.getFullYear() === now.getFullYear()
-  const sameDay = date.toDateString() === now.toDateString()
-  const yesterday = new Date(now)
-  yesterday.setDate(now.getDate() - 1)
-
-  const timeText = date.toLocaleTimeString('zh-CN', {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  })
-
-  if (sameDay) return `\u4eca\u5929 ${timeText}`
-  if (date.toDateString() === yesterday.toDateString()) return `\u6628\u5929 ${timeText}`
-
-  return date.toLocaleDateString('zh-CN', {
-    ...(sameYear ? {} : { year: 'numeric' }),
-    month: '2-digit',
-    day: '2-digit',
-  }).replace(/\//g, '-') + ` ${timeText}`
-}
-
-const humanizeStage = (stage) => {
-  const stageMap = {
-    idle: '待开始',
-    clarifying: '澄清中',
-    analyzing_resources: '资料解析',
-    designing: '设计中',
-    awaiting_confirmation: '待确认',
-    generating: '可生成',
-    completed: '已完成',
-  }
-  return stageMap[stage] || stage || '澄清中'
-}
-
 const toArray = (value) => {
   if (Array.isArray(value)) return value
   if (!value) return []
@@ -501,21 +379,6 @@ const scrollToBottom = async () => {
   const wrap = messageScrollRef.value
   if (wrap && wrap.wrapRef) {
     wrap.wrapRef.scrollTop = wrap.wrapRef.scrollHeight
-  }
-}
-
-const fetchSessions = async () => {
-  loading.value.sessions = true
-  try {
-    const res = await chatApi.getSessions()
-    sessions.value = (res.data || []).map((session) => ({
-      ...session,
-      displayTime: formatSessionTime(session.updated_at || session.created_at),
-    }))
-  } catch (e) {
-    ElMessage.error('获取卷宗列表失败')
-  } finally {
-    loading.value.sessions = false
   }
 }
 
@@ -591,74 +454,6 @@ const fetchSessionDetail = async (id) => {
   } finally {
     loading.value.messages = false
     loading.value.intent = false
-  }
-}
-
-const openSession = (id) => {
-  if (!id) return
-  currentSessionId.value = id
-  router.push({ name: 'ChatSession', params: { sessionId: id } })
-  fetchSessionDetail(id)
-}
-
-const createNewSession = () => {
-  currentSessionId.value = null
-  messages.value = []
-  intentSummary.value = ''
-  agentStage.value = ''
-  nextBestAction.value = ''
-  latestToolSummary.value = ''
-  latestToolSources.value = []
-  router.push({ name: 'Chat' })
-}
-
-const handleSessionCommand = async (command, session) => {
-  if (!session?.id) return
-  try {
-    if (command === 'togglePin') {
-      await chatApi.updateSession(session.id, { is_pinned: !session.is_pinned })
-      await fetchSessions()
-      return
-    }
-
-    if (command === 'rename') {
-      const { value } = await ElMessageBox.prompt(
-        '请输入新的卷宗名称',
-        '重命名',
-        {
-          confirmButtonText: '确定',
-          cancelButtonText: '取消',
-          inputValue: session.title || '',
-          inputValidator: (val) => (val && val.trim().length > 0) || '名称不能为空',
-        }
-      )
-      const title = value?.trim()
-      if (!title) return
-      await chatApi.updateSession(session.id, { title })
-      await fetchSessions()
-      ElMessage.success('已重命名')
-      return
-    }
-
-    if (command === 'delete') {
-      await ElMessageBox.confirm(
-        '删除后将无法恢复，是否继续？',
-        '删除卷宗',
-        {
-          type: 'warning',
-          confirmButtonText: '删除',
-          cancelButtonText: '取消',
-        }
-      )
-      await chatApi.deleteSession(session.id)
-      if (currentSessionId.value === session.id) {
-        createNewSession()
-      }
-      await fetchSessions()
-      ElMessage.success('已删除')
-    }
-  } catch (e) {
-    // 用户取消时 ElMessageBox 会抛异常，这里静默即可
   }
 }
 
@@ -861,49 +656,19 @@ const handleSend = async () => {
                     if (route.params.sessionId !== data.session_id) {
                       router.push({ name: 'ChatSession', params: { sessionId: data.session_id } })
                     }
-                    // 局部更新会话列表，避免整体重渲染闪烁
-                    const idx = sessions.value.findIndex(s => s.id === data.session_id)
                     const now = new Date()
-                    const displayTime = formatSessionTime(now.toISOString())
-                    if (idx >= 0) {
-                      // 已有会话：就地更新标题和时间
-                      const existing = sessions.value[idx]
-                      if (data.teaching_intent) {
-                        const parts = []
-                        if (data.teaching_intent.grade_level) parts.push(data.teaching_intent.grade_level)
-                        if (data.teaching_intent.subject) parts.push(data.teaching_intent.subject)
-                        if (data.teaching_intent.topic) parts.push(data.teaching_intent.topic)
-                        if (parts.length) existing.title = parts.join(' - ')
-                      }
-                      existing.updated_at = now.toISOString()
-                      existing.displayTime = displayTime
-                      // 移到列表顶部（非置顶区之后）
-                      if (idx > 0) {
-                        sessions.value.splice(idx, 1)
-                        const firstUnpinned = sessions.value.findIndex(s => !s.is_pinned)
-                        sessions.value.splice(firstUnpinned >= 0 ? firstUnpinned : 0, 0, existing)
-                      }
-                    } else {
-                      // 新会话：插入到列表顶部（非置顶区之后）
-                      const newSession = {
-                        id: data.session_id,
-                        title: '新课件对话',
-                        created_at: now.toISOString(),
-                        updated_at: now.toISOString(),
-                        is_pinned: false,
-                        stage: 'clarifying',
-                        displayTime,
-                      }
-                      if (data.teaching_intent) {
-                        const parts = []
-                        if (data.teaching_intent.grade_level) parts.push(data.teaching_intent.grade_level)
-                        if (data.teaching_intent.subject) parts.push(data.teaching_intent.subject)
-                        if (data.teaching_intent.topic) parts.push(data.teaching_intent.topic)
-                        if (parts.length) newSession.title = parts.join(' - ')
-                      }
-                      const firstUnpinned = sessions.value.findIndex(s => !s.is_pinned)
-                      sessions.value.splice(firstUnpinned >= 0 ? firstUnpinned : 0, 0, newSession)
-                    }
+                    const titleParts = []
+                    if (data.teaching_intent?.grade_level) titleParts.push(data.teaching_intent.grade_level)
+                    if (data.teaching_intent?.subject) titleParts.push(data.teaching_intent.subject)
+                    if (data.teaching_intent?.topic) titleParts.push(data.teaching_intent.topic)
+                    upsertSession({
+                      id: data.session_id,
+                      title: titleParts.join(' - ') || '新课件对话',
+                      created_at: now.toISOString(),
+                      updated_at: now.toISOString(),
+                      is_pinned: false,
+                      stage: data.current_stage || 'clarifying',
+                    })
                   }
                   if (!proxyMsg.content) {
                     proxyMsg.content = data.message || '课件智能体已收到你的需求...'
@@ -941,7 +706,19 @@ const handleSend = async () => {
         if (route.params.sessionId !== data.session_id) {
           router.push({ name: 'ChatSession', params: { sessionId: data.session_id } })
         }
-        fetchSessions()
+        const now = new Date()
+        const titleParts = []
+        if (data.teaching_intent?.grade_level) titleParts.push(data.teaching_intent.grade_level)
+        if (data.teaching_intent?.subject) titleParts.push(data.teaching_intent.subject)
+        if (data.teaching_intent?.topic) titleParts.push(data.teaching_intent.topic)
+        upsertSession({
+          id: data.session_id,
+          title: titleParts.join(' - ') || '新课件对话',
+          created_at: now.toISOString(),
+          updated_at: now.toISOString(),
+          is_pinned: false,
+          stage: data.current_stage || 'clarifying',
+        })
       }
 
       const assistantMsg = {
@@ -981,7 +758,7 @@ const handleGenerateCourseware = () => {
 }
 
 onMounted(() => {
-  fetchSessions()
+  fetchSessions().catch(() => {})
   const sessionId = route.params.sessionId
   if (sessionId) {
     currentSessionId.value = sessionId
@@ -995,6 +772,14 @@ watch(
     if (val) {
       currentSessionId.value = val
       fetchSessionDetail(val)
+    } else {
+      currentSessionId.value = null
+      messages.value = []
+      intentSummary.value = ''
+      agentStage.value = ''
+      nextBestAction.value = ''
+      latestToolSummary.value = ''
+      latestToolSources.value = []
     }
   }
 )
@@ -1038,7 +823,7 @@ const narrateLatestAssistantReply = async (msg) => {
 
 .chat-layout {
   display: grid;
-  grid-template-columns: 250px 1fr;
+  grid-template-columns: 1fr;
   gap: 20px;
 }
 
@@ -1085,155 +870,6 @@ const narrateLatestAssistantReply = async (msg) => {
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 0;
-}
-
-/* ── Sessions · 书签 ── */
-.chat-sessions {
-  height: calc(100vh - 80px);
-  display: flex;
-  flex-direction: column;
-}
-
-.new-session-btn {
-  font-family: var(--font-body);
-  border-color: var(--cinnabar);
-  color: var(--cinnabar);
-  font-size: 12px;
-}
-
-.new-session-btn:hover {
-  background: var(--cinnabar-glow);
-}
-
-.session-list {
-  margin-top: 8px;
-}
-
-.session-item {
-  display: flex;
-  align-items: stretch;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  transition: var(--transition);
-  margin-bottom: 6px;
-  border: 1px solid transparent;
-}
-
-.session-info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.session-marker {
-  width: 4px;
-  min-height: 44px;
-  border-radius: 4px;
-  background: var(--ink-faint);
-  flex-shrink: 0;
-  transition: var(--transition);
-}
-
-.session-item:hover {
-  background: var(--bg-card-hover);
-}
-
-.session-item:hover .session-marker {
-  background: var(--cinnabar);
-}
-
-.session-item.active {
-  border-color: var(--border-active);
-  background: var(--cinnabar-glow);
-}
-
-.session-item.active .session-marker {
-  background: var(--cinnabar);
-}
-
-.session-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-}
-
-.session-title {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--ink-black);
-  min-width: 0;
-  line-height: 1.35;
-}
-
-.session-title-text {
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.pin-badge {
-  padding: 0 6px;
-  border-radius: 999px;
-  background: rgba(217, 72, 15, 0.12);
-  color: var(--cinnabar);
-  font-size: 10px;
-  font-weight: 700;
-  flex-shrink: 0;
-  line-height: 18px;
-}
-
-.session-actions {
-  flex-shrink: 0;
-  display: flex;
-  align-items: flex-start;
-}
-
-.session-more-btn {
-  color: var(--text-muted);
-  padding: 2px;
-  min-height: auto;
-  opacity: 0.72;
-}
-
-.session-actions :deep(.danger-item) {
-  color: var(--cinnabar);
-}
-
-.session-meta {
-  font-size: 10px;
-  color: var(--text-muted);
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.session-time {
-  flex: 1;
-  min-width: 0;
-  letter-spacing: 0.2px;
-}
-
-.session-meta .tag {
-  display: inline-flex;
-  align-items: center;
-  max-width: 100%;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: rgba(61, 90, 128, 0.1);
-  color: rgba(61, 90, 128, 0.88);
-  font-size: 10px;
-  line-height: 1.5;
-  white-space: nowrap;
 }
 
 /* ── Chat Panel ── */
@@ -1969,9 +1605,6 @@ const narrateLatestAssistantReply = async (msg) => {
 
 
 @media (max-width: 1200px) {
-  .chat-layout {
-    grid-template-columns: 220px 1fr;
-  }
   .chat-main {
     grid-template-columns: 1fr;
     grid-template-rows: 1fr auto;
@@ -1982,22 +1615,5 @@ const narrateLatestAssistantReply = async (msg) => {
 }
 
 @media (max-width: 800px) {
-  .chat-layout {
-    grid-template-columns: 1fr;
-  }
-  .chat-sessions {
-    height: auto;
-    max-height: 200px;
-  }
-
-  .session-item {
-    padding: 10px;
-  }
-
-  .session-meta {
-    align-items: flex-start;
-    flex-direction: column;
-    gap: 6px;
-  }
 }
 </style>

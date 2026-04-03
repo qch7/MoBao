@@ -1,13 +1,20 @@
 <template>
-  <aside class="sidebar">
+  <aside class="sidebar" :class="{ collapsed: isCollapsed }">
     <div class="sidebar-header">
       <div class="logo">
         <div class="logo-seal">墨</div>
-        <div class="logo-info">
+        <div v-show="!isCollapsed" class="logo-info">
           <span class="logo-text serif">墨韵书卷</span>
           <span class="logo-sub">AI教学智能体</span>
         </div>
       </div>
+      <button
+        class="collapse-btn"
+        :title="isCollapsed ? '展开菜单栏' : '收起菜单栏'"
+        @click="isCollapsed = !isCollapsed"
+      >
+        {{ isCollapsed ? '›' : '‹' }}
+      </button>
     </div>
 
     <nav class="sidebar-nav">
@@ -16,28 +23,99 @@
         :key="item.path"
         class="nav-item"
         :class="{ active: isActive(item.path) }"
+        :title="isCollapsed ? item.label : ''"
         @click="forceNavigate(item.path)"
       >
         <span class="nav-icon seal-mini">{{ item.icon }}</span>
-        <span class="nav-label">{{ item.label }}</span>
+        <span v-show="!isCollapsed" class="nav-label">{{ item.label }}</span>
       </div>
     </nav>
 
+    <section
+      v-if="showChatSessions"
+      class="sidebar-sessions"
+      :class="{ compact: isCollapsed }"
+    >
+      <div class="sessions-header">
+        <div v-show="!isCollapsed" class="sessions-title serif">会话历史</div>
+        <button
+          class="new-session-btn"
+          :title="'新建会话'"
+          @click="createNewSession"
+        >
+          {{ isCollapsed ? '+' : '新建' }}
+        </button>
+      </div>
+
+      <el-scrollbar v-if="!isCollapsed" class="session-list">
+        <div
+          v-if="sessions.length === 0 && !loadingSessions"
+          class="session-empty"
+        >
+          暂无会话
+        </div>
+        <div
+          v-else-if="loadingSessions"
+          class="session-loading"
+        >
+          正在载入...
+        </div>
+        <div
+          v-for="session in sessions"
+          :key="session.id"
+          class="session-item"
+          :class="{ active: session.id === currentSessionId }"
+          @click="openSession(session.id)"
+        >
+          <div class="session-main">
+            <div class="session-title-row">
+              <span class="session-title">{{ session.title || '未命名卷宗' }}</span>
+              <span v-if="session.is_pinned" class="pin-badge">置顶</span>
+            </div>
+            <div class="session-meta">
+              <span>{{ session.displayTime || '刚刚' }}</span>
+              <span v-if="session.stage" class="session-tag">{{ humanizeStage(session.stage) }}</span>
+            </div>
+          </div>
+          <div class="session-actions" @click.stop>
+            <el-dropdown
+              trigger="click"
+              @command="(cmd) => handleSessionCommand(cmd, session)"
+            >
+              <button class="session-more-btn" title="更多操作">···</button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="togglePin">
+                    {{ session.is_pinned ? '取消置顶' : '置顶' }}
+                  </el-dropdown-item>
+                  <el-dropdown-item command="rename">重命名</el-dropdown-item>
+                  <el-dropdown-item command="delete" divided class="danger-item">删除</el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+          </div>
+        </div>
+      </el-scrollbar>
+    </section>
+
     <div class="sidebar-footer">
       <div class="sidebar-ornament"></div>
-      <div v-if="user" class="user-info">
+      <div v-if="user && !isCollapsed" class="user-info">
         <span class="user-name serif">{{ user.display_name || user.username }}</span>
         <button class="logout-btn" @click="$emit('logout')">退出</button>
       </div>
-      <div class="version-info">壹 · 零 · 零</div>
+      <button v-else-if="user" class="logout-btn logout-btn-collapsed" title="退出" @click="$emit('logout')">退</button>
+      <div v-show="!isCollapsed" class="version-info">壹 · 零 · 零</div>
     </div>
   </aside>
 </template>
 
 <script setup>
+import { computed, onMounted, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
-import { computed } from 'vue'
 import { chatApi } from '../../api'
+import { useChatSessions } from '../../composables/useChatSessions'
 
 defineProps({
   user: {
@@ -50,15 +128,28 @@ defineEmits(['logout'])
 
 const route = useRoute()
 const router = useRouter()
+const isCollapsed = ref(false)
+const {
+  sessions,
+  loadingSessions,
+  fetchSessions,
+  removeSession,
+} = useChatSessions()
 
-// 当前激活路径（支持 /generate 前缀匹配）
-const activePath = computed(() => route.path)
 const isActive = (itemPath) => {
   if (itemPath === '/generate') {
     return route.path.startsWith('/generate')
   }
   return route.path.startsWith(itemPath)
 }
+
+const currentSessionId = computed(() => (
+  typeof route.params.sessionId === 'string' ? route.params.sessionId : ''
+))
+
+const showChatSessions = computed(() => (
+  route.path.startsWith('/chat') || route.path.startsWith('/generate')
+))
 
 // 导航项配置
 const navItems = [
@@ -90,19 +181,118 @@ const forceNavigate = async (path) => {
   }
   window.location.href = path
 }
+
+const humanizeStage = (stage) => {
+  const stageMap = {
+    idle: '待开始',
+    clarifying: '澄清中',
+    analyzing_resources: '资料解析',
+    designing: '设计中',
+    awaiting_confirmation: '待确认',
+    generating: '可生成',
+    completed: '已完成',
+  }
+  return stageMap[stage] || stage || '澄清中'
+}
+
+const ensureSessionsLoaded = async () => {
+  if (!showChatSessions.value) return
+  try {
+    await fetchSessions()
+  } catch {
+    ElMessage.error('获取卷宗列表失败')
+  }
+}
+
+const createNewSession = () => {
+  router.push({ name: 'Chat' })
+}
+
+const openSession = (sessionId) => {
+  if (!sessionId) return
+  router.push({ name: 'ChatSession', params: { sessionId } })
+}
+
+const handleSessionCommand = async (command, session) => {
+  if (!session?.id) return
+
+  try {
+    if (command === 'togglePin') {
+      await chatApi.updateSession(session.id, { is_pinned: !session.is_pinned })
+      await ensureSessionsLoaded()
+      return
+    }
+
+    if (command === 'rename') {
+      const { value } = await ElMessageBox.prompt(
+        '请输入新的卷宗名称',
+        '重命名',
+        {
+          confirmButtonText: '确定',
+          cancelButtonText: '取消',
+          inputValue: session.title || '',
+          inputValidator: (val) => (val && val.trim().length > 0) || '名称不能为空',
+        }
+      )
+      const title = value?.trim()
+      if (!title) return
+      await chatApi.updateSession(session.id, { title })
+      await ensureSessionsLoaded()
+      ElMessage.success('已重命名')
+      return
+    }
+
+    if (command === 'delete') {
+      await ElMessageBox.confirm(
+        '删除后将无法恢复，是否继续？',
+        '删除卷宗',
+        {
+          type: 'warning',
+          confirmButtonText: '删除',
+          cancelButtonText: '取消',
+        }
+      )
+      await chatApi.deleteSession(session.id)
+      removeSession(session.id)
+      if (currentSessionId.value === session.id) {
+        router.push({ name: 'Chat' })
+      }
+      ElMessage.success('已删除')
+    }
+  } catch (error) {
+    if (error === 'cancel' || error === 'close') return
+  }
+}
+
+watch(showChatSessions, (visible) => {
+  if (visible) {
+    ensureSessionsLoaded()
+  }
+}, { immediate: true })
+
+onMounted(() => {
+  ensureSessionsLoaded()
+})
 </script>
 
 <style scoped>
 /* ── 侧边栏 · 竹简风 ── */
 .sidebar {
-  width: 230px;
-  min-width: 230px;
+  width: 280px;
+  min-width: 280px;
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border-color);
   display: flex;
   flex-direction: column;
   padding: 20px 14px;
   position: relative;
+  transition: width 0.28s ease, min-width 0.28s ease, padding 0.28s ease;
+}
+
+.sidebar.collapsed {
+  width: 84px;
+  min-width: 84px;
+  padding: 20px 10px;
 }
 
 /* 侧边栏右侧的水墨渐变装饰 */
@@ -125,7 +315,11 @@ const forceNavigate = async (path) => {
 }
 
 .sidebar-header {
-  padding: 8px 8px 28px;
+  padding: 8px 8px 18px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .logo {
@@ -170,6 +364,22 @@ const forceNavigate = async (path) => {
   flex-direction: column;
 }
 
+.collapse-btn {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border-color);
+  background: rgba(255, 255, 255, 0.72);
+  border-radius: 999px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.collapse-btn:hover {
+  color: var(--cinnabar);
+  border-color: var(--cinnabar);
+}
+
 .logo-text {
   font-size: 18px;
   font-weight: 700;
@@ -187,11 +397,35 @@ const forceNavigate = async (path) => {
 
 /* ── 导航 ── */
 .sidebar-nav {
-  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 4px;
   padding-top: 4px;
+  margin-bottom: 14px;
+}
+
+.sidebar.collapsed .sidebar-nav {
+  margin-bottom: 12px;
+}
+
+.sidebar.collapsed .nav-item {
+  justify-content: center;
+  padding: 11px 0;
+}
+
+.sidebar-sessions {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  margin-top: 4px;
+  padding: 12px 8px 0;
+  border-top: 1px solid rgba(90, 73, 58, 0.08);
+}
+
+.sidebar-sessions.compact {
+  padding-left: 0;
+  padding-right: 0;
 }
 
 .nav-item {
@@ -236,6 +470,145 @@ const forceNavigate = async (path) => {
 
 .nav-label {
   letter-spacing: 1px;
+}
+
+.sessions-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.sessions-title {
+  font-size: 14px;
+  color: var(--ink-black);
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+
+.new-session-btn {
+  min-width: 44px;
+  height: 28px;
+  border: 1px solid rgba(197, 61, 67, 0.22);
+  background: rgba(197, 61, 67, 0.06);
+  color: var(--cinnabar);
+  border-radius: 999px;
+  cursor: pointer;
+  font-family: var(--font-body);
+  font-size: 12px;
+  transition: var(--transition);
+}
+
+.new-session-btn:hover {
+  background: rgba(197, 61, 67, 0.12);
+}
+
+.session-list {
+  flex: 1;
+  min-height: 0;
+}
+
+.session-empty,
+.session-loading {
+  font-size: 12px;
+  color: var(--text-muted);
+  padding: 12px 4px;
+}
+
+.session-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: var(--transition);
+  border: 1px solid transparent;
+  margin-bottom: 8px;
+}
+
+.session-item:hover {
+  background: rgba(255, 255, 255, 0.46);
+}
+
+.session-item.active {
+  background: var(--cinnabar-glow);
+  border-color: var(--border-active);
+}
+
+.session-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.session-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.session-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--ink-black);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pin-badge,
+.session-tag {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.pin-badge {
+  background: rgba(217, 72, 15, 0.12);
+  color: var(--cinnabar);
+}
+
+.session-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.session-tag {
+  background: rgba(61, 90, 128, 0.1);
+  color: rgba(61, 90, 128, 0.88);
+}
+
+.session-actions {
+  flex-shrink: 0;
+}
+
+.session-more-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 6px;
+  transition: var(--transition);
+}
+
+.session-more-btn:hover {
+  color: var(--cinnabar);
+  background: rgba(197, 61, 67, 0.08);
+}
+
+.session-actions :deep(.danger-item) {
+  color: var(--cinnabar);
 }
 
 /* 毛笔横扫 hover 效果 */
@@ -322,5 +695,9 @@ const forceNavigate = async (path) => {
 .logout-btn:hover {
   color: var(--cinnabar);
   border-color: var(--cinnabar);
+}
+
+.logout-btn-collapsed {
+  width: 100%;
 }
 </style>
