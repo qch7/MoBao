@@ -13,7 +13,7 @@
         :title="isCollapsed ? '展开菜单栏' : '收起菜单栏'"
         @click="isCollapsed = !isCollapsed"
       >
-        {{ isCollapsed ? '›' : '‹' }}
+        <span class="collapse-icon">{{ isCollapsed ? '»' : '«' }}</span>
       </button>
     </div>
 
@@ -365,19 +365,31 @@ onMounted(() => {
 }
 
 .collapse-btn {
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   border: 1px solid var(--border-color);
-  background: rgba(255, 255, 255, 0.72);
-  border-radius: 999px;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0.6));
+  border-radius: 8px;
   color: var(--text-secondary);
   cursor: pointer;
   transition: var(--transition);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
 }
 
 .collapse-btn:hover {
   color: var(--cinnabar);
   border-color: var(--cinnabar);
+  box-shadow: 0 2px 6px rgba(197, 61, 67, 0.15);
+  transform: scale(1.05);
+}
+
+.collapse-icon {
+  font-size: 16px;
+  font-weight: bold;
+  line-height: 1;
 }
 
 .logo-text {
@@ -419,8 +431,9 @@ onMounted(() => {
   flex-direction: column;
   flex: 1;
   margin-top: 4px;
-  padding: 12px 8px 0;
+  padding: 12px 0 0;
   border-top: 1px solid rgba(90, 73, 58, 0.08);
+  overflow: hidden;
 }
 
 .sidebar-sessions.compact {
@@ -478,6 +491,7 @@ onMounted(() => {
   justify-content: space-between;
   gap: 8px;
   margin-bottom: 10px;
+  padding: 0 8px;
 }
 
 .sessions-title {
@@ -507,25 +521,46 @@ onMounted(() => {
 .session-list {
   flex: 1;
   min-height: 0;
+  overflow: hidden;
+}
+
+.session-list :deep(.el-scrollbar__view) {
+  padding: 0 4px;
+}
+
+.session-list :deep(.el-scrollbar__bar) {
+  right: 0;
+  width: 4px;
+}
+
+.session-list :deep(.el-scrollbar__thumb) {
+  background: rgba(197, 61, 67, 0.2);
+  border-radius: 4px;
+}
+
+.session-list :deep(.el-scrollbar__thumb:hover) {
+  background: rgba(197, 61, 67, 0.4);
 }
 
 .session-empty,
 .session-loading {
   font-size: 12px;
   color: var(--text-muted);
-  padding: 12px 4px;
+  padding: 12px 16px;
 }
 
 .session-item {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 10px;
+  padding: 10px 12px;
   border-radius: 12px;
   cursor: pointer;
   transition: var(--transition);
   border: 1px solid transparent;
   margin-bottom: 8px;
+  margin-left: 8px;
+  margin-right: 8px;
 }
 
 .session-item:hover {

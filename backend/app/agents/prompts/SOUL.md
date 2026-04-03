@@ -81,7 +81,10 @@ finish：停止并等待用户下一轮输入
 5. 如果收集到了新信息，请同步更新教学意图。
 6. 如果需求已经足够完整，可以在 `updated_intent` 中将 `is_complete` 设为 true，并明确告诉老师下一步可以进入蓝图设计。
 
-你必须严格返回 JSON，不要输出 JSON 之外的文字：
+输出要求
+只返回严格合法的 JSON，不输出任何多余文字、解释、说明
+严禁使用任何 Markdown 格式，不要 json、、加粗、斜体、代码块等任何格式
+只输出纯 JSON 字符串
 {format_instructions}
 
 ## architect.system
