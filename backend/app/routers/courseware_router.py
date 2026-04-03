@@ -20,6 +20,7 @@ from app.agents.services.ppt_generator import ppt_generator_service
 from app.agents.services.word_generator import word_generator_service
 from app.agents.services.game_generator import game_generator_service
 from app.agents.services.rag_service import rag_service
+from app.agents.services.editor_ppt_generator import editor_ppt_generator_service
 from app.services.auth_service import get_current_user
 from app.database import get_db
 from app.config import settings
@@ -255,7 +256,7 @@ async def _scan_and_register_outputs(
     final_result = await db.execute(
         select(DBOutputedFile)
         .where(DBOutputedFile.courseware_id == courseware_id)
-        .order_by(DBOutputedFile.created_at)
+        .order_by(DBOutputedFile.created_at.desc())
     )
     return list(final_result.scalars().all())
 
@@ -354,6 +355,26 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
             courseware_id=db_result.id,
             metadata_map=metadata_map,
         )
+
+        from app.entity.db import DBCoursewareVersion
+        version_exists = await db.execute(select(DBCoursewareVersion).where(DBCoursewareVersion.session_id == session.id))
+        if not version_exists.scalars().first():
+            js_file = next((f for f in files if f.kind == 'script'), None)
+            ppt_file = next((f for f in files if f.kind == 'ppt'), None)
+            word_file = next((f for f in files if f.kind == 'word'), None)
+            
+            if js_file or ppt_file or word_file:
+                v0 = DBCoursewareVersion(
+                    session_id=session.id,
+                    courseware_id=db_result.id,
+                    parent_version_id=None,
+                    version_num=0,
+                    js_file_path=js_file.file_path if js_file else None,
+                    pptx_file_path=ppt_file.file_path if ppt_file else None,
+                    word_file_path=word_file.file_path if word_file else None,
+                    user_prompt="原始生成(初始版本)"
+                )
+                db.add(v0)
 
         db_result.status = CoursewareStatus.COMPLETED.value
         await db.flush()
@@ -477,10 +498,50 @@ async def list_courseware_files(courseware_id: str, user: DBUser = Depends(get_c
     files_result = await db.execute(
         select(DBOutputedFile)
         .where(DBOutputedFile.courseware_id == db_result.id)
-        .order_by(DBOutputedFile.created_at)
+        .order_by(DBOutputedFile.created_at.desc())
     )
     files = files_result.scalars().all()
     return [_serialize_output_file(f) for f in files]
+
+
+@router.get("/session/{session_id}/versions")
+async def list_courseware_versions(session_id: str, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """获取与某个会话关联的所有修改版本列表"""
+    from app.entity.db import DBCoursewareVersion
+    
+    # 鉴权
+    session_result = await db.execute(
+        select(DBChatSession).where(
+            DBChatSession.id == _uuid.UUID(session_id),
+            DBChatSession.user_id == user.id,
+        )
+    )
+    if not session_result.scalar_one_or_none():
+        raise HTTPException(status_code=404, detail="会话不存在")
+
+    versions_result = await db.execute(
+        select(DBCoursewareVersion)
+        .where(DBCoursewareVersion.session_id == _uuid.UUID(session_id))
+        .order_by(DBCoursewareVersion.version_num.asc())
+    )
+    
+    versions = versions_result.scalars().all()
+    
+    result = []
+    for v in versions:
+        result.append({
+            "id": str(v.id),
+            "session_id": str(v.session_id),
+            "version_num": v.version_num,
+            "parent_version_id": str(v.parent_version_id) if v.parent_version_id else None,
+            "user_prompt": v.user_prompt,
+            "pptx_file_path": v.pptx_file_path,
+            "js_file_path": v.js_file_path,
+            "word_file_path": v.word_file_path,
+            "created_at": v.created_at.isoformat() if v.created_at else None,
+        })
+        
+    return result
 
 
 # ─── 通用文件下载 / 预览 ───────────────────────────────────
@@ -735,6 +796,32 @@ async def modify_courseware(request: ModifyRequest, user: DBUser = Depends(get_c
             metadata_map=metadata_map,
         )
 
+        from app.entity.db import DBCoursewareVersion
+        version_result = await db.execute(
+            select(DBCoursewareVersion)
+            .where(DBCoursewareVersion.session_id == db_result.session_id)
+            .order_by(DBCoursewareVersion.version_num.desc())
+        )
+        parent_version = version_result.scalars().first()
+        
+        js_file = next((f for f in files if f.kind == 'script'), None)
+        ppt_file = next((f for f in files if f.kind == 'ppt'), None)
+        word_file = next((f for f in files if f.kind == 'word'), None)
+        
+        if js_file or ppt_file or word_file:
+            next_version_num = (parent_version.version_num + 1) if parent_version else 0
+            new_version = DBCoursewareVersion(
+                session_id=db_result.session_id,
+                courseware_id=db_result.id,
+                parent_version_id=parent_version.id if parent_version else None,
+                version_num=next_version_num,
+                js_file_path=js_file.file_path if js_file else (parent_version.js_file_path if parent_version else None),
+                pptx_file_path=ppt_file.file_path if ppt_file else (parent_version.pptx_file_path if parent_version else None),
+                word_file_path=word_file.file_path if word_file else (parent_version.word_file_path if parent_version else None),
+                user_prompt=request.modification
+            )
+            db.add(new_version)
+
         await db.flush()
 
         return {
@@ -745,3 +832,144 @@ async def modify_courseware(request: ModifyRequest, user: DBUser = Depends(get_c
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"修改失败: {str(e)}")
+
+
+@router.post("/edit")
+async def edit_courseware_via_patch(request: ModifyRequest, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    """基于补丁机制对已有课件脚本进行对话式修改"""
+    from app.entity.db import DBCoursewareVersion
+    
+    # 1. 查找依赖项：session 和 最初始的 script 文件
+    session_result = await db.execute(
+        select(DBChatSession).where(
+            DBChatSession.id == request.session_id,
+            DBChatSession.user_id == user.id
+        )
+    )
+    session = session_result.scalar_one_or_none()
+    if not session:
+        raise HTTPException(status_code=404, detail="会话不存在")
+
+    # 找到最近的一个版本
+    if request.target_version_id:
+        version_result = await db.execute(
+            select(DBCoursewareVersion).where(DBCoursewareVersion.id == request.target_version_id)
+        )
+        parent_version = version_result.scalar_one_or_none()
+    else:
+        version_result = await db.execute(
+            select(DBCoursewareVersion)
+            .where(DBCoursewareVersion.session_id == session.id)
+            .order_by(DBCoursewareVersion.version_num.desc())
+        )
+        parent_version = version_result.scalars().first()
+
+    js_file_path = parent_version.js_file_path if parent_version else None
+    pptx_file_path = parent_version.pptx_file_path if parent_version else None
+    word_file_path = parent_version.word_file_path if parent_version else None
+    parent_version_id = parent_version.id if parent_version else None
+    next_version_num = (parent_version.version_num + 1) if parent_version else 1
+    
+    metadata_map = {}
+
+    if request.target_kind == "ppt":
+        if not js_file_path:
+            # Fallback
+            script_file_result = await db.execute(
+                select(DBOutputedFile).where(
+                    DBOutputedFile.session_id == session.id,
+                    DBOutputedFile.kind == "script"
+                ).order_by(DBOutputedFile.created_at.desc())
+            )
+            script_file = script_file_result.scalars().first()
+            if not script_file:
+                raise HTTPException(status_code=404, detail="找不到原生成PPT脚本，无法进行基于对话的修改，请先重新生成。")
+            js_file_path = script_file.file_path
+
+        if not os.path.exists(js_file_path):
+            raise HTTPException(status_code=404, detail="PPT脚本文件在系统中已丢失")
+
+        try:
+            new_pptx, new_js = await editor_ppt_generator_service.generate_edit(
+                session_id=str(session.id),
+                original_js_path=js_file_path,
+                user_prompt=request.modification,
+            )
+            js_file_path = new_js
+            pptx_file_path = new_pptx
+        except Exception as e:
+            logger.error(f"PPT修补编辑生成失败: {e}", exc_info=True)
+            raise HTTPException(status_code=500, detail=f"PPT修补编辑生成失败: {str(e)}")
+
+    elif request.target_kind == "word":
+        if not word_file_path:
+            # Fallback
+            word_file_result = await db.execute(
+                select(DBOutputedFile).where(
+                    DBOutputedFile.session_id == session.id,
+                    DBOutputedFile.kind == "word"
+                ).order_by(DBOutputedFile.created_at.desc())
+            )
+            word_file = word_file_result.scalars().first()
+            if not word_file:
+                raise HTTPException(status_code=404, detail="找不到原Word教案，无法进行基于对话的修改，请先重新生成。")
+            word_file_path = word_file.file_path
+            
+        # Get metadata JSON for this word
+        word_record_result = await db.execute(
+            select(DBOutputedFile).where(DBOutputedFile.file_path == word_file_path)
+        )
+        word_record = word_record_result.scalars().first()
+        if not word_record or not word_record.metadata_json:
+            raise HTTPException(status_code=404, detail="未找到原始Word教案的大纲数据，无法修改。")
+            
+        try:
+            from app.agents.services.word_generator import word_generator_service
+            new_word_path, new_plan = await word_generator_service.generate_edit(
+                session_id=str(session.id),
+                original_metadata_json=word_record.metadata_json,
+                user_prompt=request.modification,
+            )
+            word_file_path = new_word_path
+            metadata_map["word"] = new_plan.model_dump()
+        except Exception as e:
+            logger.error(f"Word重写编辑生成失败: {e}", exc_info=True)
+            raise HTTPException(status_code=500, detail=f"Word重写编辑生成失败: {str(e)}")
+    else:
+        raise HTTPException(status_code=400, detail="不支持的修改目标类型。")
+
+    # 3. 记录新版本
+    new_version = DBCoursewareVersion(
+        session_id=session.id,
+        courseware_id=_uuid.UUID(request.courseware_id) if request.courseware_id else None,
+        parent_version_id=parent_version_id,
+        version_num=next_version_num,
+        js_file_path=js_file_path,
+        pptx_file_path=pptx_file_path,
+        word_file_path=word_file_path,
+        user_prompt=request.modification
+    )
+    db.add(new_version)
+    await db.flush()
+
+    # 也可以将新文件追加到 outputed_files 里
+    await _scan_and_register_outputs(
+        db=db,
+        output_dir=os.path.join(settings.OUTPUT_DIR, str(session.id)),
+        user_id=user.id,
+        session_id=session.id,
+        courseware_id=new_version.courseware_id if new_version.courseware_id else None,
+        metadata_map=metadata_map
+    )
+
+    await db.commit()
+
+    return {
+        "id": str(new_version.id),
+        "version_num": new_version.version_num,
+        "pptx_file_path": new_version.pptx_file_path,
+        "js_file_path": new_version.js_file_path,
+        "word_file_path": new_version.word_file_path,
+        "message": "已根据指示生成新版本"
+    }
+

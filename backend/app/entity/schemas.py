@@ -207,8 +207,24 @@ class GenerateRequest(BaseModel):
 
 class ModifyRequest(BaseModel):
     """修改请求"""
-    courseware_id: str
+    session_id: str
+    courseware_id: Optional[str] = None
+    target_version_id: Optional[str] = None
+    target_kind: str = "ppt"             # 'ppt', 'word', 'game' 等
     modification: str                    # 教师的修改意见
+
+
+class CoursewareVersionResponse(BaseModel):
+    """课件版本响应"""
+    id: str
+    session_id: str
+    version_num: int
+    pptx_file_path: Optional[str] = None
+    js_file_path: Optional[str] = None
+    word_file_path: Optional[str] = None
+    user_prompt: Optional[str] = None
+    created_at: datetime
+    parent_version_id: Optional[str] = None
 
 
 class KnowledgeUploadRequest(BaseModel):

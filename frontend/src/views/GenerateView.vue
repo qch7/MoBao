@@ -49,11 +49,19 @@
               <span class="small-label">游戏类型</span>
               <el-select v-model="gameType" size="small" style="width: 100%">
                 <el-option label="选择题" value="quiz" />
-                <el-option label="连线配对" value="matching" />
+                <el-option label="连线配拔" value="matching" />
                 <el-option label="排序游戏" value="sorting" />
                 <el-option label="填空游戏" value="fillblank" />
               </el-select>
             </div>
+          </div>
+
+          <div class="ctrl-section" v-if="courseware.id && (activeTab === 'ppt' || activeTab === 'word')">
+            <div class="ctrl-section-title">基于对话二次定稿({{ activeTab === 'ppt' ? 'PPT' : 'Word教案' }})</div>
+            <textarea class="edit-textarea" v-model="editPrompt" rows="3" :placeholder="activeTab === 'ppt' ? '例如：将第一页幻灯片背景修改为蓝色并加粗标题...' : '例如：将教学重难点修改得更符合初学者的水平，并删去活动二...'" :disabled="editing"></textarea>
+            <button class="primary-btn wide" style="margin-top: 8px; font-size: 13px; padding: 6px 0;" :disabled="editing || !editPrompt.trim()" @click="submitEdit">
+              {{ editing ? '正在打补丁更新...' : '发送修改指令' }}
+            </button>
           </div>
         </div>
 
@@ -87,6 +95,18 @@
               <h2>实时预览</h2>
               <p class="sub">{{ statusText }}</p>
             </div>
+            
+            <div v-if="versions.length > 0" class="version-selector" style="margin-left: 20px;">
+              <el-select v-model="currentVersionId" size="small" style="width: 280px" @change="onVersionChange" placeholder="选择版本快照">
+                <el-option
+                  v-for="v in sortedVersions"
+                  :key="v.id"
+                  :value="v.id"
+                  :label="'v' + v.version_num + ' [' + v.target_kind_label + '] - ' + v.user_prompt"
+                ></el-option>
+              </el-select>
+            </div>
+
             <el-tabs v-if="previewableTabs.length" v-model="activeTab" class="header-tabs">
               <el-tab-pane
                 v-for="tab in previewableTabs"
@@ -193,9 +213,14 @@ const generating = ref(false)
 const hydratingCourseware = ref(false)
 const previewExpanded = ref(false)
 
+const editing = ref(false)
+const editPrompt = ref('')
+
 const intentData = ref(null)
 const courseware = ref({})
 const coursewareFiles = ref([])  // 产出文件列表
+const versions = ref([])
+const currentVersionId = ref('')
 const activeTab = ref('ppt')
 const resolvedSessionId = ref('')
 
@@ -250,16 +275,39 @@ const filesByKind = computed(() => {
   return map
 })
 
-// 可下载的主要文件（ppt/word/game）
+// 仅对于 PPT 加入按版本选择的逻辑
+const activePptFile = computed(() => {
+  const pptFiles = filesByKind.value.ppt || []
+  if (!currentVersionId.value) return pptFiles[0] // 默认最新
+  
+  const v = versions.value.find(v => v.id === currentVersionId.value)
+  if (!v || !v.pptx_file_path) return pptFiles[0]
+  
+  const parts = v.pptx_file_path.split(/[/\\]/)
+  const filename = parts[parts.length - 1]
+  
+  return pptFiles.find(f => f.filename === filename) || pptFiles[0]
+})
+
+const activeWordFile = computed(() => {
+  const wordFiles = filesByKind.value.word || []
+  if (!currentVersionId.value) return wordFiles[0] // 默认最新
+  
+  const v = versions.value.find(v => v.id === currentVersionId.value)
+  if (!v || !v.word_file_path) return wordFiles[0]
+  
+  const parts = v.word_file_path.split(/[/\\]/)
+  const filename = parts[parts.length - 1]
+  
+  return wordFiles.find(f => f.filename === filename) || wordFiles[0]
+})
+
 const downloadableFiles = computed(() => {
-  const mainKinds = ['ppt', 'word', 'game']
   const result = []
-  for (const kind of mainKinds) {
-    const files = filesByKind.value[kind]
-    if (files && files.length > 0) {
-      result.push(files[0])  // 取最新的一个
-    }
-  }
+  if (activePptFile.value) result.push(activePptFile.value)
+  if (activeWordFile.value) result.push(activeWordFile.value)
+  const gameFile = (filesByKind.value.game || [])[0]
+  if (gameFile) result.push(gameFile)
   return result
 })
 
@@ -272,15 +320,36 @@ const previewableTabs = computed(() => {
   return tabs
 })
 
+const augmentedVersions = computed(() => {
+  return versions.value.map(v => {
+    let target = '全局'
+    if (v.parent_version_id) {
+      const parent = versions.value.find(p => p.id === v.parent_version_id)
+      if (parent) {
+        if (v.word_file_path && v.word_file_path !== parent.word_file_path) {
+          target = 'Word'
+        } else if (v.pptx_file_path && v.pptx_file_path !== parent.pptx_file_path) {
+          target = 'PPT'
+        }
+      }
+    }
+    return { ...v, target_kind_label: target }
+  })
+})
+
+const sortedVersions = computed(() => {
+  return [...augmentedVersions.value].sort((a, b) => b.version_num - a.version_num)
+})
+
 // 从文件 metadata 中获取 outline
 const pptOutlineSlides = computed(() => {
-  const pptFile = (filesByKind.value.ppt || [])[0]
+  const pptFile = activePptFile.value
   return pptFile?.metadata?.slides || []
 })
 
 // 从文件 metadata 中获取 lesson plan fallback
 const lessonPlanFallbackText = computed(() => {
-  const wordFile = (filesByKind.value.word || [])[0]
+  const wordFile = activeWordFile.value
   const plan = wordFile?.metadata
   if (!plan) return '当前没有可展示的教案摘要信息。'
   const lines = []
@@ -422,8 +491,8 @@ const loadPreviewAssets = async () => {
   resetPreviewFlags()
   const tasks = []
 
-  const pptFile = (filesByKind.value.ppt || [])[0]
-  const wordFile = (filesByKind.value.word || [])[0]
+  const pptFile = activePptFile.value
+  const wordFile = activeWordFile.value
   const gameFile = (filesByKind.value.game || [])[0]
 
   if (pptFile) tasks.push(loadPptPreview(pptFile.id))
@@ -444,7 +513,20 @@ const loadCourseware = async (coursewareId, options = {}) => {
     const detail = await coursewareApi.get(coursewareId)
     courseware.value = detail.data || {}
     coursewareFiles.value = courseware.value.files || []
-    if (courseware.value.session_id) resolvedSessionId.value = courseware.value.session_id
+    if (courseware.value.session_id) {
+       resolvedSessionId.value = courseware.value.session_id
+       try {
+         const vResp = await coursewareApi.getVersions(resolvedSessionId.value)
+         versions.value = vResp.data || []
+         if (!currentVersionId.value && versions.value.length > 0) {
+           currentVersionId.value = sortedVersions.value[0].id
+         } else if (currentVersionId.value && !versions.value.find(v => v.id === currentVersionId.value)) {
+           currentVersionId.value = sortedVersions.value[0].id
+         }
+       } catch (ve) {
+         console.warn("fetch versions failed", ve)
+       }
+    }
     chooseFirstTab()
     await loadPreviewAssets()
   } catch (error) {
@@ -518,13 +600,45 @@ const startGenerate = async () => {
   }
 }
 
+const submitEdit = async () => {
+  if (!editPrompt.value.trim() || editing.value) return
+  editing.value = true
+  
+  try {
+    await coursewareApi.edit({
+      session_id: currentSessionId.value,
+      courseware_id: courseware.value.id,
+      target_version_id: currentVersionId.value,
+      target_kind: activeTab.value,
+      modification: editPrompt.value.trim()
+    })
+    
+    ElMessage.success('局部补丁已应用，正在重载预览...')
+    editPrompt.value = ''
+    
+    // 清除选择，会自动选择最新版
+    currentVersionId.value = ''
+    await loadCourseware(courseware.value.id, { silent: true })
+  } catch (error) {
+    console.error('submitEdit failed', error)
+    ElMessage.error(error.response?.data?.detail || '对话修改失败，请重试。')
+  } finally {
+    editing.value = false
+  }
+}
+
 const downloadByFileId = (fileId) => {
+
   const url = coursewareApi.downloadFileUrl(fileId)
   if (url) window.open(url, '_blank', 'noopener')
 }
 
 const downloadFirstOfKind = (kind) => {
-  const file = (filesByKind.value[kind] || [])[0]
+  let file = null
+  if (kind === 'ppt') file = activePptFile.value
+  else if (kind === 'word') file = activeWordFile.value
+  else file = (filesByKind.value[kind] || [])[0]
+  
   if (file) downloadByFileId(file.id)
 }
 
@@ -538,6 +652,12 @@ const goBack = () => {
 
 const togglePreviewExpanded = () => {
   previewExpanded.value = !previewExpanded.value
+}
+
+const onVersionChange = () => {
+  if (activeTab.value === 'ppt' || activeTab.value === 'word') {
+    loadPreviewAssets()
+  }
 }
 
 watch(
@@ -1199,5 +1319,29 @@ onUnmounted(() => {
   .preview-header {
     flex-wrap: wrap;
   }
+}
+
+/* Edit Textarea */
+.edit-textarea {
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(0,0,0,0.1);
+  background: rgba(255,255,255,0.8);
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--text-color, #333);
+  resize: none;
+  outline: none;
+  transition: all 0.2s;
+}
+.edit-textarea:focus {
+  border-color: var(--cinnabar, #c4464a);
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(197, 61, 67, 0.1);
+}
+.edit-textarea:disabled {
+  background: rgba(0,0,0,0.02);
+  color: #999;
 }
 </style>

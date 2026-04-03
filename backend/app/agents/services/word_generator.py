@@ -41,6 +41,40 @@ class WordGeneratorService:
         result = await llm_service.extract_json(messages, temperature=0.5)
         return LessonPlan(**result)
 
+    async def generate_edit(
+        self,
+        session_id: str,
+        original_metadata_json: dict,
+        user_prompt: str,
+    ) -> tuple[str, LessonPlan]:
+        """对已有的教案结构进行局部修改"""
+        prompt = (
+            "你是一个专业的教案编辑专家。\n"
+            "以下是当前教案的 JSON 数据结构内容：\n"
+            f"```json\n{json.dumps(original_metadata_json, ensure_ascii=False, indent=2)}\n```\n\n"
+            f"用户的修改要求是：\n{user_prompt}\n\n"
+            "请基于用户的要求对上述教案数据进行修改，并返回完整的新教案 JSON 结构。"
+            "注意：只返回修改后的完整 JSON 数据，不要包含任何额外的对话内容或注释。保持和原来一致的字段结构。"
+        )
+
+        messages = [
+            {"role": "system", "content": "你是专业的教案编辑引擎，严格且仅输出符合 LessonPlan schema 的 JSON。"},
+            {"role": "user", "content": prompt},
+        ]
+        result = await llm_service.extract_json(messages, temperature=0.5)
+        new_plan = LessonPlan(**result)
+
+        import uuid
+        unique_id = uuid.uuid4().hex[:8]
+        output_dir = os.path.join(settings.OUTPUT_DIR, session_id)
+        os.makedirs(output_dir, exist_ok=True)
+        safe_title = sanitize_filename(new_plan.title)
+        output_path = os.path.join(output_dir, f"edited_{unique_id}_{safe_title}-教案.docx")
+        
+        self.create_docx(new_plan, output_path)
+        
+        return output_path, new_plan
+
     def _set_cell_shading(self, cell, color_hex: str):
         """设置单元格背景色"""
         shading = cell._element.get_or_add_tcPr()

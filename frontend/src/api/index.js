@@ -79,7 +79,9 @@ export const coursewareApi = {
     get: (id) => api.get(`/courseware/${id}`),
     getBySessionId: (sessionId) => api.get(`/courseware/session/${sessionId}`),
     modify: (data) => api.post('/courseware/modify', data, { timeout: 300000 }),
-    // 新：文件列表
+    edit: (data) => api.post('/courseware/edit', data, { timeout: 300000 }),
+    // 新：文件及版本
+    getVersions: (sessionId) => api.get(`/courseware/session/${sessionId}/versions`),
     listFiles: (coursewareId) => api.get(`/courseware/${coursewareId}/files`),
     // 新：通用文件下载 / 预览
     downloadFileUrl: (fileId) => `/api/courseware/files/${fileId}/download`,

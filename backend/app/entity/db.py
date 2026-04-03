@@ -222,6 +222,11 @@ class DBChatSession(Base):
         cascade="all, delete-orphan",
         order_by="DBSessionRAGChunk.created_at",
     )
+    courseware_versions: Mapped[list["DBCoursewareVersion"]] = relationship(
+        back_populates="session",
+        cascade="all, delete-orphan",
+        order_by="DBCoursewareVersion.created_at",
+    )
 
 
 # ─── 2. 对话消息 ───────────────────────────────────────────
@@ -345,6 +350,51 @@ class DBCoursewareResult(Base):
         back_populates="courseware",
         cascade="all, delete-orphan",
         order_by="DBOutputedFile.created_at",
+    )
+
+
+# ─── 4.6 课件版本表 ──────────────────────────────────────
+
+class DBCoursewareVersion(Base):
+    __tablename__ = "courseware_versions"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=_new_uuid
+    )
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("chat_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    courseware_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("courseware_results.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    parent_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("courseware_versions.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    version_num: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    js_file_path: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    pptx_file_path: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    word_file_path: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    user_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow
+    )
+
+    # 关系
+    session: Mapped["DBChatSession"] = relationship(back_populates="courseware_versions")
+    courseware: Mapped["DBCoursewareResult | None"] = relationship()
+    parent_version: Mapped["DBCoursewareVersion | None"] = relationship(
+        remote_side=[id], backref="child_versions"
+    )
+
+    # 索引
+    __table_args__ = (
+        Index("idx_courseware_versions_session", "session_id", "created_at"),
     )
 
 
