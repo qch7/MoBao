@@ -60,8 +60,10 @@ class GameGeneratorService:
             "sorting": "排序游戏",
             "fillblank": "填空游戏",
         }
+        import uuid as _uuid
+        unique_id = _uuid.uuid4().hex[:8]
         game_name = game_type_names.get(game_type, game_type)
-        output_path = os.path.join(output_dir, f"互动游戏-{game_name}.html")
+        output_path = os.path.join(output_dir, f"互动游戏-{game_name}_{unique_id}.html")
 
         with open(output_path, "w", encoding="utf-8") as f:
             f.write(html_content)

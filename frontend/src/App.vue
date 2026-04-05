@@ -1,5 +1,8 @@
 <template>
   <div class="app-layout">
+    <!-- Three.js 环境动画（内页背景） -->
+    <ThreeAmbient v-if="!isLoginPage" />
+
     <!-- 侧边栏 · 书院导航 -->
     <SideBar
       v-if="!isLoginPage"
@@ -23,6 +26,7 @@ import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from './stores/auth'
 import SideBar from './components/layout/SideBar.vue'
+import ThreeAmbient from './components/ThreeAmbient.vue'
 
 const route = useRoute()
 const router = useRouter()

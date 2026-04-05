@@ -356,8 +356,10 @@ class PptGeneratorService:
         # 2. 创建PPTX
         output_dir = os.path.join(settings.OUTPUT_DIR, session_id)
         os.makedirs(output_dir, exist_ok=True)
+        import uuid as _uuid
+        unique_id = _uuid.uuid4().hex[:8]
         safe_title = sanitize_filename(outline.title)
-        output_path = os.path.join(output_dir, f"{safe_title}.pptx")
+        output_path = os.path.join(output_dir, f"{safe_title}_{unique_id}.pptx")
         self.create_pptx(outline, output_path)
 
         return output_path, outline

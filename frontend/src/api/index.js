@@ -84,14 +84,14 @@ export const coursewareApi = {
     getVersions: (sessionId) => api.get(`/courseware/session/${sessionId}/versions`),
     listFiles: (coursewareId) => api.get(`/courseware/${coursewareId}/files`),
     // 新：通用文件下载 / 预览
-    downloadFileUrl: (fileId) => `/api/courseware/files/${fileId}/download`,
-    previewFile: (fileId) => api.get(`/courseware/files/${fileId}/preview`),
-    previewFileBlob: (fileId) => api.get(`/courseware/files/${fileId}/preview`, { responseType: 'blob' }),
-    previewFileBuffer: (fileId) => api.get(`/courseware/files/${fileId}/download`, { responseType: 'arraybuffer' }),
-    // 兼容旧接口
-    downloadPpt: (id) => `/api/courseware/${id}/download/ppt`,
-    downloadWord: (id) => `/api/courseware/${id}/download/word`,
-    downloadGame: (id) => `/api/courseware/${id}/download/game`,
+    downloadFileBlob: (fileId) => api.get(`/courseware/files/${fileId}/download`, { responseType: 'blob' }),
+    previewFile: (fileId, extraConfig = {}) => api.get(`/courseware/files/${fileId}/preview`, { ...extraConfig }),
+    previewFileBlob: (fileId, extraConfig = {}) => api.get(`/courseware/files/${fileId}/preview`, { responseType: 'blob', ...extraConfig }),
+    previewFileBuffer: (fileId, extraConfig = {}) => api.get(`/courseware/files/${fileId}/download`, { responseType: 'arraybuffer', ...extraConfig }),
+    // 兼容旧接口（同样走 axios blob 确保鉴权）
+    downloadPpt: (id) => api.get(`/courseware/${id}/download/ppt`, { responseType: 'blob' }),
+    downloadWord: (id) => api.get(`/courseware/${id}/download/word`, { responseType: 'blob' }),
+    downloadGame: (id) => api.get(`/courseware/${id}/download/game`, { responseType: 'blob' }),
     previewGame: (id) => api.get(`/courseware/${id}/preview/game`),
     previewPptPdfBlob: (id) => api.get(`/courseware/${id}/preview/ppt-pdf`, { responseType: 'blob' }),
     previewPptBlob: (id) => api.get(`/courseware/${id}/download/ppt`, { responseType: 'arraybuffer' }),

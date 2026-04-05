@@ -20,6 +20,7 @@
         "live2d-renderer": "^0.6.6",
         "marked": "^14.0.0",
         "pinia": "^2.2.0",
+        "three": "^0.183.2",
         "vue": "^3.5.0",
         "vue-router": "^4.4.0"
     },

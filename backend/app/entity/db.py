@@ -380,6 +380,22 @@ class DBCoursewareVersion(Base):
     js_file_path: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     pptx_file_path: Mapped[str | None] = mapped_column(String(1000), nullable=True)
     word_file_path: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    # 直接关联的文件 ID（消除运行时 file_path 反查）
+    ppt_file_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("outputed_files.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    word_file_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("outputed_files.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    js_file_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("outputed_files.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     user_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow

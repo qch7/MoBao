@@ -1,7 +1,7 @@
 <template>
   <div class="home-page" ref="homeRef" @mousemove="onMouse">
-    <!-- Canvas 粒子背景 -->
-    <canvas ref="canvasRef" class="particle-canvas"></canvas>
+    <!-- Three.js 3D 粒子背景 -->
+    <ThreeBackground />
 
     <!-- 装饰性 SVG 山水 -->
     <div class="deco-layer">
@@ -190,9 +190,10 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, nextTick, watch } from 'vue'
+import { ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import LoginView from './LoginView.vue'
+import ThreeBackground from '../components/ThreeBackground.vue'
 import { useAuthStore } from '../stores/auth'
 
 const router = useRouter()
@@ -237,14 +238,13 @@ const activeCard = ref(-1)
 const showLoginModal = ref(false)
 
 const homeRef = ref(null)
-const canvasRef = ref(null)
+
 const statsRef = ref(null)
 const featuresRef = ref(null)
 const workflowRef = ref(null)
 const footerRef = ref(null)
 
 let observer = null
-let animFrameId = null
 let mouseX = 0
 let mouseY = 0
 
@@ -265,86 +265,7 @@ watch(
   }
 )
 
-// ── Canvas 粒子系统 ──
-class Particle {
-  constructor(canvas) {
-    this.canvas = canvas
-    this.reset()
-  }
-  reset() {
-    this.x = Math.random() * this.canvas.width
-    this.y = Math.random() * this.canvas.height
-    this.size = Math.random() * 3 + 1
-    this.speedX = (Math.random() - 0.5) * 0.3
-    this.speedY = (Math.random() - 0.5) * 0.3
-    this.opacity = Math.random() * 0.15 + 0.05
-    this.color = ['197,61,67', '61,90,128', '201,169,110', '44,44,44', '91,140,90'][Math.floor(Math.random() * 5)]
-    this.life = Math.random() * 200 + 100
-    this.maxLife = this.life
-  }
-  update() {
-    this.x += this.speedX
-    this.y += this.speedY
-    this.life--
-    if (this.life <= 0 || this.x < 0 || this.x > this.canvas.width || this.y < 0 || this.y > this.canvas.height) {
-      this.reset()
-    }
-  }
-  draw(ctx) {
-    const fade = this.life / this.maxLife
-    ctx.beginPath()
-    ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2)
-    ctx.fillStyle = `rgba(${this.color}, ${this.opacity * fade})`
-    ctx.fill()
-  }
-}
 
-let particles = []
-
-function initCanvas() {
-  const canvas = canvasRef.value
-  if (!canvas) return
-  const ctx = canvas.getContext('2d')
-  canvas.width = canvas.offsetWidth * window.devicePixelRatio
-  canvas.height = canvas.offsetHeight * window.devicePixelRatio
-  ctx.scale(window.devicePixelRatio, window.devicePixelRatio)
-
-  particles = Array.from({ length: 80 }, () => new Particle(canvas))
-
-  function drawConnections(ctx) {
-    for (let i = 0; i < particles.length; i++) {
-      for (let j = i + 1; j < particles.length; j++) {
-        const dx = particles[i].x / window.devicePixelRatio - particles[j].x / window.devicePixelRatio
-        const dy = particles[i].y / window.devicePixelRatio - particles[j].y / window.devicePixelRatio
-        const dist = Math.sqrt(dx * dx + dy * dy)
-        if (dist < 120) {
-          ctx.beginPath()
-          ctx.strokeStyle = `rgba(176, 168, 154, ${0.06 * (1 - dist / 120)})`
-          ctx.lineWidth = 0.5
-          ctx.moveTo(particles[i].x / window.devicePixelRatio, particles[i].y / window.devicePixelRatio)
-          ctx.lineTo(particles[j].x / window.devicePixelRatio, particles[j].y / window.devicePixelRatio)
-          ctx.stroke()
-        }
-      }
-    }
-  }
-
-  function animate() {
-    ctx.clearRect(0, 0, canvas.offsetWidth, canvas.offsetHeight)
-    ctx.save()
-    ctx.setTransform(1, 0, 0, 1, 0, 0) // Reset transform for drawing
-
-    particles.forEach(p => {
-      p.update()
-      p.draw(ctx)
-    })
-    drawConnections(ctx)
-
-    ctx.restore()
-    animFrameId = requestAnimationFrame(animate)
-  }
-  animate()
-}
 
 // 鼠标视差
 function onMouse(e) {
@@ -363,10 +284,6 @@ function onMouse(e) {
 
 onMounted(() => {
   setTimeout(() => { heroVisible.value = true }, 150)
-
-  nextTick(() => initCanvas())
-
-  window.addEventListener('resize', initCanvas)
 
   observer = new IntersectionObserver(
     (entries) => {
@@ -390,8 +307,6 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (observer) observer.disconnect()
-  if (animFrameId) cancelAnimationFrame(animFrameId)
-  window.removeEventListener('resize', initCanvas)
 })
 </script>
 

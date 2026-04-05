@@ -275,18 +275,15 @@ const filesByKind = computed(() => {
   return map
 })
 
-// 仅对于 PPT 加入按版本选择的逻辑
+// 仅对于 PPT 加入按版本选择的逻辑（使用 file_id 而非文件名）
 const activePptFile = computed(() => {
   const pptFiles = filesByKind.value.ppt || []
   if (!currentVersionId.value) return pptFiles[0] // 默认最新
   
   const v = versions.value.find(v => v.id === currentVersionId.value)
-  if (!v || !v.pptx_file_path) return pptFiles[0]
+  if (!v || !v.ppt_file_id) return pptFiles[0]
   
-  const parts = v.pptx_file_path.split(/[/\\]/)
-  const filename = parts[parts.length - 1]
-  
-  return pptFiles.find(f => f.filename === filename) || pptFiles[0]
+  return pptFiles.find(f => f.id === v.ppt_file_id) || pptFiles[0]
 })
 
 const activeWordFile = computed(() => {
@@ -294,12 +291,9 @@ const activeWordFile = computed(() => {
   if (!currentVersionId.value) return wordFiles[0] // 默认最新
   
   const v = versions.value.find(v => v.id === currentVersionId.value)
-  if (!v || !v.word_file_path) return wordFiles[0]
+  if (!v || !v.word_file_id) return wordFiles[0]
   
-  const parts = v.word_file_path.split(/[/\\]/)
-  const filename = parts[parts.length - 1]
-  
-  return wordFiles.find(f => f.filename === filename) || wordFiles[0]
+  return wordFiles.find(f => f.id === v.word_file_id) || wordFiles[0]
 })
 
 const downloadableFiles = computed(() => {
@@ -326,9 +320,9 @@ const augmentedVersions = computed(() => {
     if (v.parent_version_id) {
       const parent = versions.value.find(p => p.id === v.parent_version_id)
       if (parent) {
-        if (v.word_file_path && v.word_file_path !== parent.word_file_path) {
+        if (v.word_file_id && v.word_file_id !== parent.word_file_id) {
           target = 'Word'
-        } else if (v.pptx_file_path && v.pptx_file_path !== parent.pptx_file_path) {
+        } else if (v.ppt_file_id && v.ppt_file_id !== parent.ppt_file_id) {
           target = 'PPT'
         }
       }
@@ -443,50 +437,64 @@ const fetchIntent = async (sessionId) => {
 
 // ── 基于文件列表的预览加载 ──
 
-const loadPptPreview = async (fileId) => {
+let previewAbortController = null
+
+const loadPptPreview = async (fileId, signal) => {
   previewLoading.value.ppt = true
   previewError.value.ppt = ''
   try {
-    const response = await coursewareApi.previewFileBlob(fileId)
+    const response = await coursewareApi.previewFileBlob(fileId, { signal })
+    if (signal?.aborted) return
     pptPdfUrl.value = URL.createObjectURL(response.data)
   } catch (error) {
+    if (error?.name === 'CanceledError' || signal?.aborted) return
     console.error('loadPptPreview failed', error)
     previewError.value.ppt = 'PPT 文件已生成，但加载失败。'
   } finally {
-    previewLoading.value.ppt = false
+    if (!signal?.aborted) previewLoading.value.ppt = false
   }
 }
 
-const loadWordPreview = async (fileId) => {
+const loadWordPreview = async (fileId, signal) => {
   previewLoading.value.word = true
   previewError.value.word = ''
   try {
-    const response = await coursewareApi.previewFileBuffer(fileId)
+    const response = await coursewareApi.previewFileBuffer(fileId, { signal })
+    if (signal?.aborted) return
     wordData.value = response.data
   } catch (error) {
+    if (error?.name === 'CanceledError' || signal?.aborted) return
     console.error('loadWordPreview failed', error)
     previewError.value.word = 'Word 文件已生成，但加载失败。'
   } finally {
-    previewLoading.value.word = false
+    if (!signal?.aborted) previewLoading.value.word = false
   }
 }
 
-const loadGamePreview = async (fileId) => {
+const loadGamePreview = async (fileId, signal) => {
   previewLoading.value.game = true
   previewError.value.game = ''
   try {
-    const response = await coursewareApi.previewFile(fileId)
+    const response = await coursewareApi.previewFile(fileId, { signal })
+    if (signal?.aborted) return
     gameHtml.value = response.data?.html || ''
     if (!gameHtml.value) previewError.value.game = '没有获取到可嵌入的游戏 HTML。'
   } catch (error) {
+    if (error?.name === 'CanceledError' || signal?.aborted) return
     console.error('loadGamePreview failed', error)
     previewError.value.game = '小游戏文件已生成，但嵌入预览加载失败。'
   } finally {
-    previewLoading.value.game = false
+    if (!signal?.aborted) previewLoading.value.game = false
   }
 }
 
 const loadPreviewAssets = async () => {
+  // 取消上一次未完成的请求，防止竞态
+  if (previewAbortController) previewAbortController.abort()
+  const controller = new AbortController()
+  previewAbortController = controller
+  const signal = controller.signal
+
   revokePreviewUrls()
   resetPreviewFlags()
   const tasks = []
@@ -495,9 +503,9 @@ const loadPreviewAssets = async () => {
   const wordFile = activeWordFile.value
   const gameFile = (filesByKind.value.game || [])[0]
 
-  if (pptFile) tasks.push(loadPptPreview(pptFile.id))
-  if (wordFile) tasks.push(loadWordPreview(wordFile.id))
-  if (gameFile) tasks.push(loadGamePreview(gameFile.id))
+  if (pptFile) tasks.push(loadPptPreview(pptFile.id, signal))
+  if (wordFile) tasks.push(loadWordPreview(wordFile.id, signal))
+  if (gameFile) tasks.push(loadGamePreview(gameFile.id, signal))
   if (tasks.length) await Promise.allSettled(tasks)
 }
 
@@ -627,10 +635,25 @@ const submitEdit = async () => {
   }
 }
 
-const downloadByFileId = (fileId) => {
-
-  const url = coursewareApi.downloadFileUrl(fileId)
-  if (url) window.open(url, '_blank', 'noopener')
+const downloadByFileId = async (fileId) => {
+  try {
+    const response = await coursewareApi.downloadFileBlob(fileId)
+    const blob = response.data
+    const disposition = response.headers['content-disposition'] || ''
+    const match = disposition.match(/filename\*?=(?:UTF-8'')?([^;\n]+)/i)
+    const filename = match ? decodeURIComponent(match[1].replace(/"/g, '')) : 'download'
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    URL.revokeObjectURL(url)
+  } catch (error) {
+    console.error('下载失败', error)
+    ElMessage.error('文件下载失败，请重试。')
+  }
 }
 
 const downloadFirstOfKind = (kind) => {
@@ -669,6 +692,7 @@ watch(
 )
 
 onUnmounted(() => {
+  if (previewAbortController) previewAbortController.abort()
   revokePreviewUrls()
 })
 </script>
