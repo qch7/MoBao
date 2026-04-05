@@ -320,7 +320,7 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
         if request.generate_ppt:
             ppt_outline = None
             try:
-                await codex_ppt_generator_service.generate(
+                _codex_pptx, _codex_js = await codex_ppt_generator_service.generate(
                     intent=intent, 
                     session_id=str(session.id), 
                     reference_summary=reference_summary, 
@@ -475,7 +475,9 @@ async def get_courseware_by_session(session_id: str, user: DBUser = Depends(get_
         db.add(db_result)
         await db.flush()
 
-        # 仅在懒加载创建记录时做一次初始化扫描（此时该 courseware 是全新的，不存在跨批次污染）
+        # 仅在懒加载创建记录时做一次初始化扫描
+        # ℹ️ 已知局限：若目录里混有多次离线生成的产物，它们会被全部归属到这个全新课件。
+        # 这是“智能体绕过/generate直接写文件”场景的已知不精确行为，仅作为最后兜底。
         files = await _scan_and_register_outputs(
             db=db,
             output_dir=output_dir,
@@ -794,7 +796,7 @@ async def modify_courseware(request: ModifyRequest, user: DBUser = Depends(get_c
         if "ppt" in existing_kinds:
             ppt_outline = None
             try:
-                ppt_path = await codex_ppt_generator_service.generate(
+                ppt_path, js_path = await codex_ppt_generator_service.generate(
                     intent=intent, 
                     session_id=str(db_result.session_id),
                     reference_summary=reference_summary,
@@ -802,6 +804,8 @@ async def modify_courseware(request: ModifyRequest, user: DBUser = Depends(get_c
                     blueprint=session.blueprint,
                 )
                 generated_paths.append(ppt_path)
+                if js_path:
+                    generated_paths.append(js_path)
             except Exception as codex_err:
                 logger.warning(f"Codex PPT 修改生成失败，回退: {codex_err}")
                 ppt_path, ppt_outline = await ppt_generator_service.generate(

@@ -37,7 +37,7 @@ class CodexPptGeneratorService:
         blueprint: Optional[dict] = None,
         enable_web_search: bool = False,
         enable_ai_image: bool = False,
-    ) -> str:
+    ) -> tuple[str, str]:
         """Run the full Codex -> review -> Node.js -> move-artifacts flow."""
         topic_str = intent.topic or "lesson"
         safe_topic = sanitize_filename(topic_str, max_len=30)
@@ -136,7 +136,7 @@ class CodexPptGeneratorService:
             session_workspace,
             final_output_dir,
         )
-        return str(final_pptx_path)
+        return str(final_pptx_path), str(moved_files.get(js_filename, ""))
 
     def _build_fix_prompt(
         self,
