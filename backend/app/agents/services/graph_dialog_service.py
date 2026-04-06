@@ -533,7 +533,6 @@ async def process_graph_chat_stream(
         get_bound_profile,
         silently_extract_active_memories,
     )
-    from langchain_core.utils.json import parse_partial_json
 
     session = await get_or_create_session(db, request.session_id, user_id=user_id)
     session_id = str(session.id)
@@ -692,49 +691,26 @@ async def process_graph_chat_stream(
                     llm_accumulators[run_id] += chunk.content
                     current_text = llm_accumulators[run_id]
                     
-                    # 尝试用正则提前提取内容，解决通义千问 JSON 流式输出卡顿问题
                     try:
-                        import re
                         text_to_search = str(current_text)
                         
-                        # 提取 reasoning
-                        reasoning_match = re.search(r'"reasoning"\s*:\s*"([^"]*)', text_to_search)
+                        reasoning_match = re.search(r'"reasoning"\s*:\s*"((?:[^"\\]|\\.)*)', text_to_search)
                         if reasoning_match:
-                            reasoning_str = reasoning_match.group(1).replace('\\"', '"').replace('\\n', '\n')
+                            reasoning_str = reasoning_match.group(1).replace('\\"', '"').replace('\\n', '\n').replace('\\t', '\t')
                             if len(reasoning_str) > yielded_reasoning_lens[run_id]:
                                 new_reasoning = reasoning_str[yielded_reasoning_lens[run_id]:]
                                 yielded_reasoning_lens[run_id] = len(reasoning_str)
                                 yield f"data: {json.dumps({'type': 'reasoning', 'content': new_reasoning})}\n\n"
                                 final_reasonings_by_run[run_id] = reasoning_str
                                 
-                        # 提取 reply_to_user
-                        reply_match = re.search(r'"reply_to_user"\s*:\s*"([^"]*)', text_to_search)
+                        reply_match = re.search(r'"reply_to_user"\s*:\s*"((?:[^"\\]|\\.)*)', text_to_search)
                         if reply_match:
-                            reply_str = reply_match.group(1).replace('\\"', '"').replace('\\n', '\n')
+                            reply_str = reply_match.group(1).replace('\\"', '"').replace('\\n', '\n').replace('\\t', '\t')
                             if len(reply_str) > yielded_reply_lens[run_id]:
                                 new_reply = reply_str[yielded_reply_lens[run_id]:]
                                 yielded_reply_lens[run_id] = len(reply_str)
                                 yield f"data: {json.dumps({'type': 'chunk', 'content': new_reply})}\n\n"
-                                
-                        # 降级：如果 parse_partial_json 能解析出完整或部分 dict，更新 final
-                        parsed_dict = parse_partial_json(text_to_search)
-                        if isinstance(parsed_dict, dict):
-                            if "reasoning" in parsed_dict:
-                                reasoning = parsed_dict["reasoning"]
-                                if isinstance(reasoning, str) and len(reasoning) > yielded_reasoning_lens[run_id]:
-                                    new_reasoning = reasoning[yielded_reasoning_lens[run_id]:]
-                                    yielded_reasoning_lens[run_id] = len(reasoning)
-                                    yield f"data: {json.dumps({'type': 'reasoning', 'content': new_reasoning})}\n\n"
-                                    final_reasonings_by_run[run_id] = reasoning
-                            
-                            if "reply_to_user" in parsed_dict:
-                                reply = parsed_dict["reply_to_user"]
-                                if isinstance(reply, str) and len(reply) > yielded_reply_lens[run_id]:
-                                    new_reply = reply[yielded_reply_lens[run_id]:]
-                                    yielded_reply_lens[run_id] = len(reply)
-                                    yield f"data: {json.dumps({'type': 'chunk', 'content': new_reply})}\n\n"
-                    except Exception as parse_ex:
-                        # 忽略解析错误，继续累加
+                    except Exception:
                         pass
             elif kind == "on_chain_end" and len(event.get("parent_ids", [])) == 0 and event.get("name") == "LangGraph":
                 final_state = event["data"].get("output") or initial_state

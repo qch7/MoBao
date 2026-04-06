@@ -165,7 +165,7 @@
               maxlength="1000"
               show-word-limit
               placeholder="以笔述意，描绘你的教学思路、目标、课堂时长、学生学段…"
-              @keyup.enter.exact.prevent="handleSend"
+              @keydown.enter.exact="handleEnterKey"
             />
             <div class="input-toolbar">
               <div class="left-tools">
@@ -554,6 +554,12 @@ const stopVoiceInput = () => {
   }
   isVoiceRecognizing.value = false
   ElMessage.info('语音识别已停止')
+}
+
+const handleEnterKey = (event) => {
+  if (event.isComposing) return
+  event.preventDefault()
+  handleSend()
 }
 
 const handleSend = async () => {

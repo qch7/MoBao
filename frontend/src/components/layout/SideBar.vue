@@ -32,7 +32,6 @@
     </nav>
 
     <section
-      v-if="showChatSessions"
       class="sidebar-sessions"
       :class="{ compact: isCollapsed }"
     >
@@ -111,7 +110,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useRoute, useRouter } from 'vue-router'
 import { chatApi } from '../../api'
@@ -147,11 +146,6 @@ const currentSessionId = computed(() => (
   typeof route.params.sessionId === 'string' ? route.params.sessionId : ''
 ))
 
-const showChatSessions = computed(() => (
-  route.path.startsWith('/chat') || route.path.startsWith('/generate')
-))
-
-// 导航项配置
 const navItems = [
   { path: '/lobby', label: '工作台', icon: '首' },
   { path: '/chat', label: '墨宝对话', icon: '话' },
@@ -196,7 +190,6 @@ const humanizeStage = (stage) => {
 }
 
 const ensureSessionsLoaded = async () => {
-  if (!showChatSessions.value) return
   try {
     await fetchSessions()
   } catch {
@@ -263,12 +256,6 @@ const handleSessionCommand = async (command, session) => {
     if (error === 'cancel' || error === 'close') return
   }
 }
-
-watch(showChatSessions, (visible) => {
-  if (visible) {
-    ensureSessionsLoaded()
-  }
-}, { immediate: true })
 
 onMounted(() => {
   ensureSessionsLoaded()
