@@ -1,5 +1,6 @@
 import logging
 import json
+import re
 from typing import Literal
 
 from langchain_core.output_parsers import StrOutputParser
@@ -137,13 +138,33 @@ async def supervisor_node(state: SystemState) -> dict:
 
     logger.info("调度器原始返回：%s", str(raw_output)[:400])
 
-    # 解析JSON
-    try:
-        result = json.loads(raw_output.strip())
-        if result.get("next_node") not in VALID_ROUTES:
-            raise ValueError("无效路由")
-    except Exception as parse_exc:
-        logger.warning("JSON解析失败，尝试修复：%s", str(parse_exc))
+    def extract_json_from_output(text: str) -> dict | None:
+        text = text.strip()
+        try:
+            return json.loads(text)
+        except:
+            pass
+        
+        json_match = re.search(r'\{[\s\S]*\}', text)
+        if json_match:
+            try:
+                return json.loads(json_match.group())
+            except:
+                pass
+        
+        code_block_match = re.search(r'```(?:json)?\s*([\s\S]*?)```', text)
+        if code_block_match:
+            try:
+                return json.loads(code_block_match.group(1).strip())
+            except:
+                pass
+        
+        return None
+
+    result = extract_json_from_output(raw_output)
+    
+    if result is None:
+        logger.warning("JSON解析失败，尝试修复")
         result = await _repair_supervisor_json(
             llm=llm,
             raw_output=str(raw_output),
@@ -151,6 +172,9 @@ async def supervisor_node(state: SystemState) -> dict:
             has_blueprint=has_blueprint,
             intent_complete=intent_complete,
         )
+    
+    if result.get("next_node") not in VALID_ROUTES:
+        result["next_node"] = "interviewer"
 
     # 路由映射
     route = result["next_node"]

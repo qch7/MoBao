@@ -532,6 +532,7 @@ async def process_graph_chat_stream(
         bind_profile_to_session,
         get_bound_profile,
         silently_extract_active_memories,
+        extract_long_term_rag_memory,
     )
 
     session = await get_or_create_session(db, request.session_id, user_id=user_id)
@@ -611,6 +612,7 @@ async def process_graph_chat_stream(
         pass
 
     session_rag_context = ""
+    cross_session_rag_context = ""
     try:
         user_turn_count = await _get_user_turn_count(db, session.id)
         if settings.SESSION_RAG_ENABLED and user_turn_count >= settings.SESSION_RAG_TRIGGER_TURNS:
@@ -620,13 +622,27 @@ async def process_graph_chat_stream(
                 query=request.message,
                 top_k=settings.SESSION_RAG_TOP_K,
             )
+        if (
+            user_id
+            and settings.CROSS_SESSION_RAG_ENABLED
+            and user_turn_count >= settings.SESSION_RAG_TRIGGER_TURNS
+        ):
+            cross_session_rag_context = await rag_service.get_cross_session_augmented_context(
+                db=db,
+                user_id=str(user_id),
+                current_session_id=session_id,
+                query=request.message,
+                top_k=settings.CROSS_SESSION_RAG_TOP_K,
+            )
     except Exception as e:
-        logger.warning("Failed to get session RAG context: %s", e)
+        logger.warning("Failed to get RAG context: %s", e)
 
     persisted_rag_context = _strip_transient_session_rag_blocks(session.rag_context or "")
     rag_context_parts = [persisted_rag_context]
     if session_rag_context:
         rag_context_parts.append(f"{SESSION_RAG_BLOCK_MARKER}\n" + session_rag_context)
+    if cross_session_rag_context:
+        rag_context_parts.append(f"{CROSS_SESSION_RAG_BLOCK_MARKER}\n" + cross_session_rag_context)
     effective_rag_context = "\n\n".join(part for part in rag_context_parts if part).strip()
 
     llm_configs = await get_active_llm_configs_for_user(user_id, db)
@@ -769,6 +785,28 @@ async def process_graph_chat_stream(
             )
         except Exception:
             pass
+
+        try:
+            if user_id:
+                extracted_memory = await extract_long_term_rag_memory(
+                    user_text=request.message,
+                    assistant_text=latest_reply,
+                )
+                if extracted_memory.get("should_store"):
+                    await rag_service.add_long_term_memory(
+                        db=db,
+                        user_id=str(user_id),
+                        source_session_id=session_id,
+                        turn_index=turn_index,
+                        content=extracted_memory.get("memory", ""),
+                        metadata={
+                            "source": "chat_round_summary",
+                            "category": extracted_memory.get("category"),
+                            "importance": extracted_memory.get("importance"),
+                        },
+                    )
+        except Exception as e:
+            logger.warning("Failed to index long-term cross-session memory: %s", e)
 
     new_intent_dict = final_state.get("teacher_intent", {})
     new_rag_context = final_state.get("rag_context", "")

@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from typing import Optional
 
 from langchain_core.messages import AIMessage
@@ -133,14 +134,51 @@ async def interviewer_node(state: SystemState) -> dict:
 
         logger.info("Interviewer 原始输出: %s", raw_output[:400])
 
-        # 极简 JSON 解析，失败直接 fallback
-        try:
-            result = json.loads(raw_output.strip())
-        except:
-            result = {
-                "reply_to_user": "请告诉我你的学科、主题、学段等信息，我来帮你整理教学方案。",
-                "updated_intent": current_intent
-            }
+        def extract_json_from_output(text: str) -> dict | None:
+            text = text.strip()
+            try:
+                return json.loads(text)
+            except:
+                pass
+            
+            json_match = re.search(r'\{[\s\S]*\}', text)
+            if json_match:
+                try:
+                    return json.loads(json_match.group())
+                except:
+                    pass
+            
+            code_block_match = re.search(r'```(?:json)?\s*([\s\S]*?)```', text)
+            if code_block_match:
+                try:
+                    return json.loads(code_block_match.group(1).strip())
+                except:
+                    pass
+            
+            return None
+
+        def extract_reply_from_text(text: str) -> str:
+            reply_match = re.search(r'"reply_to_user"\s*:\s*"((?:[^"\\]|\\.)*)', text)
+            if reply_match:
+                return reply_match.group(1).replace('\\"', '"').replace('\\n', '\n').replace('\\t', '\t')
+            return ""
+
+        result = extract_json_from_output(raw_output)
+        
+        if result is None:
+            extracted_reply = extract_reply_from_text(raw_output)
+            if extracted_reply:
+                result = {
+                    "reply_to_user": extracted_reply,
+                    "updated_intent": current_intent
+                }
+                logger.info("Interviewer 从原始输出提取到 reply_to_user")
+            else:
+                result = {
+                    "reply_to_user": raw_output if raw_output.strip() else "请告诉我你的学科、主题、学段等信息，我来帮你整理教学方案。",
+                    "updated_intent": current_intent
+                }
+                logger.warning("Interviewer JSON 解析失败，使用原始输出作为回复")
 
         reply = result.get("reply_to_user", "")
         new_intent = result.get("updated_intent", current_intent)
