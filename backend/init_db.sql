@@ -217,3 +217,48 @@ CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
 CREATE INDEX IF NOT EXISTS idx_uploaded_files_user ON uploaded_files(user_id);
 CREATE INDEX IF NOT EXISTS idx_outputed_files_user ON outputed_files(user_id);
 CREATE INDEX IF NOT EXISTS idx_knowledge_docs_user ON knowledge_documents(user_id);
+
+-- ========================================
+-- 9. 个人知识库表
+-- ========================================
+CREATE TABLE IF NOT EXISTS personal_libraries (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name VARCHAR(200) NOT NULL,
+    description TEXT DEFAULT '',
+    is_default BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 10. 个人知识库文档表
+CREATE TABLE IF NOT EXISTS personal_library_documents (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    library_id UUID NOT NULL REFERENCES personal_libraries(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    filename VARCHAR(500) NOT NULL,
+    description TEXT DEFAULT '',
+    file_path VARCHAR(1000),
+    chunk_count INTEGER DEFAULT 0,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 11. 个人知识库向量块表 (pgvector)
+CREATE TABLE IF NOT EXISTS personal_library_chunks (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    doc_id UUID NOT NULL REFERENCES personal_library_documents(id) ON DELETE CASCADE,
+    chunk_index INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    embedding vector(1024),
+    metadata JSONB DEFAULT '{}',
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- ========================================
+-- 个人知识库索引
+-- ========================================
+CREATE INDEX IF NOT EXISTS idx_personal_libraries_user_id ON personal_libraries(user_id);
+CREATE INDEX IF NOT EXISTS idx_personal_library_documents_library_id ON personal_library_documents(library_id);
+CREATE INDEX IF NOT EXISTS idx_personal_library_documents_user_id ON personal_library_documents(user_id);
+CREATE INDEX IF NOT EXISTS idx_personal_library_chunks_doc_id ON personal_library_chunks(doc_id);
+CREATE INDEX IF NOT EXISTS idx_personal_library_chunks_embedding ON personal_library_chunks USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);

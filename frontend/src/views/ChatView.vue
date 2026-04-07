@@ -187,6 +187,34 @@
                 >
                     {{ isVoiceRecognizing ? '停止录音' : '语音输入' }}
                 </el-button>
+                <div class="knowledge-selector">
+                  <el-select
+                    v-model="knowledgeSource"
+                    size="small"
+                    placeholder="知识库"
+                    style="width: 100px;"
+                  >
+                    <el-option label="系统知识库" value="system" />
+                    <el-option label="个人知识库" value="personal" />
+                    <el-option label="全部知识库" value="all" />
+                    <el-option label="不使用" value="none" />
+                  </el-select>
+                  <el-select
+                    v-if="knowledgeSource === 'personal' || knowledgeSource === 'all'"
+                    v-model="selectedLibraryId"
+                    size="small"
+                    placeholder="选择知识库"
+                    style="width: 140px; margin-left: 4px;"
+                    clearable
+                  >
+                    <el-option
+                      v-for="lib in personalLibraries"
+                      :key="lib.id"
+                      :label="lib.name"
+                      :value="lib.id"
+                    />
+                  </el-select>
+                </div>
               </div>
               <div class="right-tools">
                 <button
@@ -277,7 +305,7 @@
 import { onMounted, ref, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { chatApi, fileApi } from '../api'
+import { chatApi, fileApi, knowledgeApi } from '../api'
 import { useChatSessions } from '../composables/useChatSessions'
 import { renderMarkdown } from '../utils/renderMarkdown'
 import FileIcon from '../components/FileIcon.vue'
@@ -299,6 +327,11 @@ const uploadedFiles = ref([])
 const messageScrollRef = ref(null)
 const isVoiceRecognizing = ref(false)
 const voiceRecognition = ref(null)
+
+const knowledgeSource = ref('system')
+const selectedLibraryId = ref(null)
+const personalLibraries = ref([])
+const loadingLibraries = ref(false)
 
 const loading = ref({
   messages: false,
@@ -364,6 +397,18 @@ const updateAgentState = (data = {}) => {
   nextBestAction.value = data.next_best_action || ''
   latestToolSummary.value = data.tool_summary || ''
   latestToolSources.value = Array.isArray(data.tool_sources) ? data.tool_sources : []
+}
+
+const fetchPersonalLibraries = async () => {
+  loadingLibraries.value = true
+  try {
+    const res = await knowledgeApi.getLibraries()
+    personalLibraries.value = res.data?.libraries || []
+  } catch {
+    personalLibraries.value = []
+  } finally {
+    loadingLibraries.value = false
+  }
 }
 
 const removeFile = (index) => {
@@ -598,6 +643,8 @@ const handleSend = async () => {
       session_id: currentSessionId.value,
       message: content,
       file_ids: successFiles.map(f => f.uploadedId).filter(Boolean),
+      knowledge_source: knowledgeSource.value,
+      library_id: selectedLibraryId.value,
     }
 
     const token = localStorage.getItem('token')
@@ -765,6 +812,7 @@ const handleGenerateCourseware = () => {
 
 onMounted(() => {
   fetchSessions().catch(() => {})
+  fetchPersonalLibraries().catch(() => {})
   const sessionId = route.params.sessionId
   if (sessionId) {
     currentSessionId.value = sessionId
@@ -1425,6 +1473,12 @@ const narrateLatestAssistantReply = async (msg) => {
   align-items: center;
   gap: 4px;
   font-size: 12px;
+}
+
+.knowledge-selector {
+  display: flex;
+  align-items: center;
+  margin-left: 8px;
 }
 
 .file-chip {

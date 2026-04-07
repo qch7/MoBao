@@ -172,6 +172,8 @@ class ChatRequest(BaseModel):
     message: str
     file_ids: List[str] = Field(default_factory=list)
     selected_profile_id: Optional[str] = None
+    knowledge_source: str = "system"
+    library_id: Optional[str] = None
 
 
 class ChatResponse(BaseModel):

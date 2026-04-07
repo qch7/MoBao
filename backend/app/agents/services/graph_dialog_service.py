@@ -311,6 +311,7 @@ async def process_graph_chat(
 
     session_rag_context = ""
     cross_session_rag_context = ""
+    knowledge_base_context = ""
     try:
         user_turn_count = await _get_user_turn_count(db, session.id)
         if settings.SESSION_RAG_ENABLED and user_turn_count >= settings.SESSION_RAG_TRIGGER_TURNS:
@@ -332,6 +333,14 @@ async def process_graph_chat(
                 query=request.message,
                 top_k=settings.CROSS_SESSION_RAG_TOP_K,
             )
+        if request.knowledge_source != "none":
+            knowledge_base_context = await rag_service.get_augmented_context(
+                db=db,
+                query=request.message,
+                user_id=str(user_id) if user_id else None,
+                library_id=request.library_id,
+                knowledge_source=request.knowledge_source,
+            )
     except Exception as e:
         logger.warning("Failed to get RAG context: %s", e)
 
@@ -341,6 +350,8 @@ async def process_graph_chat(
         rag_context_parts.append(f"{SESSION_RAG_BLOCK_MARKER}\n" + session_rag_context)
     if cross_session_rag_context:
         rag_context_parts.append(f"{CROSS_SESSION_RAG_BLOCK_MARKER}\n" + cross_session_rag_context)
+    if knowledge_base_context:
+        rag_context_parts.append(f"【知识库检索】\n{knowledge_base_context}")
     effective_rag_context = "\n\n".join(part for part in rag_context_parts if part).strip()
 
     llm_configs = await get_active_llm_configs_for_user(user_id, db)
@@ -613,6 +624,7 @@ async def process_graph_chat_stream(
 
     session_rag_context = ""
     cross_session_rag_context = ""
+    knowledge_base_context = ""
     try:
         user_turn_count = await _get_user_turn_count(db, session.id)
         if settings.SESSION_RAG_ENABLED and user_turn_count >= settings.SESSION_RAG_TRIGGER_TURNS:
@@ -634,6 +646,14 @@ async def process_graph_chat_stream(
                 query=request.message,
                 top_k=settings.CROSS_SESSION_RAG_TOP_K,
             )
+        if request.knowledge_source != "none":
+            knowledge_base_context = await rag_service.get_augmented_context(
+                db=db,
+                query=request.message,
+                user_id=str(user_id) if user_id else None,
+                library_id=request.library_id,
+                knowledge_source=request.knowledge_source,
+            )
     except Exception as e:
         logger.warning("Failed to get RAG context: %s", e)
 
@@ -643,6 +663,8 @@ async def process_graph_chat_stream(
         rag_context_parts.append(f"{SESSION_RAG_BLOCK_MARKER}\n" + session_rag_context)
     if cross_session_rag_context:
         rag_context_parts.append(f"{CROSS_SESSION_RAG_BLOCK_MARKER}\n" + cross_session_rag_context)
+    if knowledge_base_context:
+        rag_context_parts.append(f"【知识库检索】\n{knowledge_base_context}")
     effective_rag_context = "\n\n".join(part for part in rag_context_parts if part).strip()
 
     llm_configs = await get_active_llm_configs_for_user(user_id, db)

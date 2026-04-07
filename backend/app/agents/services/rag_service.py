@@ -3,13 +3,21 @@ import logging
 import math
 import uuid
 from datetime import datetime, timezone
-from typing import List
+from typing import List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, delete
 
 from app.config import settings
 from app.agents.services.llm_service import llm_service
-from app.entity.db import DBKnowledgeChunk, DBSessionRAGChunk, DBLongTermRAGChunk
+from app.entity.db import (
+    DBKnowledgeChunk,
+    DBKnowledgeDocument,
+    DBSessionRAGChunk,
+    DBLongTermRAGChunk,
+    DBPersonalLibrary,
+    DBPersonalLibraryDocument,
+    DBPersonalLibraryChunk,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +34,6 @@ class RAGService:
         if not text_content.strip():
             return []
         chunks = []
-        # 先按段落分割
         paragraphs = text_content.split("\n\n")
         current_chunk = ""
 
@@ -39,7 +46,6 @@ class RAGService:
             else:
                 if current_chunk:
                     chunks.append(current_chunk)
-                # 如果单个段落超过chunk_size，按句子再分割
                 if len(para) > self.chunk_size:
                     sentences = para.replace("。", "。\n").replace("！", "！\n").replace("？", "？\n").split("\n")
                     current_chunk = ""
@@ -65,10 +71,10 @@ class RAGService:
         """通过 LLM 服务获取文本向量"""
         return await llm_service.get_embedding(text_content)
 
-    async def add_document(
+    async def add_system_document(
         self, db: AsyncSession, doc_id: str, text_content: str, metadata: dict = None
     ) -> int:
-        """将文档分块并存入 pgvector"""
+        """将文档分块并存入系统知识库"""
         chunks = self.split_text(text_content)
         if not chunks:
             return 0
@@ -90,24 +96,58 @@ class RAGService:
             db.add(chunk)
 
         await db.flush()
-        logger.info(f"文档 {doc_id} 已添加到知识库，共 {len(chunks)} 个文本块")
+        logger.info(f"文档 {doc_id} 已添加到系统知识库，共 {len(chunks)} 个文本块")
         return len(chunks)
 
-    async def search(
+    async def add_personal_document(
+        self,
+        db: AsyncSession,
+        doc_id: str,
+        text_content: str,
+        metadata: dict = None,
+    ) -> int:
+        """将文档分块并存入个人知识库"""
+        chunks = self.split_text(text_content)
+        if not chunks:
+            return 0
+
+        for i, chunk_text in enumerate(chunks):
+            try:
+                embedding = await self._get_embedding(chunk_text)
+            except Exception as e:
+                logger.warning(f"Embedding 生成失败 (chunk {i}): {e}")
+                embedding = None
+
+            chunk = DBPersonalLibraryChunk(
+                doc_id=doc_id,
+                chunk_index=i,
+                content=chunk_text,
+                embedding=embedding,
+                metadata_=metadata,
+            )
+            db.add(chunk)
+
+        await db.flush()
+        logger.info(f"文档 {doc_id} 已添加到个人知识库，共 {len(chunks)} 个文本块")
+        return len(chunks)
+
+    async def search_system(
         self, db: AsyncSession, query: str, top_k: int = None
     ) -> List[dict]:
-        """基于向量相似度检索相关文本块"""
+        """搜索系统知识库"""
         k = top_k or settings.RAG_TOP_K
         try:
             query_embedding = await self._get_embedding(query)
 
-            # 使用 pgvector 的余弦距离排序
             results = await db.execute(
                 select(
                     DBKnowledgeChunk.content,
                     DBKnowledgeChunk.metadata_,
                     DBKnowledgeChunk.embedding.cosine_distance(query_embedding).label("distance"),
+                    DBKnowledgeDocument.filename,
                 )
+                .select_from(DBKnowledgeChunk)
+                .join(DBKnowledgeDocument, DBKnowledgeChunk.doc_id == DBKnowledgeDocument.id)
                 .where(DBKnowledgeChunk.embedding.isnot(None))
                 .order_by("distance")
                 .limit(k)
@@ -118,22 +158,117 @@ class RAGService:
                     "content": row.content,
                     "metadata": row.metadata_,
                     "distance": float(row.distance),
+                    "filename": row.filename,
+                    "source": "system",
                 }
                 for row in results
             ]
         except Exception as e:
-            logger.warning(f"知识库检索失败: {e}")
+            logger.warning(f"系统知识库检索失败: {e}")
             return []
 
-    async def get_augmented_context(self, db: AsyncSession, query: str) -> str:
+    async def search_personal(
+        self,
+        db: AsyncSession,
+        query: str,
+        user_id: str,
+        library_id: str = None,
+        top_k: int = None,
+    ) -> List[dict]:
+        """搜索个人知识库"""
+        k = top_k or settings.RAG_TOP_K
+        try:
+            query_embedding = await self._get_embedding(query)
+            parsed_user_id = uuid.UUID(str(user_id))
+
+            stmt = (
+                select(
+                    DBPersonalLibraryChunk.content,
+                    DBPersonalLibraryChunk.metadata_,
+                    DBPersonalLibraryChunk.embedding.cosine_distance(query_embedding).label("distance"),
+                    DBPersonalLibraryDocument.filename,
+                    DBPersonalLibraryDocument.library_id,
+                    DBPersonalLibrary.name.label("library_name"),
+                )
+                .select_from(DBPersonalLibraryChunk)
+                .join(DBPersonalLibraryDocument, DBPersonalLibraryChunk.doc_id == DBPersonalLibraryDocument.id)
+                .join(DBPersonalLibrary, DBPersonalLibraryDocument.library_id == DBPersonalLibrary.id)
+                .where(
+                    DBPersonalLibraryChunk.embedding.isnot(None),
+                    DBPersonalLibraryDocument.user_id == parsed_user_id,
+                )
+            )
+
+            if library_id:
+                stmt = stmt.where(DBPersonalLibraryDocument.library_id == uuid.UUID(str(library_id)))
+
+            stmt = stmt.order_by("distance").limit(k)
+            results = await db.execute(stmt)
+
+            return [
+                {
+                    "content": row.content,
+                    "metadata": row.metadata_,
+                    "distance": float(row.distance),
+                    "filename": row.filename,
+                    "library_id": str(row.library_id),
+                    "library_name": row.library_name,
+                    "source": "personal",
+                }
+                for row in results
+            ]
+        except Exception as e:
+            logger.warning(f"个人知识库检索失败: {e}")
+            return []
+
+    async def search(
+        self,
+        db: AsyncSession,
+        query: str,
+        top_k: int = None,
+        user_id: str = None,
+        library_id: str = None,
+        include_system: bool = True,
+        include_personal: bool = True,
+    ) -> List[dict]:
+        """综合搜索知识库（系统 + 个人）"""
+        results = []
+        k = top_k or settings.RAG_TOP_K
+
+        if include_system:
+            system_results = await self.search_system(db, query, k)
+            results.extend(system_results)
+
+        if include_personal and user_id:
+            personal_results = await self.search_personal(db, query, user_id, library_id, k)
+            results.extend(personal_results)
+
+        results.sort(key=lambda x: x.get("distance", 1))
+        return results[:k]
+
+    async def get_augmented_context(
+        self,
+        db: AsyncSession,
+        query: str,
+        user_id: str = None,
+        library_id: str = None,
+        knowledge_source: str = "system",
+    ) -> str:
         """获取 RAG 增强的上下文"""
-        results = await self.search(db, query)
+        include_system = knowledge_source in ("system", "all")
+        include_personal = knowledge_source in ("personal", "all")
+        
+        results = await self.search(
+            db, query, user_id=user_id, library_id=library_id,
+            include_system=include_system, include_personal=include_personal
+        )
         if not results:
             return ""
 
         context_parts = []
         for i, r in enumerate(results, 1):
-            context_parts.append(f"[参考资料{i}] {r['content']}")
+            source_label = "[系统知识库]" if r.get("source") == "system" else f"[个人知识库: {r.get('library_name', '未知')}]"
+            context_parts.append(f"{source_label} [参考资料{i}] {r['content']}")
 
         return "\n\n".join(context_parts)
 
@@ -407,20 +542,65 @@ class RAGService:
             parts.append(f"[跨会话记忆{i} | {turn_label}] {item['content']}")
         return "\n\n".join(parts)
 
-    async def get_stats(self, db: AsyncSession) -> dict:
-        """获取知识库统计信息"""
-        result = await db.execute(select(func.count(DBKnowledgeChunk.id)))
-        total_chunks = result.scalar() or 0
-        return {"total_chunks": total_chunks}
+    async def get_system_stats(self, db: AsyncSession) -> dict:
+        """获取系统知识库统计信息"""
+        doc_result = await db.execute(select(func.count(DBKnowledgeDocument.id)))
+        doc_count = doc_result.scalar() or 0
 
-    async def delete_document(self, db: AsyncSession, doc_id: str):
-        """删除知识库中的文档所有块"""
+        chunk_result = await db.execute(select(func.count(DBKnowledgeChunk.id)))
+        chunk_count = chunk_result.scalar() or 0
+
+        return {"total_documents": doc_count, "total_chunks": chunk_count}
+
+    async def get_personal_stats(
+        self, db: AsyncSession, user_id: str
+    ) -> dict:
+        """获取个人知识库统计信息"""
+        parsed_user_id = uuid.UUID(str(user_id))
+
+        library_result = await db.execute(
+            select(func.count(DBPersonalLibrary.id)).where(
+                DBPersonalLibrary.user_id == parsed_user_id
+            )
+        )
+        library_count = library_result.scalar() or 0
+
+        doc_result = await db.execute(
+            select(func.count(DBPersonalLibraryDocument.id)).where(
+                DBPersonalLibraryDocument.user_id == parsed_user_id
+            )
+        )
+        doc_count = doc_result.scalar() or 0
+
+        chunk_result = await db.execute(
+            select(func.count(DBPersonalLibraryChunk.id))
+            .select_from(DBPersonalLibraryChunk)
+            .join(DBPersonalLibraryDocument, DBPersonalLibraryChunk.doc_id == DBPersonalLibraryDocument.id)
+            .where(DBPersonalLibraryDocument.user_id == parsed_user_id)
+        )
+        chunk_count = chunk_result.scalar() or 0
+
+        return {
+            "total_libraries": library_count,
+            "total_documents": doc_count,
+            "total_chunks": chunk_count,
+        }
+
+    async def delete_system_document(self, db: AsyncSession, doc_id: str):
+        """删除系统知识库中的文档所有块"""
         result = await db.execute(
             delete(DBKnowledgeChunk).where(DBKnowledgeChunk.doc_id == doc_id)
         )
         await db.flush()
-        logger.info(f"已删除文档 {doc_id} 的向量块")
+        logger.info(f"已删除系统知识库文档 {doc_id} 的向量块")
+
+    async def delete_personal_document(self, db: AsyncSession, doc_id: str):
+        """删除个人知识库中的文档所有块"""
+        result = await db.execute(
+            delete(DBPersonalLibraryChunk).where(DBPersonalLibraryChunk.doc_id == doc_id)
+        )
+        await db.flush()
+        logger.info(f"已删除个人知识库文档 {doc_id} 的向量块")
 
 
-# 全局实例
 rag_service = RAGService()
