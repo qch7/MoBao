@@ -1,3 +1,4 @@
+import json
 import logging
 import re
 import uuid as _uuid
@@ -18,6 +19,7 @@ from app.agents.services.llm_service import get_active_llm_configs_for_user
 
 logger = logging.getLogger(__name__)
 SESSION_RAG_BLOCK_MARKER = "【会话历史检索】"
+CROSS_SESSION_RAG_BLOCK_MARKER = "【跨会话历史检索】"
 
 
 def _extract_memory_command(message: str) -> tuple[Optional[str], str]:
@@ -41,13 +43,41 @@ def _extract_memory_command(message: str) -> tuple[Optional[str], str]:
 
 
 def _strip_transient_session_rag_blocks(rag_context: str) -> str:
-    """移除误写入持久层的会话历史检索块，避免在 prompt 中重复注入。"""
+    """移除误写入持久层的临时检索块，避免在 prompt 中重复注入。"""
     if not rag_context:
         return ""
-    marker_index = rag_context.find(SESSION_RAG_BLOCK_MARKER)
-    if marker_index == -1:
+    marker_indexes = [
+        index
+        for index in (
+            rag_context.find(SESSION_RAG_BLOCK_MARKER),
+            rag_context.find(CROSS_SESSION_RAG_BLOCK_MARKER),
+        )
+        if index != -1
+    ]
+    if not marker_indexes:
         return rag_context.strip()
-    return rag_context[:marker_index].strip()
+    return rag_context[: min(marker_indexes)].strip()
+
+
+def _sse_event(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def _stream_segment(stream: str, phase: str, content: str = "", **extra) -> str:
+    return _sse_event(
+        "segment",
+        {
+            "stream": stream,
+            "phase": phase,
+            "content": content,
+            **extra,
+        },
+    )
+
+
+def _chunk_text(text: str, chunk_size: int = 28) -> list[str]:
+    normalized = text or ""
+    return [normalized[i : i + chunk_size] for i in range(0, len(normalized), chunk_size)] or [""]
 
 
 async def _resolve_bound_profile_summary(
@@ -109,6 +139,8 @@ async def process_graph_chat(
         get_bound_profile,
         remember_user_explicit_memory,
         silently_extract_active_memories,
+        silently_update_long_term_profile,
+        extract_long_term_rag_memory,
     )
     
     session = await get_or_create_session(db, request.session_id, user_id=user_id)
@@ -251,15 +283,35 @@ async def process_graph_chat(
     except Exception as e:
         logger.warning("Implicit active memory extraction failed: %s", e)
 
+    try:
+        profile_updates = await silently_update_long_term_profile(
+            user_id=str(user_id) if user_id else None,
+            user_text=request.message,
+        )
+        if profile_updates:
+            logger.info(
+                "Long-term profile updated | user_id=%s | keys=%s",
+                user_id,
+                list(profile_updates.keys()),
+            )
+    except Exception as e:
+        logger.warning("Long-term profile extraction failed: %s", e)
+
     memory_context = None
     bound_profile = None
     try:
-        memory_context = await get_memory_context(session_id, include_summary=True)
+        memory_context = await get_memory_context(
+            session_id,
+            include_summary=True,
+            user_id=str(user_id) if user_id else None,
+        )
         bound_profile = memory_context.get("bound_profile") if memory_context else None
     except Exception as e:
         logger.warning(f"Failed to get memory context: {e}")
 
     session_rag_context = ""
+    cross_session_rag_context = ""
+    knowledge_base_context = ""
     try:
         user_turn_count = await _get_user_turn_count(db, session.id)
         if settings.SESSION_RAG_ENABLED and user_turn_count >= settings.SESSION_RAG_TRIGGER_TURNS:
@@ -269,13 +321,37 @@ async def process_graph_chat(
                 query=request.message,
                 top_k=settings.SESSION_RAG_TOP_K,
             )
+        if (
+            user_id
+            and settings.CROSS_SESSION_RAG_ENABLED
+            and user_turn_count >= settings.SESSION_RAG_TRIGGER_TURNS
+        ):
+            cross_session_rag_context = await rag_service.get_cross_session_augmented_context(
+                db=db,
+                user_id=str(user_id),
+                current_session_id=session_id,
+                query=request.message,
+                top_k=settings.CROSS_SESSION_RAG_TOP_K,
+            )
+        if request.knowledge_source != "none":
+            knowledge_base_context = await rag_service.get_augmented_context(
+                db=db,
+                query=request.message,
+                user_id=str(user_id) if user_id else None,
+                library_id=request.library_id,
+                knowledge_source=request.knowledge_source,
+            )
     except Exception as e:
-        logger.warning("Failed to get session RAG context: %s", e)
+        logger.warning("Failed to get RAG context: %s", e)
 
     persisted_rag_context = _strip_transient_session_rag_blocks(session.rag_context or "")
     rag_context_parts = [persisted_rag_context]
     if session_rag_context:
         rag_context_parts.append(f"{SESSION_RAG_BLOCK_MARKER}\n" + session_rag_context)
+    if cross_session_rag_context:
+        rag_context_parts.append(f"{CROSS_SESSION_RAG_BLOCK_MARKER}\n" + cross_session_rag_context)
+    if knowledge_base_context:
+        rag_context_parts.append(f"【知识库检索】\n{knowledge_base_context}")
     effective_rag_context = "\n\n".join(part for part in rag_context_parts if part).strip()
 
     llm_configs = await get_active_llm_configs_for_user(user_id, db)
@@ -372,6 +448,28 @@ async def process_graph_chat(
         except Exception as e:
             logger.warning("Failed to index session RAG turn: %s", e)
 
+        try:
+            if user_id:
+                extracted_memory = await extract_long_term_rag_memory(
+                    user_text=request.message,
+                    assistant_text=latest_reply,
+                )
+                if extracted_memory.get("should_store"):
+                    await rag_service.add_long_term_memory(
+                        db=db,
+                        user_id=str(user_id),
+                        source_session_id=session_id,
+                        turn_index=turn_index,
+                        content=extracted_memory.get("memory", ""),
+                        metadata={
+                            "source": "chat_round_summary",
+                            "category": extracted_memory.get("category"),
+                            "importance": extracted_memory.get("importance"),
+                        },
+                    )
+        except Exception as e:
+            logger.warning("Failed to index long-term cross-session memory: %s", e)
+
     new_intent_dict = final_state.get("teacher_intent", {})
     new_rag_context = final_state.get("rag_context", "")
     new_blueprint = final_state.get("blueprint", {})
@@ -445,8 +543,8 @@ async def process_graph_chat_stream(
         bind_profile_to_session,
         get_bound_profile,
         silently_extract_active_memories,
+        extract_long_term_rag_memory,
     )
-    from langchain_core.utils.json import parse_partial_json
 
     session = await get_or_create_session(db, request.session_id, user_id=user_id)
     session_id = str(session.id)
@@ -525,6 +623,8 @@ async def process_graph_chat_stream(
         pass
 
     session_rag_context = ""
+    cross_session_rag_context = ""
+    knowledge_base_context = ""
     try:
         user_turn_count = await _get_user_turn_count(db, session.id)
         if settings.SESSION_RAG_ENABLED and user_turn_count >= settings.SESSION_RAG_TRIGGER_TURNS:
@@ -534,13 +634,37 @@ async def process_graph_chat_stream(
                 query=request.message,
                 top_k=settings.SESSION_RAG_TOP_K,
             )
+        if (
+            user_id
+            and settings.CROSS_SESSION_RAG_ENABLED
+            and user_turn_count >= settings.SESSION_RAG_TRIGGER_TURNS
+        ):
+            cross_session_rag_context = await rag_service.get_cross_session_augmented_context(
+                db=db,
+                user_id=str(user_id),
+                current_session_id=session_id,
+                query=request.message,
+                top_k=settings.CROSS_SESSION_RAG_TOP_K,
+            )
+        if request.knowledge_source != "none":
+            knowledge_base_context = await rag_service.get_augmented_context(
+                db=db,
+                query=request.message,
+                user_id=str(user_id) if user_id else None,
+                library_id=request.library_id,
+                knowledge_source=request.knowledge_source,
+            )
     except Exception as e:
-        logger.warning("Failed to get session RAG context: %s", e)
+        logger.warning("Failed to get RAG context: %s", e)
 
     persisted_rag_context = _strip_transient_session_rag_blocks(session.rag_context or "")
     rag_context_parts = [persisted_rag_context]
     if session_rag_context:
         rag_context_parts.append(f"{SESSION_RAG_BLOCK_MARKER}\n" + session_rag_context)
+    if cross_session_rag_context:
+        rag_context_parts.append(f"{CROSS_SESSION_RAG_BLOCK_MARKER}\n" + cross_session_rag_context)
+    if knowledge_base_context:
+        rag_context_parts.append(f"【知识库检索】\n{knowledge_base_context}")
     effective_rag_context = "\n\n".join(part for part in rag_context_parts if part).strip()
 
     llm_configs = await get_active_llm_configs_for_user(user_id, db)
@@ -605,49 +729,26 @@ async def process_graph_chat_stream(
                     llm_accumulators[run_id] += chunk.content
                     current_text = llm_accumulators[run_id]
                     
-                    # 尝试用正则提前提取内容，解决通义千问 JSON 流式输出卡顿问题
                     try:
-                        import re
                         text_to_search = str(current_text)
                         
-                        # 提取 reasoning
-                        reasoning_match = re.search(r'"reasoning"\s*:\s*"([^"]*)', text_to_search)
+                        reasoning_match = re.search(r'"reasoning"\s*:\s*"((?:[^"\\]|\\.)*)', text_to_search)
                         if reasoning_match:
-                            reasoning_str = reasoning_match.group(1).replace('\\"', '"').replace('\\n', '\n')
+                            reasoning_str = reasoning_match.group(1).replace('\\"', '"').replace('\\n', '\n').replace('\\t', '\t')
                             if len(reasoning_str) > yielded_reasoning_lens[run_id]:
                                 new_reasoning = reasoning_str[yielded_reasoning_lens[run_id]:]
                                 yielded_reasoning_lens[run_id] = len(reasoning_str)
                                 yield f"data: {json.dumps({'type': 'reasoning', 'content': new_reasoning})}\n\n"
                                 final_reasonings_by_run[run_id] = reasoning_str
                                 
-                        # 提取 reply_to_user
-                        reply_match = re.search(r'"reply_to_user"\s*:\s*"([^"]*)', text_to_search)
+                        reply_match = re.search(r'"reply_to_user"\s*:\s*"((?:[^"\\]|\\.)*)', text_to_search)
                         if reply_match:
-                            reply_str = reply_match.group(1).replace('\\"', '"').replace('\\n', '\n')
+                            reply_str = reply_match.group(1).replace('\\"', '"').replace('\\n', '\n').replace('\\t', '\t')
                             if len(reply_str) > yielded_reply_lens[run_id]:
                                 new_reply = reply_str[yielded_reply_lens[run_id]:]
                                 yielded_reply_lens[run_id] = len(reply_str)
                                 yield f"data: {json.dumps({'type': 'chunk', 'content': new_reply})}\n\n"
-                                
-                        # 降级：如果 parse_partial_json 能解析出完整或部分 dict，更新 final
-                        parsed_dict = parse_partial_json(text_to_search)
-                        if isinstance(parsed_dict, dict):
-                            if "reasoning" in parsed_dict:
-                                reasoning = parsed_dict["reasoning"]
-                                if isinstance(reasoning, str) and len(reasoning) > yielded_reasoning_lens[run_id]:
-                                    new_reasoning = reasoning[yielded_reasoning_lens[run_id]:]
-                                    yielded_reasoning_lens[run_id] = len(reasoning)
-                                    yield f"data: {json.dumps({'type': 'reasoning', 'content': new_reasoning})}\n\n"
-                                    final_reasonings_by_run[run_id] = reasoning
-                            
-                            if "reply_to_user" in parsed_dict:
-                                reply = parsed_dict["reply_to_user"]
-                                if isinstance(reply, str) and len(reply) > yielded_reply_lens[run_id]:
-                                    new_reply = reply[yielded_reply_lens[run_id]:]
-                                    yielded_reply_lens[run_id] = len(reply)
-                                    yield f"data: {json.dumps({'type': 'chunk', 'content': new_reply})}\n\n"
-                    except Exception as parse_ex:
-                        # 忽略解析错误，继续累加
+                    except Exception:
                         pass
             elif kind == "on_chain_end" and len(event.get("parent_ids", [])) == 0 and event.get("name") == "LangGraph":
                 final_state = event["data"].get("output") or initial_state
@@ -706,6 +807,28 @@ async def process_graph_chat_stream(
             )
         except Exception:
             pass
+
+        try:
+            if user_id:
+                extracted_memory = await extract_long_term_rag_memory(
+                    user_text=request.message,
+                    assistant_text=latest_reply,
+                )
+                if extracted_memory.get("should_store"):
+                    await rag_service.add_long_term_memory(
+                        db=db,
+                        user_id=str(user_id),
+                        source_session_id=session_id,
+                        turn_index=turn_index,
+                        content=extracted_memory.get("memory", ""),
+                        metadata={
+                            "source": "chat_round_summary",
+                            "category": extracted_memory.get("category"),
+                            "importance": extracted_memory.get("importance"),
+                        },
+                    )
+        except Exception as e:
+            logger.warning("Failed to index long-term cross-session memory: %s", e)
 
     new_intent_dict = final_state.get("teacher_intent", {})
     new_rag_context = final_state.get("rag_context", "")

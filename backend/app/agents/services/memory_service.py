@@ -104,6 +104,7 @@ async def add_message_to_memory(
 async def get_memory_context(
     session_id: str,
     include_summary: bool = True,
+    user_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     获取记忆上下文
@@ -119,6 +120,7 @@ async def get_memory_context(
     return await manager.get_context(
         session_id=session_id,
         include_summary=include_summary,
+        user_id=user_id,
     )
 
 
@@ -295,6 +297,93 @@ async def bind_profile_to_session(
 async def get_bound_profile(session_id: str) -> Optional[Dict[str, Any]]:
     manager = await get_memory_manager()
     return await manager.get_bound_profile(session_id)
+
+
+async def get_long_term_profile(user_id: str) -> Dict[str, Any]:
+    manager = await get_memory_manager()
+    return await manager.get_long_term_profile(user_id)
+
+
+async def extract_long_term_profile_update(user_text: str) -> Dict[str, Any]:
+    prompt_messages = [
+        {
+            "role": "system",
+            "content": (
+                "你是一个结构化用户画像提取器。"
+                "请从用户输入中提取稳定、跨会话有效、不会轻易漂移的用户画像信息。"
+                "只提取 identity / preferences / habits / attributes / work_style。"
+                "如果没有稳定信息，返回空对象。"
+                "输出 JSON，例如："
+                '{"identity":{"role":"小学数学老师"},"preferences":{"response_style":"简洁"},"habits":{},"attributes":{},"work_style":{}}'
+            ),
+        },
+        {"role": "user", "content": user_text},
+    ]
+    try:
+        result = await llm_service.extract_json(prompt_messages, temperature=0.1)
+    except Exception as exc:
+        logger.warning("Long-term profile extraction failed: %s", exc)
+        return {}
+    return result if isinstance(result, dict) else {}
+
+
+async def silently_update_long_term_profile(
+    user_id: Optional[str],
+    user_text: str,
+) -> Dict[str, Any]:
+    if not user_id:
+        return {}
+    updates = await extract_long_term_profile_update(user_text)
+    meaningful = {k: v for k, v in updates.items() if isinstance(v, dict) and v}
+    if not meaningful:
+        return {}
+    manager = await get_memory_manager()
+    return await manager.update_long_term_profile(user_id, meaningful)
+
+
+async def extract_long_term_rag_memory(user_text: str, assistant_text: str) -> Dict[str, Any]:
+    """
+    从单轮对话中提炼可跨会话复用的高价值结论/需求/任务。
+    不保存原始聊天，只保存抽象后的长期记忆片段。
+    """
+    prompt_messages = [
+        {
+            "role": "system",
+            "content": (
+                "你是一个跨会话长期记忆提炼器。"
+                "请从这一轮对话中提炼未来可能复用的高价值信息。"
+                "只保留：稳定需求、已确认偏好、明确任务目标、关键结论、重要约束。"
+                "不要保留寒暄、一次性执行细节、原始逐字对话。"
+                "如果没有值得跨会话保留的内容，返回空 JSON。"
+                "返回 JSON，格式为："
+                '{"should_store": true, "memory": "提炼后的简洁长期记忆", "category": "conclusion|requirement|task|constraint", "importance": "high|medium"}'
+            ),
+        },
+        {
+            "role": "user",
+            "content": (
+                f"用户消息：{user_text.strip()}\n\n"
+                f"助手回复：{assistant_text.strip()}"
+            ),
+        },
+    ]
+    try:
+        result = await llm_service.extract_json(prompt_messages, temperature=0.1)
+    except Exception as exc:
+        logger.warning("Long-term RAG extraction failed: %s", exc)
+        return {"should_store": False}
+
+    if not isinstance(result, dict):
+        return {"should_store": False}
+
+    memory = str(result.get("memory", "")).strip()
+    should_store = bool(result.get("should_store")) and bool(memory)
+    return {
+        "should_store": should_store,
+        "memory": memory,
+        "category": str(result.get("category", "")).strip() or "conclusion",
+        "importance": str(result.get("importance", "")).strip() or "medium",
+    }
 
 
 async def get_messages_for_llm(

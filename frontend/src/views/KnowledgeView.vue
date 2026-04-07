@@ -9,50 +9,184 @@
           </div>
         </div>
 
-        <!-- 上传区 · 投卷 -->
-        <div class="upload-block">
-          <h4 class="serif">投卷入阁</h4>
-          <p class="desc">
-            支持 PDF / Word / PPT 等典籍格式，将作为教学 RAG 的知识源泉。
-          </p>
-          <el-upload
-            drag
-            :show-file-list="false"
-            :auto-upload="false"
-            :on-change="handleUploadChange"
-            class="upload-area"
-          >
-            <div class="upload-inner">
-              <div class="upload-stamp">卷</div>
-              <div class="upload-text">
-                拖拽文档至此，或 <em>点击选择</em>
-              </div>
-            </div>
-            <template #tip>
-              <div class="upload-tip">
-                单次可上传一册文档，推荐按章节拆分入阁。
-              </div>
-            </template>
-          </el-upload>
-          
-          <div class="upload-form" style="margin-top: 12px;" v-if="uploadFile">
-            <div style="font-size: 13px; font-weight: bold; margin-bottom: 6px; color: var(--ink-black);">已选典籍：{{ uploadFile.name }}</div>
-            <el-input 
-              v-model="uploadDescription" 
-              placeholder="请输入典籍描述 (选填，有助于更精准的检索)" 
-              clearable
-            />
-          </div>
-
+        <!-- 知识库类型切换 -->
+        <div class="library-tabs">
           <button
-            class="upload-btn"
-            :class="{ disabled: !uploadFile || uploading }"
-            :disabled="!uploadFile || uploading"
-            @click="handleUploadSubmit"
+            class="tab-btn"
+            :class="{ active: activeTab === 'system' }"
+            @click="switchTab('system')"
           >
-            {{ uploading ? '入阁中…' : '开始入阁' }}
+            系统知识库
+          </button>
+          <button
+            class="tab-btn"
+            :class="{ active: activeTab === 'personal' }"
+            @click="switchTab('personal')"
+          >
+            个人知识库
           </button>
         </div>
+
+        <!-- 系统知识库 -->
+        <template v-if="activeTab === 'system'">
+          <!-- 上传区 -->
+          <div class="upload-block">
+            <h4 class="serif">投卷入阁</h4>
+            <p class="desc">
+              支持 PDF / Word / PPT 等典籍格式，将作为教学 RAG 的知识源泉。
+            </p>
+            <el-upload
+              drag
+              :show-file-list="false"
+              :auto-upload="false"
+              :on-change="handleSystemUploadChange"
+              class="upload-area"
+            >
+              <div class="upload-inner">
+                <div class="upload-stamp">卷</div>
+                <div class="upload-text">
+                  拖拽文档至此，或 <em>点击选择</em>
+                </div>
+              </div>
+              <template #tip>
+                <div class="upload-tip">
+                  单次可上传一册文档，推荐按章节拆分入阁。
+                </div>
+              </template>
+            </el-upload>
+            
+            <div class="upload-form" style="margin-top: 12px;" v-if="systemUploadFile">
+              <div style="font-size: 13px; font-weight: bold; margin-bottom: 6px; color: var(--ink-black);">已选典籍：{{ systemUploadFile.name }}</div>
+              <el-input 
+                v-model="systemUploadDescription" 
+                placeholder="请输入典籍描述 (选填，有助于更精准的检索)" 
+                clearable
+              />
+            </div>
+
+            <button
+              class="upload-btn"
+              :class="{ disabled: !systemUploadFile || systemUploading }"
+              :disabled="!systemUploadFile || systemUploading"
+              @click="handleSystemUploadSubmit"
+            >
+              {{ systemUploading ? '入阁中…' : '开始入阁' }}
+            </button>
+          </div>
+
+          <div class="ink-divider-h"></div>
+
+          <!-- 系统文档列表 -->
+          <div class="documents-block">
+            <h4 class="serif">典籍列表</h4>
+            <el-skeleton v-if="loadingSystemDocs" animated :rows="3" />
+            <div v-else-if="systemDocuments.length === 0" class="empty-hint">
+              暂无典籍，请上传文档。
+            </div>
+            <div v-else class="doc-list">
+              <div v-for="doc in systemDocuments" :key="doc.id" class="doc-item">
+                <div class="doc-info">
+                  <div class="doc-name">{{ doc.filename }}</div>
+                  <div class="doc-meta">
+                    <span>{{ doc.chunk_count || 0 }} 个向量块</span>
+                    <span v-if="doc.description"> · {{ doc.description }}</span>
+                  </div>
+                </div>
+                <button class="doc-delete-btn" @click="deleteSystemDoc(doc.id)">
+                  删除
+                </button>
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <!-- 个人知识库 -->
+        <template v-if="activeTab === 'personal'">
+          <!-- 创建知识库 -->
+          <div class="create-library-block">
+            <h4 class="serif">创建知识库</h4>
+            <div class="create-form">
+              <el-input
+                v-model="newLibraryName"
+                placeholder="知识库名称"
+                style="width: 200px;"
+              />
+              <el-input
+                v-model="newLibraryDesc"
+                placeholder="描述（选填）"
+                style="flex: 1;"
+              />
+              <button
+                class="create-btn"
+                :disabled="!newLibraryName.trim() || creatingLibrary"
+                @click="createLibrary"
+              >
+                {{ creatingLibrary ? '创建中…' : '创建' }}
+              </button>
+            </div>
+          </div>
+
+          <div class="ink-divider-h"></div>
+
+          <!-- 知识库列表 -->
+          <div class="libraries-block">
+            <h4 class="serif">我的知识库</h4>
+            <el-skeleton v-if="loadingLibraries" animated :rows="3" />
+            <div v-else-if="libraries.length === 0" class="empty-hint">
+              暂无知识库，请先创建一个。
+            </div>
+            <div v-else class="library-list">
+              <div
+                v-for="lib in libraries"
+                :key="lib.id"
+                class="library-item"
+                :class="{ active: selectedLibrary?.id === lib.id }"
+                @click="selectLibrary(lib)"
+              >
+                <div class="library-info">
+                  <div class="library-name">
+                    {{ lib.name }}
+                    <span v-if="lib.is_default" class="default-badge">默认</span>
+                  </div>
+                  <div class="library-meta">
+                    {{ lib.document_count || 0 }} 篇文档
+                    <span v-if="lib.description"> · {{ lib.description }}</span>
+                  </div>
+                </div>
+                <div class="library-actions">
+                  <button class="action-btn" @click.stop="openUploadDialog(lib)">上传</button>
+                  <button class="action-btn danger" @click.stop="deleteLibrary(lib.id)">删除</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 选中知识库的文档列表 -->
+          <template v-if="selectedLibrary">
+            <div class="ink-divider-h"></div>
+            <div class="documents-block">
+              <h4 class="serif">{{ selectedLibrary.name }} - 文档列表</h4>
+              <el-skeleton v-if="loadingPersonalDocs" animated :rows="3" />
+              <div v-else-if="personalDocuments.length === 0" class="empty-hint">
+                该知识库暂无文档，点击"上传"添加。
+              </div>
+              <div v-else class="doc-list">
+                <div v-for="doc in personalDocuments" :key="doc.id" class="doc-item">
+                  <div class="doc-info">
+                    <div class="doc-name">{{ doc.filename }}</div>
+                    <div class="doc-meta">
+                      <span>{{ doc.chunk_count || 0 }} 个向量块</span>
+                      <span v-if="doc.description"> · {{ doc.description }}</span>
+                    </div>
+                  </div>
+                  <button class="doc-delete-btn" @click="deletePersonalDoc(doc.id)">
+                    删除
+                  </button>
+                </div>
+              </div>
+            </div>
+          </template>
+        </template>
 
         <div class="ink-divider-h"></div>
 
@@ -60,6 +194,12 @@
         <div class="search-block">
           <h4 class="serif">查阅典籍</h4>
           <p class="desc">输入查询问题，查看 RAG 能够检索到的知识片段。</p>
+          <div class="search-options" v-if="activeTab === 'personal'">
+            <label class="checkbox-label">
+              <input type="checkbox" v-model="searchIncludeSystem" />
+              包含系统知识库
+            </label>
+          </div>
           <div class="search-row">
             <el-input
               v-model="query"
@@ -91,7 +231,8 @@
             >
               <div class="result-header">
                 <div class="result-index serif">{{ toChineseNum(index + 1) }}</div>
-                <span class="result-title">{{ item.metadata?.filename || '知识片段' }}</span>
+                <span class="result-title">{{ item.filename || item.metadata?.filename || '知识片段' }}</span>
+                <span v-if="item.library_name" class="result-library">{{ item.library_name }}</span>
                 <span v-if="item.distance != null" class="result-score">
                   相关度 {{ ((1 - item.distance) * 100).toFixed(0) }}%
                 </span>
@@ -119,24 +260,31 @@
         <el-skeleton v-if="loadingStats" animated :rows="3" />
         <div v-else class="stats-grid">
           <div class="stat-card">
+            <div class="stat-icon-seal">系</div>
+            <div class="stat-info">
+              <div class="stat-value serif">{{ stats.system?.total_documents ?? '—' }}</div>
+              <div class="stat-label">系统典籍</div>
+            </div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-icon-seal">个</div>
+            <div class="stat-info">
+              <div class="stat-value serif">{{ stats.personal?.total_libraries ?? '—' }}</div>
+              <div class="stat-label">个人知识库</div>
+            </div>
+          </div>
+          <div class="stat-card">
             <div class="stat-icon-seal">籍</div>
             <div class="stat-info">
-              <div class="stat-value serif">{{ stats.total_documents ?? '—' }}</div>
-              <div class="stat-label">典籍数量</div>
+              <div class="stat-value serif">{{ stats.personal?.total_documents ?? '—' }}</div>
+              <div class="stat-label">个人典籍</div>
             </div>
           </div>
           <div class="stat-card">
             <div class="stat-icon-seal">向</div>
             <div class="stat-info">
-              <div class="stat-value serif">{{ stats.total_chunks ?? '—' }}</div>
+              <div class="stat-value serif">{{ (stats.system?.total_chunks || 0) + (stats.personal?.total_chunks || 0) }}</div>
               <div class="stat-label">向量条目</div>
-            </div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-icon-seal">时</div>
-            <div class="stat-info">
-              <div class="stat-value small">{{ stats.last_updated || '——' }}</div>
-              <div class="stat-label">最后更新</div>
             </div>
           </div>
         </div>
@@ -144,29 +292,93 @@
         <div class="tip-card">
           <h4 class="serif">治学之道</h4>
           <ul>
-            <li>优先入阁官方教材、教辅等高品质典籍。</li>
+            <li>系统知识库由管理员维护，所有用户共享。</li>
+            <li>个人知识库可创建多个，按主题分类管理。</li>
             <li>按章节拆分文档，有利于更精准的检索。</li>
-            <li>如更新了教材版本，记得从阁中撤去旧版。</li>
           </ul>
         </div>
       </aside>
     </section>
+
+    <!-- 上传文档对话框 -->
+    <el-dialog
+      v-model="uploadDialogVisible"
+      title="上传文档到知识库"
+      width="500px"
+    >
+      <div class="dialog-content">
+        <p style="margin-bottom: 12px;">上传到：<strong>{{ uploadTargetLibrary?.name }}</strong></p>
+        <el-upload
+          drag
+          :show-file-list="false"
+          :auto-upload="false"
+          :on-change="handlePersonalUploadChange"
+          class="upload-area"
+        >
+          <div class="upload-inner">
+            <div class="upload-stamp">卷</div>
+            <div class="upload-text">
+              拖拽文档至此，或 <em>点击选择</em>
+            </div>
+          </div>
+        </el-upload>
+        <div v-if="personalUploadFile" style="margin-top: 12px;">
+          <div style="font-size: 13px; margin-bottom: 6px;">已选：{{ personalUploadFile.name }}</div>
+          <el-input
+            v-model="personalUploadDescription"
+            placeholder="文档描述（选填）"
+          />
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="uploadDialogVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="personalUploading"
+          :disabled="!personalUploadFile"
+          @click="handlePersonalUploadSubmit"
+        >
+          上传
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup>
 import { onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { knowledgeApi } from '../api'
 import EmptyStateArt from '../components/EmptyStateArt.vue'
 
-const uploadFile = ref(null)
-const uploadDescription = ref('')
-const uploading = ref(false)
+const activeTab = ref('system')
+
+const systemUploadFile = ref(null)
+const systemUploadDescription = ref('')
+const systemUploading = ref(false)
+const systemDocuments = ref([])
+const loadingSystemDocs = ref(false)
+
+const libraries = ref([])
+const loadingLibraries = ref(false)
+const selectedLibrary = ref(null)
+const personalDocuments = ref([])
+const loadingPersonalDocs = ref(false)
+
+const newLibraryName = ref('')
+const newLibraryDesc = ref('')
+const creatingLibrary = ref(false)
+
+const uploadDialogVisible = ref(false)
+const uploadTargetLibrary = ref(null)
+const personalUploadFile = ref(null)
+const personalUploadDescription = ref('')
+const personalUploading = ref(false)
 
 const query = ref('')
 const searching = ref(false)
 const results = ref([])
+const searchIncludeSystem = ref(true)
 
 const stats = ref({})
 const loadingStats = ref(false)
@@ -176,28 +388,193 @@ const toChineseNum = (n) => {
   return nums[n] || n
 }
 
-const handleUploadChange = (file) => {
-  uploadFile.value = file.raw
+const switchTab = (tab) => {
+  activeTab.value = tab
+  if (tab === 'system') {
+    fetchSystemDocuments()
+  } else {
+    fetchLibraries()
+  }
 }
 
-const handleUploadSubmit = async () => {
-  if (!uploadFile.value) return
-  uploading.value = true
+const handleSystemUploadChange = (file) => {
+  systemUploadFile.value = file.raw
+}
+
+const handleSystemUploadSubmit = async () => {
+  if (!systemUploadFile.value) return
+  systemUploading.value = true
   try {
     const fd = new FormData()
-    fd.append('file', uploadFile.value)
-    if (uploadDescription.value.trim()) {
-      fd.append('description', uploadDescription.value.trim())
+    fd.append('file', systemUploadFile.value)
+    if (systemUploadDescription.value.trim()) {
+      fd.append('description', systemUploadDescription.value.trim())
     }
-    await knowledgeApi.upload(fd)
+    await knowledgeApi.uploadSystem(fd)
     ElMessage.success('入阁成功，系统将自动更新向量索引')
-    uploadFile.value = null
-    uploadDescription.value = ''
+    systemUploadFile.value = null
+    systemUploadDescription.value = ''
+    fetchSystemDocuments()
     fetchStats()
   } catch (e) {
-    ElMessage.error('入阁失败，请检查后端服务')
+    ElMessage.error(e.response?.data?.detail || '入阁失败，请检查后端服务')
   } finally {
-    uploading.value = false
+    systemUploading.value = false
+  }
+}
+
+const fetchSystemDocuments = async () => {
+  loadingSystemDocs.value = true
+  try {
+    const res = await knowledgeApi.getSystemDocuments()
+    systemDocuments.value = res.data?.documents || []
+  } catch {
+    systemDocuments.value = []
+  } finally {
+    loadingSystemDocs.value = false
+  }
+}
+
+const deleteSystemDoc = async (docId) => {
+  try {
+    await ElMessageBox.confirm('确定要删除此文档吗？', '确认删除', {
+      type: 'warning',
+    })
+    await knowledgeApi.deleteSystemDocument(docId)
+    ElMessage.success('删除成功')
+    fetchSystemDocuments()
+    fetchStats()
+  } catch (e) {
+    if (e !== 'cancel') {
+      ElMessage.error(e.response?.data?.detail || '删除失败')
+    }
+  }
+}
+
+const fetchLibraries = async () => {
+  loadingLibraries.value = true
+  try {
+    const res = await knowledgeApi.getLibraries()
+    libraries.value = res.data?.libraries || []
+  } catch {
+    libraries.value = []
+  } finally {
+    loadingLibraries.value = false
+  }
+}
+
+const createLibrary = async () => {
+  if (!newLibraryName.value.trim()) return
+  creatingLibrary.value = true
+  try {
+    const fd = new FormData()
+    fd.append('name', newLibraryName.value.trim())
+    if (newLibraryDesc.value.trim()) {
+      fd.append('description', newLibraryDesc.value.trim())
+    }
+    await knowledgeApi.createLibrary(fd)
+    ElMessage.success('知识库创建成功')
+    newLibraryName.value = ''
+    newLibraryDesc.value = ''
+    fetchLibraries()
+    fetchStats()
+  } catch (e) {
+    ElMessage.error(e.response?.data?.detail || '创建失败')
+  } finally {
+    creatingLibrary.value = false
+  }
+}
+
+const selectLibrary = async (lib) => {
+  selectedLibrary.value = lib
+  await fetchPersonalDocuments(lib.id)
+}
+
+const fetchPersonalDocuments = async (libraryId) => {
+  loadingPersonalDocs.value = true
+  try {
+    const res = await knowledgeApi.getPersonalDocuments(libraryId)
+    personalDocuments.value = res.data?.documents || []
+  } catch {
+    personalDocuments.value = []
+  } finally {
+    loadingPersonalDocs.value = false
+  }
+}
+
+const openUploadDialog = (lib) => {
+  uploadTargetLibrary.value = lib
+  personalUploadFile.value = null
+  personalUploadDescription.value = ''
+  uploadDialogVisible.value = true
+}
+
+const handlePersonalUploadChange = (file) => {
+  personalUploadFile.value = file.raw
+}
+
+const handlePersonalUploadSubmit = async () => {
+  if (!personalUploadFile.value || !uploadTargetLibrary.value) return
+  personalUploading.value = true
+  try {
+    const fd = new FormData()
+    fd.append('file', personalUploadFile.value)
+    if (personalUploadDescription.value.trim()) {
+      fd.append('description', personalUploadDescription.value.trim())
+    }
+    await knowledgeApi.uploadPersonalDocument(uploadTargetLibrary.value.id, fd)
+    ElMessage.success('文档上传成功')
+    uploadDialogVisible.value = false
+    personalUploadFile.value = null
+    personalUploadDescription.value = ''
+    fetchLibraries()
+    if (selectedLibrary.value?.id === uploadTargetLibrary.value.id) {
+      fetchPersonalDocuments(uploadTargetLibrary.value.id)
+    }
+    fetchStats()
+  } catch (e) {
+    ElMessage.error(e.response?.data?.detail || '上传失败')
+  } finally {
+    personalUploading.value = false
+  }
+}
+
+const deleteLibrary = async (libraryId) => {
+  try {
+    await ElMessageBox.confirm('确定要删除此知识库吗？所有文档将被删除。', '确认删除', {
+      type: 'warning',
+    })
+    await knowledgeApi.deleteLibrary(libraryId)
+    ElMessage.success('删除成功')
+    if (selectedLibrary.value?.id === libraryId) {
+      selectedLibrary.value = null
+      personalDocuments.value = []
+    }
+    fetchLibraries()
+    fetchStats()
+  } catch (e) {
+    if (e !== 'cancel') {
+      ElMessage.error(e.response?.data?.detail || '删除失败')
+    }
+  }
+}
+
+const deletePersonalDoc = async (docId) => {
+  try {
+    await ElMessageBox.confirm('确定要删除此文档吗？', '确认删除', {
+      type: 'warning',
+    })
+    await knowledgeApi.deletePersonalDocument(docId)
+    ElMessage.success('删除成功')
+    if (selectedLibrary.value) {
+      fetchPersonalDocuments(selectedLibrary.value.id)
+    }
+    fetchLibraries()
+    fetchStats()
+  } catch (e) {
+    if (e !== 'cancel') {
+      ElMessage.error(e.response?.data?.detail || '删除失败')
+    }
   }
 }
 
@@ -206,7 +583,15 @@ const handleSearch = async () => {
   searching.value = true
   results.value = []
   try {
-    const res = await knowledgeApi.search(query.value, 5)
+    const params = {
+      top_k: 5,
+      include_system: activeTab.value === 'system' || searchIncludeSystem.value,
+      include_personal: activeTab.value === 'personal',
+    }
+    if (selectedLibrary.value && activeTab.value === 'personal') {
+      params.library_id = selectedLibrary.value.id
+    }
+    const res = await knowledgeApi.search(query.value, params)
     results.value = res.data?.results || res.data || []
   } catch (e) {
     ElMessage.error('检索失败，请稍后重试')
@@ -229,6 +614,7 @@ const fetchStats = async () => {
 
 onMounted(() => {
   fetchStats()
+  fetchSystemDocuments()
 })
 </script>
 
@@ -284,9 +670,42 @@ onMounted(() => {
   transform: rotate(-2deg);
 }
 
-/* ── Upload · 投卷 ── */
+/* ── Tabs ── */
+.library-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.tab-btn {
+  padding: 8px 20px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-overlay);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.tab-btn:hover {
+  border-color: var(--cinnabar);
+  color: var(--cinnabar);
+}
+
+.tab-btn.active {
+  background: var(--cinnabar);
+  border-color: var(--cinnabar);
+  color: #fff;
+}
+
+/* ── Upload ── */
 .upload-block h4,
-.search-block h4 {
+.search-block h4,
+.documents-block h4,
+.libraries-block h4,
+.create-library-block h4 {
   font-size: 16px;
   margin-bottom: 6px;
   letter-spacing: 2px;
@@ -345,8 +764,9 @@ onMounted(() => {
   text-align: center;
 }
 
-.upload-btn {
-  margin-top: 12px;
+.upload-btn,
+.create-btn,
+.search-btn {
   background: var(--cinnabar);
   border: none;
   color: #fff;
@@ -360,7 +780,9 @@ onMounted(() => {
   letter-spacing: 2px;
 }
 
-.upload-btn:hover:not(.disabled) {
+.upload-btn:hover:not(.disabled),
+.create-btn:hover:not(:disabled),
+.search-btn:hover {
   background: var(--cinnabar-light);
 }
 
@@ -376,7 +798,161 @@ onMounted(() => {
   margin: 24px 0;
 }
 
+/* ── Create Library ── */
+.create-form {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: 12px;
+}
+
+.create-btn {
+  letter-spacing: 1px;
+}
+
+/* ── Library List ── */
+.library-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.library-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  background: var(--bg-overlay);
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.library-item:hover {
+  border-color: var(--border-strong);
+}
+
+.library-item.active {
+  border-color: var(--cinnabar);
+  background: rgba(200, 80, 70, 0.05);
+}
+
+.library-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-black);
+}
+
+.default-badge {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--jade);
+  color: #fff;
+  margin-left: 6px;
+}
+
+.library-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.library-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.action-btn {
+  padding: 4px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.action-btn:hover {
+  border-color: var(--cinnabar);
+  color: var(--cinnabar);
+}
+
+.action-btn.danger:hover {
+  border-color: #f56c6c;
+  color: #f56c6c;
+}
+
+/* ── Document List ── */
+.doc-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.doc-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-color);
+  background: var(--bg-overlay);
+}
+
+.doc-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-black);
+}
+
+.doc-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+.doc-delete-btn {
+  padding: 4px 10px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.doc-delete-btn:hover {
+  border-color: #f56c6c;
+  color: #f56c6c;
+}
+
+.empty-hint {
+  text-align: center;
+  padding: 24px;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
 /* ── Search ── */
+.search-options {
+  margin-bottom: 10px;
+}
+
+.checkbox-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
 .search-row {
   display: flex;
   gap: 10px;
@@ -384,21 +960,7 @@ onMounted(() => {
 }
 
 .search-btn {
-  background: var(--indigo);
-  border: none;
-  color: #fff;
-  padding: 8px 20px;
-  border-radius: var(--radius-sm);
-  font-family: var(--font-body);
-  font-weight: 700;
-  font-size: 13px;
-  cursor: pointer;
-  transition: var(--transition);
   white-space: nowrap;
-}
-
-.search-btn:hover {
-  background: var(--indigo-light);
 }
 
 /* ── Results ── */
@@ -448,6 +1010,14 @@ onMounted(() => {
   font-size: 14px;
   font-weight: 600;
   color: var(--ink-black);
+}
+
+.result-library {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(91, 140, 90, 0.1);
+  color: var(--jade);
 }
 
 .result-score {
@@ -545,6 +1115,11 @@ onMounted(() => {
 
 .tip-card li + li {
   margin-top: 2px;
+}
+
+/* ── Dialog ── */
+.dialog-content {
+  padding: 10px 0;
 }
 
 @media (max-width: 1100px) {

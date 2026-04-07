@@ -40,6 +40,16 @@ def format_memory_context(memory_context: Optional[Dict[str, Any]]) -> str:
     if active_memories:
         active_lines = [f"- {item.get('content', '')}" for item in active_memories]
         parts.append("【用户明确要求记住的信息】\n" + "\n".join(active_lines))
+
+    long_term_profile = memory_context.get("long_term_profile") or {}
+    if long_term_profile:
+        profile_lines = []
+        for section, value in long_term_profile.items():
+            if not value:
+                continue
+            profile_lines.append(f"{section}: {value}")
+        if profile_lines:
+            parts.append("【长期用户画像】\n" + "\n".join(profile_lines))
     
     messages = memory_context.get("messages", [])
     if messages:

@@ -71,6 +71,10 @@ class Settings(BaseSettings):
     SESSION_RAG_ENABLED: bool = True
     SESSION_RAG_TRIGGER_TURNS: int = 6
     SESSION_RAG_TOP_K: int = 4
+    CROSS_SESSION_RAG_ENABLED: bool = True
+    CROSS_SESSION_RAG_TOP_K: int = 4
+    SESSION_RAG_TIME_DECAY_DAYS: int = 14
+    SESSION_RAG_CANDIDATE_MULTIPLIER: int = 3
 
     # 是否开启流式输出
     ENABLE_STREAMING: bool = True

@@ -1,15 +1,6 @@
 <template>
   <div class="chat-page">
     <section class="chat-layout">
-      <!-- 会话列表 · 书签 -->
-      <ChatSessionList
-        :sessions="sessions"
-        :current-session-id="currentSessionId"
-        :loading="loading.sessions"
-        @create="createNewSession"
-        @open="openSession"
-        @command="handleSessionCommand"
-      />
 
       <!-- 对话 · 信笺 -->
       <section class="chat-main">
@@ -83,11 +74,11 @@
 import { onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { chatApi, fileApi } from '../api'
+import { chatApi, fileApi, knowledgeApi } from '../api'
 import { storage, STORAGE_KEYS } from '../utils/storage'
 import { getFileTypeLabel } from '../utils/format'
 import { Live2DCharacter } from '../components/Live2D'
-import ChatSessionList from '../components/chat/ChatSessionList.vue'
+
 import ChatMessageList from '../components/chat/ChatMessageList.vue'
 import ChatInput from '../components/chat/ChatInput.vue'
 import ChatIntentPanel from '../components/chat/ChatIntentPanel.vue'
@@ -105,6 +96,11 @@ const latestToolSummary = ref('')
 const latestToolSources = ref([])
 const messageListRef = ref(null)
 const live2dRef = ref(null)
+
+const knowledgeSource = ref('system')
+const selectedLibraryId = ref(null)
+const personalLibraries = ref([])
+const loadingLibraries = ref(false)
 
 const loading = ref({
   sessions: false,
@@ -150,8 +146,6 @@ const formatSessionTime = (timestamp) => {
   }).replace(/\//g, '-') + ` ${timeText}`
 }
 
-// getFileTypeLabel imported from utils/format.js
-
 const toArray = (value) => {
   if (Array.isArray(value)) return value
   if (!value) return []
@@ -167,6 +161,18 @@ const updateAgentState = (data = {}) => {
 
 const scrollToBottom = () => {
   messageListRef.value?.scrollToBottom()
+}
+
+const fetchPersonalLibraries = async () => {
+  loadingLibraries.value = true
+  try {
+    const res = await knowledgeApi.getLibraries()
+    personalLibraries.value = res.data?.libraries || []
+  } catch {
+    personalLibraries.value = []
+  } finally {
+    loadingLibraries.value = false
+  }
 }
 
 // ── Data Fetching ──
@@ -356,6 +362,8 @@ const handleSend = async ({ content, files, fileIds }) => {
       session_id: currentSessionId.value,
       message: content,
       file_ids: fileIds,
+      knowledge_source: knowledgeSource.value,
+      library_id: selectedLibraryId.value,
     }
 
     const token = storage.get(STORAGE_KEYS.TOKEN)
@@ -577,6 +585,7 @@ const narrateLatestAssistantReply = async (msg) => {
 
 onMounted(() => {
   fetchSessions()
+  fetchPersonalLibraries().catch(() => {})
   const sessionId = route.params.sessionId
   if (sessionId) {
     currentSessionId.value = sessionId
@@ -590,6 +599,14 @@ watch(
     if (val) {
       currentSessionId.value = val
       fetchSessionDetail(val)
+    } else {
+      currentSessionId.value = null
+      messages.value = []
+      intentSummary.value = ''
+      agentStage.value = ''
+      nextBestAction.value = ''
+      latestToolSummary.value = ''
+      latestToolSources.value = []
     }
   }
 )
@@ -603,7 +620,7 @@ watch(
 
 .chat-layout {
   display: grid;
-  grid-template-columns: 250px 1fr;
+  grid-template-columns: 1fr;
   gap: 20px;
 }
 
@@ -676,18 +693,9 @@ watch(
 }
 
 @media (max-width: 1200px) {
-  .chat-layout {
-    grid-template-columns: 220px 1fr;
-  }
   .chat-main {
     grid-template-columns: 1fr;
     grid-template-rows: 1fr auto;
-  }
-}
-
-@media (max-width: 768px) {
-  .chat-layout {
-    grid-template-columns: 1fr;
   }
 }
 </style>

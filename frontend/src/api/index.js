@@ -112,13 +112,44 @@ export const coursewareApi = {
 
 // 知识库相关API
 export const knowledgeApi = {
-    upload: (formData) => api.post('/knowledge/upload', formData, {
+    // 系统知识库
+    uploadSystem: (formData) => api.post('/knowledge/system/upload', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
         timeout: 300000,
     }),
-    search: (query, topK = 5) => api.get('/knowledge/search', { params: { query, top_k: topK } }),
+    getSystemDocuments: () => api.get('/knowledge/system/documents'),
+    deleteSystemDocument: (docId) => api.delete(`/knowledge/system/${docId}`),
+
+    // 个人知识库
+    createLibrary: (formData) => api.post('/knowledge/personal/libraries', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+    }),
+    getLibraries: () => api.get('/knowledge/personal/libraries'),
+    updateLibrary: (libraryId, formData) => api.put(`/knowledge/personal/libraries/${libraryId}`, formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+    }),
+    deleteLibrary: (libraryId) => api.delete(`/knowledge/personal/libraries/${libraryId}`),
+    uploadPersonalDocument: (libraryId, formData) => api.post(`/knowledge/personal/libraries/${libraryId}/documents`, formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 300000,
+    }),
+    getPersonalDocuments: (libraryId) => api.get(`/knowledge/personal/libraries/${libraryId}/documents`),
+    deletePersonalDocument: (docId) => api.delete(`/knowledge/personal/documents/${docId}`),
+
+    // 搜索
+    search: (query, params = {}) => api.get('/knowledge/search', {
+        params: { query, ...params }
+    }),
+
+    // 统计
     getStats: () => api.get('/knowledge/stats'),
-    delete: (docId) => api.delete(`/knowledge/${docId}`),
+
+    // 兼容旧接口
+    upload: (formData) => api.post('/knowledge/system/upload', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+        timeout: 300000,
+    }),
+    delete: (docId) => api.delete(`/knowledge/system/${docId}`),
 }
 
 // 个人中心相关API
