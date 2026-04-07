@@ -63,8 +63,9 @@ class DBUser(Base):
     outputed_files: Mapped[list["DBOutputedFile"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
-    knowledge_documents: Mapped[list["DBKnowledgeDocument"]] = relationship(
-        back_populates="user", cascade="all, delete-orphan"
+    personal_libraries: Mapped[list["DBPersonalLibrary"]] = relationship(
+        back_populates="user", cascade="all, delete-orphan",
+        order_by="DBPersonalLibrary.created_at",
     )
     teacher_profiles: Mapped[list["DBTeacherProfile"]] = relationship(
         back_populates="user", cascade="all, delete-orphan",
@@ -222,10 +223,10 @@ class DBChatSession(Base):
         cascade="all, delete-orphan",
         order_by="DBSessionRAGChunk.created_at",
     )
-    courseware_versions: Mapped[list["DBCoursewareVersion"]] = relationship(
-        back_populates="session",
+    long_term_rag_chunks: Mapped[list["DBLongTermRAGChunk"]] = relationship(
+        back_populates="source_session",
         cascade="all, delete-orphan",
-        order_by="DBCoursewareVersion.created_at",
+        order_by="DBLongTermRAGChunk.created_at",
     )
 
 
@@ -353,63 +354,14 @@ class DBCoursewareResult(Base):
     )
 
 
-# ─── 4.6 课件版本表 ──────────────────────────────────────
-
-class DBCoursewareVersion(Base):
-    __tablename__ = "courseware_versions"
-
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=_new_uuid
-    )
-    session_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("chat_sessions.id", ondelete="CASCADE"),
-        nullable=False,
-    )
-    courseware_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("courseware_results.id", ondelete="SET NULL"),
-        nullable=True,
-    )
-    parent_version_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("courseware_versions.id", ondelete="SET NULL"),
-        nullable=True,
-    )
-    version_num: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    js_file_path: Mapped[str | None] = mapped_column(String(1000), nullable=True)
-    pptx_file_path: Mapped[str | None] = mapped_column(String(1000), nullable=True)
-    word_file_path: Mapped[str | None] = mapped_column(String(1000), nullable=True)
-    user_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow
-    )
-
-    # 关系
-    session: Mapped["DBChatSession"] = relationship(back_populates="courseware_versions")
-    courseware: Mapped["DBCoursewareResult | None"] = relationship()
-    parent_version: Mapped["DBCoursewareVersion | None"] = relationship(
-        remote_side=[id], backref="child_versions"
-    )
-
-    # 索引
-    __table_args__ = (
-        Index("idx_courseware_versions_session", "session_id", "created_at"),
-    )
-
-
-# ─── 5. 知识库文档 ────────────────────────────────────────
+# ─── 5. 系统知识库文档 ────────────────────────────────────────
 
 class DBKnowledgeDocument(Base):
+    """系统知识库文档（所有用户共享）"""
     __tablename__ = "knowledge_documents"
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=_new_uuid
-    )
-    user_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("users.id", ondelete="CASCADE"),
-        nullable=True,
     )
     filename: Mapped[str] = mapped_column(String(500), nullable=False)
     description: Mapped[str] = mapped_column(Text, default="")
@@ -419,17 +371,16 @@ class DBKnowledgeDocument(Base):
         DateTime(timezone=True), default=_utcnow
     )
 
-    # 关系
-    user: Mapped["DBUser | None"] = relationship(back_populates="knowledge_documents")
     chunks: Mapped[list["DBKnowledgeChunk"]] = relationship(
         back_populates="document",
         cascade="all, delete-orphan",
     )
 
 
-# ─── 6. 知识库向量块 (pgvector) ───────────────────────────
+# ─── 6. 系统知识库向量块 (pgvector) ───────────────────────────
 
 class DBKnowledgeChunk(Base):
+    """系统知识库向量块"""
     __tablename__ = "knowledge_chunks"
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -452,12 +403,118 @@ class DBKnowledgeChunk(Base):
         DateTime(timezone=True), default=_utcnow
     )
 
-    # 关系
     document: Mapped["DBKnowledgeDocument"] = relationship(back_populates="chunks")
 
-    # 索引
     __table_args__ = (
         Index("idx_chunks_doc_id", "doc_id"),
+    )
+
+
+# ─── 7. 个人知识库 ────────────────────────────────────────
+
+class DBPersonalLibrary(Base):
+    """个人知识库（用户可创建多个）"""
+    __tablename__ = "personal_libraries"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=_new_uuid
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="")
+    is_default: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+    user: Mapped["DBUser"] = relationship(back_populates="personal_libraries")
+    documents: Mapped[list["DBPersonalLibraryDocument"]] = relationship(
+        back_populates="library",
+        cascade="all, delete-orphan",
+        order_by="DBPersonalLibraryDocument.created_at",
+    )
+
+    __table_args__ = (
+        Index("idx_personal_libraries_user_id", "user_id"),
+    )
+
+
+# ─── 8. 个人知识库文档 ────────────────────────────────────────
+
+class DBPersonalLibraryDocument(Base):
+    """个人知识库文档"""
+    __tablename__ = "personal_library_documents"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=_new_uuid
+    )
+    library_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("personal_libraries.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    filename: Mapped[str] = mapped_column(String(500), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="")
+    file_path: Mapped[str] = mapped_column(String(1000), nullable=False)
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow
+    )
+
+    library: Mapped["DBPersonalLibrary"] = relationship(back_populates="documents")
+    chunks: Mapped[list["DBPersonalLibraryChunk"]] = relationship(
+        back_populates="document",
+        cascade="all, delete-orphan",
+    )
+
+    __table_args__ = (
+        Index("idx_personal_library_documents_library_id", "library_id"),
+        Index("idx_personal_library_documents_user_id", "user_id"),
+    )
+
+
+# ─── 9. 个人知识库向量块 ────────────────────────────────────────
+
+class DBPersonalLibraryChunk(Base):
+    """个人知识库向量块"""
+    __tablename__ = "personal_library_chunks"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=_new_uuid
+    )
+    doc_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("personal_library_documents.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding = mapped_column(
+        Vector(settings.EMBEDDING_DIMENSIONS), nullable=True
+    )
+    metadata_: Mapped[dict | None] = mapped_column(
+        "metadata", JSONB, nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow
+    )
+
+    document: Mapped["DBPersonalLibraryDocument"] = relationship(back_populates="chunks")
+
+    __table_args__ = (
+        Index("idx_personal_library_chunks_doc_id", "doc_id"),
     )
 
 
@@ -489,6 +546,40 @@ class DBSessionRAGChunk(Base):
 
     __table_args__ = (
         Index("idx_session_rag_chunks_session_id", "session_id"),
+    )
+
+class DBLongTermRAGChunk(Base):
+    __tablename__ = "long_term_rag_chunks"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=_new_uuid
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    source_session_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("chat_sessions.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    turn_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    embedding = mapped_column(
+        Vector(settings.EMBEDDING_DIMENSIONS), nullable=True
+    )
+    metadata_: Mapped[dict | None] = mapped_column(
+        "metadata", JSONB, nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow
+    )
+
+    source_session: Mapped["DBChatSession"] = relationship(back_populates="long_term_rag_chunks")
+
+    __table_args__ = (
+        Index("idx_long_term_rag_chunks_user_id", "user_id"),
     )
 
 # ─── 9 RAG 知识库-PDF ──────────────────────────────────────

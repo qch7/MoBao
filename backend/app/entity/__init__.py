@@ -48,4 +48,7 @@ from app.entity.db import (  # noqa: F401
     DBCoursewareResult,
     DBKnowledgeDocument,
     DBKnowledgeChunk,
+    DBPersonalLibrary,
+    DBPersonalLibraryDocument,
+    DBPersonalLibraryChunk,
 )

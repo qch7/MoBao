@@ -147,6 +147,18 @@ ALTER TABLE session_rag_chunks ADD COLUMN IF NOT EXISTS embedding vector (1024);
 ALTER TABLE session_rag_chunks ADD COLUMN IF NOT EXISTS metadata JSONB;
 ALTER TABLE session_rag_chunks ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
 
+-- 6.6 跨会话长期 RAG 向量块表 (pgvector)
+CREATE TABLE IF NOT EXISTS long_term_rag_chunks (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid (),
+    user_id UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    source_session_id UUID NOT NULL REFERENCES chat_sessions (id) ON DELETE CASCADE,
+    turn_index INTEGER NOT NULL DEFAULT 0,
+    content TEXT NOT NULL,
+    embedding vector (1024),
+    metadata JSONB,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
 -- 7. 教师身份卡表
 CREATE TABLE IF NOT EXISTS teacher_profiles (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid ()
@@ -194,8 +206,53 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user ON chat_sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_pinned ON chat_sessions(is_pinned, pinned_at DESC, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_chunks_doc_id ON knowledge_chunks(doc_id);
 CREATE INDEX IF NOT EXISTS idx_session_rag_chunks_session_id ON session_rag_chunks(session_id);
+CREATE INDEX IF NOT EXISTS idx_long_term_rag_chunks_user_id ON long_term_rag_chunks(user_id);
 CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);
 CREATE INDEX IF NOT EXISTS idx_uploaded_files_user ON uploaded_files(user_id);
 CREATE INDEX IF NOT EXISTS idx_outputed_files_user ON outputed_files(user_id);
 CREATE INDEX IF NOT EXISTS idx_knowledge_docs_user ON knowledge_documents(user_id);
-CREATE INDEX IF NOT EXISTS idx_courseware_versions_session ON courseware_versions(session_id, created_at DESC);
+
+-- ========================================
+-- 9. 个人知识库表
+-- ========================================
+CREATE TABLE IF NOT EXISTS personal_libraries (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name VARCHAR(200) NOT NULL,
+    description TEXT DEFAULT '',
+    is_default BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 10. 个人知识库文档表
+CREATE TABLE IF NOT EXISTS personal_library_documents (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    library_id UUID NOT NULL REFERENCES personal_libraries(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    filename VARCHAR(500) NOT NULL,
+    description TEXT DEFAULT '',
+    file_path VARCHAR(1000),
+    chunk_count INTEGER DEFAULT 0,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 11. 个人知识库向量块表 (pgvector)
+CREATE TABLE IF NOT EXISTS personal_library_chunks (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    doc_id UUID NOT NULL REFERENCES personal_library_documents(id) ON DELETE CASCADE,
+    chunk_index INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    embedding vector(1024),
+    metadata JSONB DEFAULT '{}',
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- ========================================
+-- 个人知识库索引
+-- ========================================
+CREATE INDEX IF NOT EXISTS idx_personal_libraries_user_id ON personal_libraries(user_id);
+CREATE INDEX IF NOT EXISTS idx_personal_library_documents_library_id ON personal_library_documents(library_id);
+CREATE INDEX IF NOT EXISTS idx_personal_library_documents_user_id ON personal_library_documents(user_id);
+CREATE INDEX IF NOT EXISTS idx_personal_library_chunks_doc_id ON personal_library_chunks(doc_id);
+CREATE INDEX IF NOT EXISTS idx_personal_library_chunks_embedding ON personal_library_chunks USING ivfflat (embedding vector_cosine_ops) WITH (lists = 100);

@@ -1,9 +1,10 @@
 import logging
+import json
+import re
 from typing import Literal
 
-from langchain_core.output_parsers import PydanticOutputParser
+from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
-from pydantic import BaseModel, Field
 
 from app.agents.core.llm_factory import create_agent_llm
 from app.agents.core.prompt_loader import load_prompt_section
@@ -13,13 +14,18 @@ from app.agents.memory.memory_formatter import format_memory_context
 
 logger = logging.getLogger(__name__)
 
+# 合法路由节点
+VALID_ROUTES = {"interviewer", "architect", "generate", "finish"}
 
-class RouteResponse(BaseModel):
-    next_node: Literal["interviewer", "architect", "generate", "finish"] = Field(
-        description="The next node to execute."
-    )
-    reasoning: str = Field(description="Why this route is chosen.")
-
+# 中文格式指令（强制JSON、禁止Markdown）
+FORMAT_INSTRUCTIONS = """
+输出要求：
+JSON结构必须严格如下：
+{
+  "next_node": "interviewer/architect/generate/finish 选一个",
+  "reasoning": "选择该路由的简短中文原因"
+}
+"""
 
 async def _repair_supervisor_json(
     llm,
@@ -27,37 +33,42 @@ async def _repair_supervisor_json(
     current_input: str,
     has_blueprint: bool,
     intent_complete: bool,
-) -> RouteResponse:
-    parser = PydanticOutputParser(pydantic_object=RouteResponse)
+) -> dict:
+    """修复格式错误的JSON"""
     repair_prompt = ChatPromptTemplate.from_messages(
         [
             ("system", load_prompt_section("supervisor.repair_json")),
             (
                 "user",
-                "current_input={current_input}\n"
-                "has_blueprint={has_blueprint}\n"
-                "intent_complete={intent_complete}\n"
-                "raw_output={raw_output}",
+                "格式要求：\n{format_instructions}\n\n"
+                "当前用户输入：{current_input}\n"
+                "是否已有蓝图：{has_blueprint}\n"
+                "需求是否完整：{intent_complete}\n"
+                "错误原始内容：{raw_output}\n"
+                "请修复并只返回正确的JSON。"
             ),
         ]
     )
-    repair_chain = repair_prompt | llm | parser
-    repaired = await repair_chain.ainvoke(
+    repair_chain = repair_prompt | llm | StrOutputParser()
+    repaired_str = await repair_chain.ainvoke(
         {
             "current_input": current_input,
             "has_blueprint": has_blueprint,
             "intent_complete": intent_complete,
             "raw_output": raw_output,
-            "format_instructions": parser.get_format_instructions(),
+            "format_instructions": FORMAT_INSTRUCTIONS,
         }
     )
-    logger.info(
-        "Supervisor JSON repaired successfully | raw_preview=%s | repaired_route=%s",
-        raw_output[:200],
-        repaired.next_node,
-    )
-    return repaired
 
+    try:
+        repaired = json.loads(repaired_str.strip())
+        if repaired.get("next_node") not in VALID_ROUTES:
+            repaired["next_node"] = "interviewer"
+        logger.info("路由JSON修复成功 | 修复结果：%s", repaired.get("next_node"))
+        return repaired
+    except:
+        logger.error("JSON修复失败，使用默认路由")
+        return {"next_node": "interviewer", "reasoning": "格式修复失败，默认路由"}
 
 async def supervisor_node(state: SystemState) -> dict:
     messages = state.get("messages", [])
@@ -66,78 +77,94 @@ async def supervisor_node(state: SystemState) -> dict:
     blueprint = state.get("blueprint", {}) or {}
     teacher_intent = state.get("teacher_intent", {}) or {}
     memory_context = state.get("memory_context")
-    
     memory_context_str = format_memory_context(memory_context)
 
+    # 有上传文件 → 直接进入需求澄清
     if file_ids:
-        logger.info(
-            "Supervisor routing decision: interviewer (current turn has %s file attachments; file tool will handle them)",
-            len(file_ids),
-        )
+        logger.info("检测到文件上传，路由至：interviewer")
         return {
             "next_route": "interviewer",
             "current_stage": "clarifying",
-            "route_reason": "Current turn includes uploaded files; interviewer should decide whether to inspect them.",
+            "route_reason": "当前轮次包含上传文件，需先处理资料",
             "plan_steps": [
-                "Read the newly uploaded material",
-                "Answer the user's question or clarify missing teaching intent",
-                "Decide whether we can move to blueprint design",
+                "读取新上传的资料",
+                "回答问题或澄清不完整的需求",
+                "判断是否可以进入蓝图设计"
             ],
-            "next_best_action": "先读取当前上传材料，再决定是继续澄清还是进入蓝图设计。",
+            "next_best_action": "先读取当前上传资料，再决定继续澄清或进入蓝图设计。",
             "user_confirmation_required": False,
         }
 
-    parser = PydanticOutputParser(pydantic_object=RouteResponse)
     llm = create_agent_llm(state, "supervisor")
+    has_blueprint = bool(blueprint)
+    intent_complete = bool(teacher_intent.get("is_complete"))
 
+    # 主提示词（全中文）
     prompt = ChatPromptTemplate.from_messages(
         [
             ("system", load_prompt_section("supervisor.system")),
             ("placeholder", "{messages}"),
             (
                 "user",
-                "current_input={current_input}\n"
-                "has_blueprint={has_blueprint}\n"
-                "intent_complete={intent_complete}\n",
+                "格式要求：\n{format_instructions}\n\n"
+                "当前用户输入：{current_input}\n"
+                "是否已有蓝图：{has_blueprint}\n"
+                "需求是否完整：{intent_complete}\n"
             ),
         ]
     )
 
-    has_blueprint = bool(blueprint)
-    intent_complete = bool(teacher_intent.get("is_complete"))
-
+    # 渲染调试
     formatted_messages = prompt.format_messages(
         messages=messages,
         current_input=current_input,
         has_blueprint=has_blueprint,
         intent_complete=intent_complete,
         memory_context=memory_context_str,
-        format_instructions=parser.get_format_instructions(),
+        format_instructions=FORMAT_INSTRUCTIONS,
     )
     render_agent_prompt("supervisor", formatted_messages)
 
-    chain = prompt | llm
-    raw_response = await chain.ainvoke(
-        {
-            "messages": messages,
-            "current_input": current_input,
-            "has_blueprint": has_blueprint,
-            "intent_complete": intent_complete,
-            "memory_context": memory_context_str,
-            "format_instructions": parser.get_format_instructions(),
-        }
-    )
-    raw_output = raw_response.content if hasattr(raw_response, "content") else str(raw_response)
-    logger.info("Supervisor raw output received | preview=%s", str(raw_output)[:400])
+    # 调用LLM
+    chain = prompt | llm | StrOutputParser()
+    raw_output = await chain.ainvoke({
+        "messages": messages,
+        "current_input": current_input,
+        "has_blueprint": has_blueprint,
+        "intent_complete": intent_complete,
+        "memory_context": memory_context_str,
+        "format_instructions": FORMAT_INSTRUCTIONS,
+    })
 
-    try:
-        result = parser.parse(raw_output)
-    except Exception as parse_exc:
-        logger.warning(
-            "Supervisor output parsing failed, attempting repair | error=%s | raw_preview=%s",
-            parse_exc,
-            str(raw_output)[:400],
-        )
+    logger.info("调度器原始返回：%s", str(raw_output)[:400])
+
+    def extract_json_from_output(text: str) -> dict | None:
+        text = text.strip()
+        try:
+            return json.loads(text)
+        except:
+            pass
+        
+        json_match = re.search(r'\{[\s\S]*\}', text)
+        if json_match:
+            try:
+                return json.loads(json_match.group())
+            except:
+                pass
+        
+        code_block_match = re.search(r'```(?:json)?\s*([\s\S]*?)```', text)
+        if code_block_match:
+            try:
+                return json.loads(code_block_match.group(1).strip())
+            except:
+                pass
+        
+        return None
+
+    result = extract_json_from_output(raw_output)
+    
+    if result is None:
+        logger.warning("JSON解析失败，尝试修复")
         result = await _repair_supervisor_json(
             llm=llm,
             raw_output=str(raw_output),
@@ -145,36 +172,38 @@ async def supervisor_node(state: SystemState) -> dict:
             has_blueprint=has_blueprint,
             intent_complete=intent_complete,
         )
+    
+    if result.get("next_node") not in VALID_ROUTES:
+        result["next_node"] = "interviewer"
 
-    route = result.next_node
+    # 路由映射
+    route = result["next_node"]
     stage = {
         "interviewer": "clarifying",
         "architect": "designing",
         "generate": "generating",
-        "finish": state.get("current_stage", "clarifying") or "clarifying",
+        "finish": state.get("current_stage", "clarifying")
     }.get(route, "clarifying")
+
     next_best_action = {
         "interviewer": "继续澄清需求或回答资料相关问题。",
         "architect": "整理教学蓝图与内容结构。",
-        # "generate": "开始生成课件产物。",
         "finish": "等待老师下一步指令。",
     }.get(route, "")
+
     plan_steps = {
         "interviewer": ["补齐缺失信息", "结合资料回答问题", "判断是否进入设计"],
         "architect": ["整理目标与约束", "设计蓝图", "等待老师确认"],
         "generate": ["读取蓝图", "执行产物生成", "返回结果摘要"],
         "finish": ["等待下一轮输入"],
-    }.get(route, ["等待下一轮输入"])
+    }.get(route, [])
 
-    logger.info(
-        "Supervisor routing decision: %s (reasoning: %s)",
-        route,
-        result.reasoning,
-    )
+    logger.info("最终路由：%s | 原因：%s", route, result["reasoning"])
+
     return {
         "next_route": route,
         "current_stage": stage,
-        "route_reason": result.reasoning,
+        "route_reason": result["reasoning"],
         "plan_steps": plan_steps,
         "next_best_action": next_best_action,
         "user_confirmation_required": route == "generate",

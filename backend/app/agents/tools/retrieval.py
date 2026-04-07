@@ -10,6 +10,7 @@ from sqlalchemy import select
 from app.config import settings
 from app.database import AsyncSessionLocal
 from app.entity.db import DBUploadedFile
+from app.agents.services.rag_service import rag_service
 
 logger = logging.getLogger(__name__)
 
@@ -186,6 +187,60 @@ class AgentRetrievalToolset:
             final_result[:200],
         )
         return final_result
+
+    async def search_knowledge_base(
+        self,
+        query: str,
+        user_id: str = None,
+        knowledge_source: str = "system",
+        library_id: str = None,
+        top_k: int = 5,
+    ) -> str:
+        logger.info(
+            "Agent retrieval started | tool=search_knowledge_base | source=%s | library_id=%s | query=%s",
+            knowledge_source,
+            library_id,
+            query,
+        )
+        async with AsyncSessionLocal() as db:
+            try:
+                include_system = knowledge_source in ("system", "all")
+                include_personal = knowledge_source in ("personal", "all")
+
+                results = await rag_service.search(
+                    db=db,
+                    query=query,
+                    top_k=top_k,
+                    user_id=user_id,
+                    library_id=library_id,
+                    include_system=include_system,
+                    include_personal=include_personal,
+                )
+            except Exception as e:
+                logger.warning("Knowledge base search failed | error=%s", e)
+                return "知识库检索失败，请稍后重试。"
+
+        if not results:
+            logger.info("Agent retrieval finished | tool=search_knowledge_base | results=0")
+            return "知识库中未找到相关内容。"
+
+        snippets: list[str] = []
+        for i, item in enumerate(results, 1):
+            content = item.get("content", "").strip()
+            filename = item.get("filename") or item.get("metadata", {}).get("filename", "未知来源")
+            source_label = "系统知识库" if item.get("source") == "system" else f"个人知识库: {item.get('library_name', '未知')}"
+            relevance = ""
+            if item.get("distance") is not None:
+                relevance = f"相关度: {((1 - item['distance']) * 100):.0f}%"
+            snippets.append(f"[{source_label} | {filename}]{f' {relevance}' if relevance else ''}\n{content[:500]}{'...' if len(content) > 500 else ''}")
+
+        output = "\n\n".join(snippets)
+        logger.info(
+            "Agent retrieval finished | tool=search_knowledge_base | results=%s | result_length=%s",
+            len(results),
+            len(output),
+        )
+        return output
 
 
 agent_retrieval_toolset = AgentRetrievalToolset()

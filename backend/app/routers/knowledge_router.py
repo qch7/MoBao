@@ -2,11 +2,18 @@
 import os
 import uuid
 import tempfile
-from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, delete
 
-from app.entity.db import DBKnowledgeDocument, DBKnowledgeChunk, DBUser
+from app.entity.db import (
+    DBUser,
+    DBKnowledgeDocument,
+    DBKnowledgeChunk,
+    DBPersonalLibrary,
+    DBPersonalLibraryDocument,
+    DBPersonalLibraryChunk,
+)
 from app.agents.services.rag_service import rag_service
 from app.agents.services.file_parser_service import file_parser_service
 from app.services.auth_service import get_current_user
@@ -16,33 +23,34 @@ from app.database import get_db
 router = APIRouter(prefix="/api/knowledge", tags=["知识库管理"])
 
 
-@router.post("/upload")
-async def upload_knowledge(
+# ─── 系统知识库 API ─────────────────────────────────────────
+
+@router.post("/system/upload")
+async def upload_system_document(
     file: UploadFile = File(...),
     description: str = Form(""),
     user: DBUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """上传知识库资料"""
+    """上传系统知识库文档（仅管理员）"""
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="只有管理员可以上传系统知识库")
+
     try:
         from app.services.minio_service import minio_service
 
-        # 读取文件内容
         content = await file.read()
         doc_id = str(uuid.uuid4())
         ext = os.path.splitext(file.filename)[1]
 
-        # 先保存到本地临时文件，供解析器使用
         tmp_path = os.path.join(tempfile.gettempdir(), f"{doc_id}{ext}")
         with open(tmp_path, "wb") as f:
             f.write(content)
 
-        # 解析文件内容
         file_type = file_parser_service.detect_file_type(file.filename)
         text_content = await file_parser_service.parse_file(tmp_path, file_type)
 
-        # 上传到 MinIO
-        object_name = f"{user.id}/{doc_id}{ext}"
+        object_name = f"system/{doc_id}{ext}"
         minio_service.upload_file(
             bucket=minio_service.knowledge_bucket,
             object_name=object_name,
@@ -50,14 +58,11 @@ async def upload_knowledge(
             content_type=file.content_type or "application/octet-stream",
         )
 
-        # 删除本地临时文件
         if os.path.exists(tmp_path):
             os.remove(tmp_path)
 
-        # 创建文档元数据记录（file_path 存 MinIO object_name）
         db_doc = DBKnowledgeDocument(
             id=uuid.UUID(doc_id),
-            user_id=user.id,
             filename=file.filename,
             description=description,
             file_path=object_name,
@@ -65,15 +70,13 @@ async def upload_knowledge(
         db.add(db_doc)
         await db.flush()
 
-        # 分块 + embedding 写入 knowledge_chunks（pgvector）
-        chunk_count = await rag_service.add_document(
+        chunk_count = await rag_service.add_system_document(
             db=db,
             doc_id=doc_id,
             text_content=text_content,
             metadata={"filename": file.filename, "description": description},
         )
 
-        # 更新 chunk_count
         db_doc.chunk_count = chunk_count
         await db.flush()
 
@@ -82,38 +85,47 @@ async def upload_knowledge(
             "filename": file.filename,
             "chunk_count": chunk_count,
             "text_preview": text_content[:300] + "..." if len(text_content) > 300 else text_content,
-            "message": f"知识库资料上传成功，已分割为{chunk_count}个文本块",
+            "message": f"系统知识库文档上传成功，已分割为{chunk_count}个文本块",
         }
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"知识库上传失败: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"上传失败: {str(e)}")
 
 
-@router.get("/search")
-async def search_knowledge(
-    query: str, top_k: int = 5, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+@router.get("/system/documents")
+async def list_system_documents(
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
-    """搜索知识库"""
-    results = await rag_service.search(db, query, top_k)
-    return {"query": query, "results": results}
-
-
-@router.get("/stats")
-async def knowledge_stats(user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    """知识库统计信息"""
-    doc_result = await db.execute(select(func.count(DBKnowledgeDocument.id)))
-    doc_count = doc_result.scalar() or 0
-
-    chunk_stats = await rag_service.get_stats(db)
+    """获取系统知识库文档列表"""
+    result = await db.execute(
+        select(DBKnowledgeDocument).order_by(DBKnowledgeDocument.created_at.desc())
+    )
+    documents = result.scalars().all()
 
     return {
-        "total_documents": doc_count,
-        "total_chunks": chunk_stats.get("total_chunks", 0),
+        "documents": [
+            {
+                "id": str(doc.id),
+                "filename": doc.filename,
+                "description": doc.description,
+                "chunk_count": doc.chunk_count,
+                "created_at": doc.created_at.isoformat() if doc.created_at else None,
+            }
+            for doc in documents
+        ]
     }
 
 
-@router.delete("/{doc_id}")
-async def delete_knowledge(doc_id: str, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    """删除知识库文档（级联删除向量块 + MinIO 文件）"""
+@router.delete("/system/{doc_id}")
+async def delete_system_document(
+    doc_id: str,
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """删除系统知识库文档（仅管理员）"""
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="只有管理员可以删除系统知识库")
+
     from app.services.minio_service import minio_service
 
     result = await db.execute(
@@ -123,17 +135,321 @@ async def delete_knowledge(doc_id: str, user: DBUser = Depends(get_current_user)
     if not db_doc:
         raise HTTPException(status_code=404, detail="文档不存在")
 
-    # 从 MinIO 删除文件
     if db_doc.file_path:
         try:
             minio_service.delete_file(minio_service.knowledge_bucket, db_doc.file_path)
         except Exception as e:
-            # 文件删除失败不阻塞数据库记录删除
             import logging
             logging.getLogger(__name__).warning(f"MinIO 文件删除失败: {e}")
 
-    # 删除文档记录（chunks 通过 CASCADE 自动删除）
     await db.delete(db_doc)
     await db.flush()
 
-    return {"message": f"文档 {doc_id} 及其向量块已删除"}
+    return {"message": f"文档 {doc_id} 已删除"}
+
+
+# ─── 个人知识库 API ─────────────────────────────────────────
+
+@router.post("/personal/libraries")
+async def create_personal_library(
+    name: str = Form(...),
+    description: str = Form(""),
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """创建个人知识库"""
+    library = DBPersonalLibrary(
+        user_id=user.id,
+        name=name,
+        description=description,
+    )
+    db.add(library)
+    await db.flush()
+    await db.refresh(library)
+
+    return {
+        "id": str(library.id),
+        "name": library.name,
+        "description": library.description,
+        "is_default": library.is_default,
+        "created_at": library.created_at.isoformat() if library.created_at else None,
+    }
+
+
+@router.get("/personal/libraries")
+async def list_personal_libraries(
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """获取用户的个人知识库列表"""
+    result = await db.execute(
+        select(DBPersonalLibrary)
+        .where(DBPersonalLibrary.user_id == user.id)
+        .order_by(DBPersonalLibrary.created_at.desc())
+    )
+    libraries = result.scalars().all()
+
+    libraries_data = []
+    for lib in libraries:
+        doc_result = await db.execute(
+            select(func.count(DBPersonalLibraryDocument.id)).where(
+                DBPersonalLibraryDocument.library_id == lib.id
+            )
+        )
+        doc_count = doc_result.scalar() or 0
+
+        libraries_data.append({
+            "id": str(lib.id),
+            "name": lib.name,
+            "description": lib.description,
+            "is_default": lib.is_default,
+            "document_count": doc_count,
+            "created_at": lib.created_at.isoformat() if lib.created_at else None,
+        })
+
+    return {"libraries": libraries_data}
+
+
+@router.put("/personal/libraries/{library_id}")
+async def update_personal_library(
+    library_id: str,
+    name: str = Form(None),
+    description: str = Form(None),
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """更新个人知识库信息"""
+    result = await db.execute(
+        select(DBPersonalLibrary).where(
+            DBPersonalLibrary.id == library_id,
+            DBPersonalLibrary.user_id == user.id,
+        )
+    )
+    library = result.scalar_one_or_none()
+    if not library:
+        raise HTTPException(status_code=404, detail="知识库不存在")
+
+    if name is not None:
+        library.name = name
+    if description is not None:
+        library.description = description
+
+    await db.flush()
+    return {"message": "更新成功"}
+
+
+@router.delete("/personal/libraries/{library_id}")
+async def delete_personal_library(
+    library_id: str,
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """删除个人知识库（级联删除所有文档）"""
+    result = await db.execute(
+        select(DBPersonalLibrary).where(
+            DBPersonalLibrary.id == library_id,
+            DBPersonalLibrary.user_id == user.id,
+        )
+    )
+    library = result.scalar_one_or_none()
+    if not library:
+        raise HTTPException(status_code=404, detail="知识库不存在")
+
+    await db.delete(library)
+    await db.flush()
+
+    return {"message": f"知识库 {library_id} 及其所有文档已删除"}
+
+
+@router.post("/personal/libraries/{library_id}/documents")
+async def upload_personal_document(
+    library_id: str,
+    file: UploadFile = File(...),
+    description: str = Form(""),
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """上传文档到个人知识库"""
+    result = await db.execute(
+        select(DBPersonalLibrary).where(
+            DBPersonalLibrary.id == library_id,
+            DBPersonalLibrary.user_id == user.id,
+        )
+    )
+    library = result.scalar_one_or_none()
+    if not library:
+        raise HTTPException(status_code=404, detail="知识库不存在")
+
+    try:
+        from app.services.minio_service import minio_service
+
+        content = await file.read()
+        doc_id = str(uuid.uuid4())
+        ext = os.path.splitext(file.filename)[1]
+
+        tmp_path = os.path.join(tempfile.gettempdir(), f"{doc_id}{ext}")
+        with open(tmp_path, "wb") as f:
+            f.write(content)
+
+        file_type = file_parser_service.detect_file_type(file.filename)
+        text_content = await file_parser_service.parse_file(tmp_path, file_type)
+
+        object_name = f"personal/{user.id}/{library_id}/{doc_id}{ext}"
+        minio_service.upload_file(
+            bucket=minio_service.knowledge_bucket,
+            object_name=object_name,
+            content=content,
+            content_type=file.content_type or "application/octet-stream",
+        )
+
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+
+        db_doc = DBPersonalLibraryDocument(
+            id=uuid.UUID(doc_id),
+            library_id=library.id,
+            user_id=user.id,
+            filename=file.filename,
+            description=description,
+            file_path=object_name,
+        )
+        db.add(db_doc)
+        await db.flush()
+
+        chunk_count = await rag_service.add_personal_document(
+            db=db,
+            doc_id=doc_id,
+            text_content=text_content,
+            metadata={
+                "filename": file.filename,
+                "description": description,
+                "library_id": library_id,
+                "library_name": library.name,
+            },
+        )
+
+        db_doc.chunk_count = chunk_count
+        await db.flush()
+
+        return {
+            "doc_id": doc_id,
+            "filename": file.filename,
+            "chunk_count": chunk_count,
+            "text_preview": text_content[:300] + "..." if len(text_content) > 300 else text_content,
+            "message": f"文档上传成功，已分割为{chunk_count}个文本块",
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"上传失败: {str(e)}")
+
+
+@router.get("/personal/libraries/{library_id}/documents")
+async def list_personal_documents(
+    library_id: str,
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """获取个人知识库中的文档列表"""
+    result = await db.execute(
+        select(DBPersonalLibrary).where(
+            DBPersonalLibrary.id == library_id,
+            DBPersonalLibrary.user_id == user.id,
+        )
+    )
+    library = result.scalar_one_or_none()
+    if not library:
+        raise HTTPException(status_code=404, detail="知识库不存在")
+
+    doc_result = await db.execute(
+        select(DBPersonalLibraryDocument)
+        .where(DBPersonalLibraryDocument.library_id == library_id)
+        .order_by(DBPersonalLibraryDocument.created_at.desc())
+    )
+    documents = doc_result.scalars().all()
+
+    return {
+        "library_name": library.name,
+        "documents": [
+            {
+                "id": str(doc.id),
+                "filename": doc.filename,
+                "description": doc.description,
+                "chunk_count": doc.chunk_count,
+                "created_at": doc.created_at.isoformat() if doc.created_at else None,
+            }
+            for doc in documents
+        ],
+    }
+
+
+@router.delete("/personal/documents/{doc_id}")
+async def delete_personal_document(
+    doc_id: str,
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """删除个人知识库文档"""
+    from app.services.minio_service import minio_service
+
+    result = await db.execute(
+        select(DBPersonalLibraryDocument).where(
+            DBPersonalLibraryDocument.id == doc_id,
+            DBPersonalLibraryDocument.user_id == user.id,
+        )
+    )
+    db_doc = result.scalar_one_or_none()
+    if not db_doc:
+        raise HTTPException(status_code=404, detail="文档不存在")
+
+    if db_doc.file_path:
+        try:
+            minio_service.delete_file(minio_service.knowledge_bucket, db_doc.file_path)
+        except Exception as e:
+            import logging
+            logging.getLogger(__name__).warning(f"MinIO 文件删除失败: {e}")
+
+    await db.delete(db_doc)
+    await db.flush()
+
+    return {"message": f"文档 {doc_id} 已删除"}
+
+
+# ─── 搜索 API ─────────────────────────────────────────
+
+@router.get("/search")
+async def search_knowledge(
+    query: str,
+    top_k: int = Query(5, ge=1, le=20),
+    library_id: str = Query(None, description="指定个人知识库ID"),
+    include_system: bool = Query(True, description="是否包含系统知识库"),
+    include_personal: bool = Query(True, description="是否包含个人知识库"),
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """搜索知识库"""
+    results = await rag_service.search(
+        db=db,
+        query=query,
+        top_k=top_k,
+        user_id=str(user.id),
+        library_id=library_id,
+        include_system=include_system,
+        include_personal=include_personal,
+    )
+    return {"query": query, "results": results}
+
+
+# ─── 统计 API ─────────────────────────────────────────
+
+@router.get("/stats")
+async def get_knowledge_stats(
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """获取知识库统计信息"""
+    system_stats = await rag_service.get_system_stats(db)
+    personal_stats = await rag_service.get_personal_stats(db, str(user.id))
+
+    return {
+        "system": system_stats,
+        "personal": personal_stats,
+    }
