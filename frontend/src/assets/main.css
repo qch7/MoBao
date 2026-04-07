@@ -48,15 +48,27 @@
   --shadow-lg:        0 8px 40px rgba(44, 44, 44, 0.1);
   --shadow-ink:       0 4px 24px rgba(44, 44, 44, 0.12);
 
+  /* ── 间距 ── */
+  --spacing-xs:       4px;
+  --spacing-sm:       8px;
+  --spacing-md:       16px;
+  --spacing-lg:       24px;
+  --spacing-xl:       32px;
+  --spacing-2xl:      48px;
+
   /* ── 圆角 ── */
   --radius-sm:        6px;
   --radius-md:        10px;
   --radius-lg:        16px;
   --radius-xl:        24px;
 
+  /* ── 毛玻璃 ── */
+  --blur-glass:       12px;
+
   /* ── 过渡 ── */
   --transition:       all 0.35s cubic-bezier(0.4, 0, 0.2, 1);
   --transition-fast:  all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-normal: all 0.3s ease;
 
   /* ── 字体 ── */
   --font-display:     'Noto Serif SC', 'SimSun', 'STSong', serif;
@@ -316,6 +328,18 @@ body::after {
 .fade-in-up-delay-4 { animation-delay: 0.4s; opacity: 0; }
 .fade-in-up-delay-5 { animation-delay: 0.5s; opacity: 0; }
 
+/* 交错动画工具类 */
+.anim-1  { animation: fadeInUp 0.6s 0.05s ease both; }
+.anim-2  { animation: fadeInUp 0.6s 0.15s ease both; }
+.anim-3  { animation: fadeInUp 0.6s 0.25s ease both; }
+.anim-4  { animation: fadeInUp 0.6s 0.35s ease both; }
+.anim-5  { animation: fadeInUp 0.6s 0.45s ease both; }
+.anim-6  { animation: fadeInUp 0.6s 0.55s ease both; }
+.anim-7  { animation: fadeInUp 0.6s 0.65s ease both; }
+.anim-8  { animation: fadeInUp 0.6s 0.75s ease both; }
+.anim-9  { animation: fadeInUp 0.6s 0.85s ease both; }
+.anim-10 { animation: fadeInUp 0.6s 0.95s ease both; }
+
 /* ===== 页面过渡 ===== */
 .page-enter-active,
 .page-leave-active {
@@ -416,6 +440,34 @@ body::after {
 .el-empty__description p {
   font-family: var(--font-body) !important;
   color: var(--text-muted) !important;
+}
+
+/* ===== 无障碍 · 焦点可见 ===== */
+:focus-visible {
+  outline: 2px solid var(--cinnabar);
+  outline-offset: 2px;
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: 2px solid var(--cinnabar);
+  outline-offset: 2px;
+}
+
+/* 跳转到内容链接（屏幕阅读器 & 键盘用户） */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border-width: 0;
 }
 
 /* ===== 工具类 ===== */

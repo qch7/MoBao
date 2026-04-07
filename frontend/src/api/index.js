@@ -1,5 +1,7 @@
 import axios from 'axios'
+import { ElMessage } from 'element-plus'
 import router from '../router'
+import { storage, STORAGE_KEYS } from '../utils/storage'
 
 const api = axios.create({
     baseURL: '/api',
@@ -9,24 +11,38 @@ const api = axios.create({
 
 // 请求拦截器：自动附加 Authorization 头
 api.interceptors.request.use((config) => {
-    const token = localStorage.getItem('token')
+    const token = storage.get(STORAGE_KEYS.TOKEN)
     if (token) {
         config.headers.Authorization = `Bearer ${token}`
     }
     return config
 })
 
-// 响应拦截器：401 自动跳转登录
+// 响应拦截器：统一错误处理
 api.interceptors.response.use(
     (response) => response,
     (error) => {
-        if (error.response?.status === 401) {
-            localStorage.removeItem('token')
-            localStorage.removeItem('user')
+        // 请求取消 — 静默处理
+        if (axios.isCancel(error) || error?.name === 'CanceledError') {
+            return Promise.reject(error)
+        }
+
+        const status = error.response?.status
+
+        if (status === 401) {
+            storage.remove(STORAGE_KEYS.TOKEN)
+            storage.remove(STORAGE_KEYS.USER)
             if (router.currentRoute.value.name !== 'Login') {
                 router.push({ name: 'Login' })
             }
+        } else if (status === 403) {
+            ElMessage.error('权限不足，请联系管理员')
+        } else if (status >= 500) {
+            ElMessage.error('服务器开小差了，请稍后重试')
+        } else if (!error.response && error.message?.includes('timeout')) {
+            ElMessage.error('请求超时，请检查网络连接')
         }
+
         return Promise.reject(error)
     }
 )
@@ -40,14 +56,10 @@ export const authApi = {
 
 // 对话相关API
 export const chatApi = {
-    // send: (data) => api.post('/chat/send', data),
-    // getSessions: () => api.get('/chat/sessions'),
-    // getSession: (id) => api.get(`/chat/sessions/${id}`),
-    // getIntent: (id) => api.get(`/chat/sessions/${id}/intent`),
-    send: (data) => api.post('/agent/chat/send', data), // 接入最新的 LangGraph 多智能体架构
+    send: (data) => api.post('/agent/chat/send', data),
     getSessions: () => api.get('/agent/chat/sessions'),
     getSession: (id) => api.get(`/agent/chat/sessions/${id}`),
-    getIntent: (id) => api.get(`/chat/sessions/${id}/intent`), // 仅获取数据库意图使用普通路由即可
+    getIntent: (id) => api.get(`/chat/sessions/${id}/intent`),
     updateSession: (id, data) => api.patch(`/agent/chat/sessions/${id}`, data),
     deleteSession: (id) => api.delete(`/agent/chat/sessions/${id}`),
 }

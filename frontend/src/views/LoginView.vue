@@ -6,14 +6,18 @@
       <p class="login-subtitle">AI 教学智能体</p>
     </div>
 
-    <div class="login-tabs">
+    <div class="login-tabs" role="tablist" aria-label="登录注册切换">
       <button
+        role="tab"
+        :aria-selected="mode === 'login'"
         :class="{ active: mode === 'login' }"
         @click="mode = 'login'"
       >
         登录
       </button>
       <button
+        role="tab"
+        :aria-selected="mode === 'register'"
         :class="{ active: mode === 'register' }"
         @click="mode = 'register'"
       >
@@ -90,8 +94,16 @@ const form = reactive({
 })
 
 const handleSubmit = async () => {
-  if (!form.username.trim() || !form.password.trim()) {
-    ElMessage.warning('请填写用户名和密码')
+  if (!form.username.trim()) {
+    ElMessage.warning('请填写用户名')
+    return
+  }
+  if (!form.password.trim()) {
+    ElMessage.warning('请填写密码')
+    return
+  }
+  if (mode.value === 'register' && form.password.length < 6) {
+    ElMessage.warning('密码长度至少 6 位')
     return
   }
 

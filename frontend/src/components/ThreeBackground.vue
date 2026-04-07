@@ -12,6 +12,8 @@ let renderer, scene, camera
 let animFrameId = null
 let mouseX = 0, mouseY = 0
 let scrollY = 0
+let isVisible = true
+let observer = null
 
 // ── 品牌色 ──
 const PALETTE = [
@@ -24,7 +26,7 @@ const PALETTE = [
 ]
 
 // ── 粒子系统 ──
-const PARTICLE_COUNT = 520
+const PARTICLE_COUNT = 200
 
 function createParticles() {
   const geometry = new THREE.BufferGeometry()
@@ -245,6 +247,7 @@ function init() {
 
   function animate() {
     animFrameId = requestAnimationFrame(animate)
+    if (!isVisible) return
     const elapsed = clock.getElapsedTime()
     frameCount++
 
@@ -329,10 +332,20 @@ onMounted(() => {
   window.addEventListener('mousemove', onMouseMove, { passive: true })
   window.addEventListener('scroll', onScroll, { passive: true })
   window.addEventListener('resize', onResize)
+
+  // 离屏时暂停渲染
+  if (containerRef.value && window.IntersectionObserver) {
+    observer = new IntersectionObserver(
+      ([entry]) => { isVisible = entry.isIntersecting },
+      { threshold: 0 }
+    )
+    observer.observe(containerRef.value)
+  }
 })
 
 onUnmounted(() => {
   if (animFrameId) cancelAnimationFrame(animFrameId)
+  if (observer) { observer.disconnect(); observer = null }
   window.removeEventListener('mousemove', onMouseMove)
   window.removeEventListener('scroll', onScroll)
   window.removeEventListener('resize', onResize)

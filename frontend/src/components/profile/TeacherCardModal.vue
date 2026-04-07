@@ -1,5 +1,5 @@
 <template>
-  <div class="modal-overlay" :class="{ show: visible }" @click.self="close">
+  <div class="modal-overlay" :class="{ show: visible }" @click.self="close" @keydown.esc="close" role="dialog" aria-modal="true" :aria-label="mode === 'create' ? '新建身份卡' : '编辑身份卡'">
     <div class="modal-content card">
       <div class="card-title">
         <span class="icon-seal">{{ mode === 'create' ? '新' : '编' }}</span>
@@ -97,6 +97,11 @@
 <script setup>
 import { reactive, ref, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus'
+import {
+  GRADE_OPTIONS as gradeOptions,
+  TEACHING_STYLE_OPTIONS as styleOptions,
+  getSubjectOptions,
+} from '../../constants/education'
 
 const props = defineProps({
   visible: Boolean,
@@ -114,24 +119,6 @@ const props = defineProps({
 const emit = defineEmits(['update:visible', 'submit'])
 
 // ─── 选项列表 ───────────────────────────────────
-const gradeOptions = [
-  '小学一年级', '小学二年级', '小学三年级', '小学四年级', '小学五年级', '小学六年级',
-  '初一', '初二', '初三', '高一', '高二', '高三', '大学',
-]
-const k12SubjectOptions = [
-  '语文', '数学', '英语', '物理', '化学', '生物',
-  '历史', '地理', '政治', '信息技术', '美术', '音乐', '其他',
-]
-const universitySubjectOptions = [
-  '文学', '理学', '工学', '医学', '法学', '经济学',
-  '管理学', '教育学', '艺术学', '哲学', '历史学', '农学',
-  '计算机科学', '电子信息', '机械工程', '其他',
-]
-const styleOptions = [
-  '启发引导', '互动讨论', '案例教学', '情境创设', '讲授为主',
-  '项目驱动', '翻转课堂', '游戏化教学', '分层教学', '探究式学习',
-  '逻辑推导', '题型精讲',
-]
 const customStyleInput = ref('')
 
 // ─── 表单 ────────────────────────────────────────
@@ -171,9 +158,7 @@ watch(() => props.visible, (val) => {
 })
 
 // ─── 学科联动 ────────────────────────────────────
-const subjectOptions = computed(() =>
-  form.grade === '大学' ? universitySubjectOptions : k12SubjectOptions
-)
+const subjectOptions = computed(() => getSubjectOptions(form.grade))
 
 function onSubjectChange() {
   if (form._subjectSelect !== '其他') {

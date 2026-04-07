@@ -197,7 +197,7 @@ const loadRecentData = async () => {
     recentFiles.value = data?.uploaded_files || []
     recentProducedFiles.value = data?.produced_files || []
   } catch (error) {
-    console.error('加载最近数据失败:', error)
+    // load recent data failed — non-critical
   }
 }
 

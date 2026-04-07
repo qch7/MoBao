@@ -9,19 +9,23 @@
       </header>
 
       <!-- 顶部 Tab 导航 -->
-      <nav class="profile-tabs">
+      <nav class="profile-tabs" role="tablist" aria-label="个人中心导航">
         <button
           v-for="tab in tabs" :key="tab.key"
+          role="tab"
+          :aria-selected="activeTab === tab.key"
+          :aria-controls="`panel-${tab.key}`"
+          :id="`tab-${tab.key}`"
           class="profile-tab" :class="{ active: activeTab === tab.key }"
           @click="activeTab = tab.key"
         >
-          <span class="tab-seal">{{ tab.icon }}</span>
+          <span class="tab-seal" aria-hidden="true">{{ tab.icon }}</span>
           {{ tab.label }}
         </button>
       </nav>
 
       <!-- ==================== Tab 1: 个性化 ==================== -->
-      <div v-show="activeTab === 'personal'">
+      <div v-show="activeTab === 'personal'" id="panel-personal" role="tabpanel" aria-labelledby="tab-personal">
 
         <!-- 身份卡管理 -->
         <section class="card anim-1">
@@ -48,17 +52,17 @@
       </div><!-- end tab: personal -->
 
       <!-- ==================== Tab 2: 数据概览 ==================== -->
-      <div v-show="activeTab === 'data'">
+      <div v-show="activeTab === 'data'" id="panel-data" role="tabpanel" aria-labelledby="tab-data">
         <DataOverview :stats="stats" :cardCount="cards.length" />
       </div><!-- end tab: data -->
 
       <!-- ==================== Tab 3: 模型配置 ==================== -->
-      <div v-show="activeTab === 'apikeys'">
+      <div v-show="activeTab === 'apikeys'" id="panel-apikeys" role="tabpanel" aria-labelledby="tab-apikeys">
         <ApiKeyManager />
       </div><!-- end tab: apikeys -->
 
       <!-- ==================== Tab 4: 账号 ==================== -->
-      <div v-show="activeTab === 'account'">
+      <div v-show="activeTab === 'account'" id="panel-account" role="tabpanel" aria-labelledby="tab-account">
         <AccountSecurity />
       </div><!-- end tab: account -->
     </div>
@@ -131,7 +135,7 @@ async function loadProfile() {
     })
     cards.value = data.teacher_profiles || []
   } catch (e) {
-    console.error('加载个人资料失败:', e)
+    ElMessage.error('加载个人资料失败')
   }
 }
 

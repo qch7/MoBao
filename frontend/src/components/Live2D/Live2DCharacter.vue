@@ -125,20 +125,16 @@ const {
 let isDeactivated = false
 
 onMounted(() => {
-  nextTick(() => {
-    console.log('[Live2DCharacter] onMounted - canvasElement:', canvasElement.value)
-  })
+  nextTick(() => {})
 })
 
 onUnmounted(() => {
-  console.log('[Live2DCharacter] onUnmounted - 清理所有资源')
   if (props.autoBlink) stopAutoBlink()
   if (micEnabled.value) stopMicrophoneLipSync()
   cleanup()
 })
 
 onDeactivated(() => {
-  console.log('[Live2DCharacter] onDeactivated - 组件被缓存，暂停资源')
   isDeactivated = true
   if (props.autoBlink) stopAutoBlink()
   if (micEnabled.value) stopMicrophoneLipSync()
@@ -147,7 +143,6 @@ onDeactivated(() => {
 
 onActivated(async () => {
   if (!isDeactivated) return
-  console.log('[Live2DCharacter] onActivated - 重新加载模型')
   isDeactivated = false
   await initLive2D()
   if (props.autoBlink) startAutoBlink(3000)
@@ -185,7 +180,6 @@ const canvasStyle = computed(() => ({
 }))
 
 const reloadModel = async () => {
-  console.log('[Live2DCharacter] 重新加载模型')
   if (props.autoBlink) stopAutoBlink()
   if (micEnabled.value) stopMicrophoneLipSync()
   cleanup()
@@ -211,9 +205,9 @@ const speak = async (text: string, options?: {
     voice: options?.voice ?? props.ttsVoice,
     rate: options?.rate ?? props.ttsRate,
     volume: options?.volume,
-    onStart: () => console.log('开始说话:', text),
-    onEnd: () => console.log('说话结束'),
-    onError: (err) => console.error('说话失败:', err)
+    onStart: () => {},
+    onEnd: () => {},
+    onError: () => {}
   })
 }
 

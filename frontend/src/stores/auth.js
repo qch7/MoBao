@@ -4,10 +4,11 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { authApi } from '../api'
+import { storage, STORAGE_KEYS } from '../utils/storage'
 
 export const useAuthStore = defineStore('auth', () => {
-    const token = ref(localStorage.getItem('token') || '')
-    const user = ref(JSON.parse(localStorage.getItem('user') || 'null'))
+    const token = ref(storage.get(STORAGE_KEYS.TOKEN) || '')
+    const user = ref(storage.get(STORAGE_KEYS.USER))
 
     const isLoggedIn = computed(() => !!token.value)
 
@@ -16,8 +17,8 @@ export const useAuthStore = defineStore('auth', () => {
         const data = res.data
         token.value = data.access_token
         user.value = data.user
-        localStorage.setItem('token', data.access_token)
-        localStorage.setItem('user', JSON.stringify(data.user))
+        storage.set(STORAGE_KEYS.TOKEN, data.access_token)
+        storage.set(STORAGE_KEYS.USER, data.user)
         return data
     }
 
@@ -30,23 +31,23 @@ export const useAuthStore = defineStore('auth', () => {
         const data = res.data
         token.value = data.access_token
         user.value = data.user
-        localStorage.setItem('token', data.access_token)
-        localStorage.setItem('user', JSON.stringify(data.user))
+        storage.set(STORAGE_KEYS.TOKEN, data.access_token)
+        storage.set(STORAGE_KEYS.USER, data.user)
         return data
     }
 
     function logout() {
         token.value = ''
         user.value = null
-        localStorage.removeItem('token')
-        localStorage.removeItem('user')
+        storage.remove(STORAGE_KEYS.TOKEN)
+        storage.remove(STORAGE_KEYS.USER)
     }
 
     async function fetchMe() {
         try {
             const res = await authApi.me()
             user.value = res.data
-            localStorage.setItem('user', JSON.stringify(res.data))
+            storage.set(STORAGE_KEYS.USER, res.data)
         } catch {
             logout()
         }

@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import { storage, STORAGE_KEYS } from '../utils/storage'
 
 const routes = [
     {
@@ -50,11 +51,11 @@ const router = createRouter({
 
 // 路由守卫：未登录跳转登录页
 router.beforeEach((to, from, next) => {
-    const token = localStorage.getItem('token')
+    const token = storage.get(STORAGE_KEYS.TOKEN)
     if (!to.meta.public && !token) {
         next({ name: 'Login' })
     } else if (to.name === 'Login' && token) {
-        next('/chat')
+        next({ name: 'Chat' })
     } else {
         next()
     }
