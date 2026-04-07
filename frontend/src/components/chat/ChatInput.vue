@@ -100,6 +100,7 @@
 import { ref, computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import { fileApi } from '../../api'
+import { getFileTypeLabel, formatFileSize } from '../../utils/format'
 import FileIcon from '../FileIcon.vue'
 
 const props = defineProps({
@@ -118,24 +119,7 @@ const canSend = computed(() => {
   return (inputText.value.trim() || uploadedFiles.value.length > 0) && !props.sendLoading
 })
 
-const getFileTypeLabel = (filename) => {
-  const ext = filename.split('.').pop().toLowerCase()
-  const typeMap = {
-    pdf: 'PDF', doc: 'Word', docx: 'Word', ppt: 'PPT', pptx: 'PPT',
-    xls: 'Excel', xlsx: 'Excel', txt: '文本',
-    jpg: '图片', jpeg: '图片', png: '图片', gif: '图片',
-    mp4: '视频', avi: '视频', mp3: '音频', wav: '音频',
-  }
-  return typeMap[ext] || '文件'
-}
-
-const formatFileSize = (bytes) => {
-  if (bytes === 0) return '0 B'
-  const k = 1024
-  const sizes = ['B', 'KB', 'MB', 'GB']
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
-  return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i]
-}
+// getFileTypeLabel and formatFileSize imported from utils/format.js
 
 const removeFile = (index) => {
   uploadedFiles.value.splice(index, 1)

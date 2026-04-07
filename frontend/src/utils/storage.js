@@ -18,8 +18,7 @@ export const storage = {
 
   set(key, value) {
     try {
-      const serialized = typeof value === 'string' ? value : JSON.stringify(value)
-      localStorage.setItem(PREFIX + key, serialized)
+      localStorage.setItem(PREFIX + key, JSON.stringify(value))
     } catch {
       // storage full or disabled
     }

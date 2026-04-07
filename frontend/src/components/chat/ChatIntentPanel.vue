@@ -51,6 +51,7 @@
 
 <script setup>
 import EmptyStateArt from '../EmptyStateArt.vue'
+import { TOOL_LABEL_MAP } from '../../constants/chat'
 
 defineProps({
   intentSummary: { type: String, default: '' },
@@ -64,12 +65,7 @@ defineProps({
 
 defineEmits(['generate'])
 
-const toolLabelMap = {
-  search_uploaded_files: '附件检索',
-  web_search: '网页搜索',
-  search_pdf_pages: 'PDF检索',
-  inspect_pdf_page_image: '页面读图',
-}
+const toolLabelMap = TOOL_LABEL_MAP
 </script>
 
 <style scoped>

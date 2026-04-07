@@ -85,6 +85,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { chatApi, fileApi } from '../api'
 import { storage, STORAGE_KEYS } from '../utils/storage'
+import { getFileTypeLabel } from '../utils/format'
 import { Live2DCharacter } from '../components/Live2D'
 import ChatSessionList from '../components/chat/ChatSessionList.vue'
 import ChatMessageList from '../components/chat/ChatMessageList.vue'
@@ -149,16 +150,7 @@ const formatSessionTime = (timestamp) => {
   }).replace(/\//g, '-') + ` ${timeText}`
 }
 
-const getFileTypeLabel = (filename) => {
-  const ext = filename.split('.').pop().toLowerCase()
-  const typeMap = {
-    pdf: 'PDF', doc: 'Word', docx: 'Word', ppt: 'PPT', pptx: 'PPT',
-    xls: 'Excel', xlsx: 'Excel', txt: '文本',
-    jpg: '图片', jpeg: '图片', png: '图片', gif: '图片',
-    mp4: '视频', avi: '视频', mp3: '音频', wav: '音频',
-  }
-  return typeMap[ext] || '文件'
-}
+// getFileTypeLabel imported from utils/format.js
 
 const toArray = (value) => {
   if (Array.isArray(value)) return value

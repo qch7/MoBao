@@ -18,7 +18,7 @@
           </el-select>
         </div>
 
-        <el-tabs v-if="previewableTabs.length" v-model="currentTab" class="header-tabs" @tab-change="$emit('tab-change', currentTab)">
+        <el-tabs v-if="previewableTabs.length" v-model="currentTab" class="header-tabs" @tab-change="(name) => $emit('tab-change', name)">
           <el-tab-pane
             v-for="tab in previewableTabs"
             :key="tab.name"

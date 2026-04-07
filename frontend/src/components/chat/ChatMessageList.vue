@@ -91,6 +91,8 @@
 <script setup>
 import { ref, nextTick } from 'vue'
 import { renderMarkdown } from '../../utils/renderMarkdown'
+import { formatFileSize } from '../../utils/format'
+import { TOOL_LABEL_MAP } from '../../constants/chat'
 import FileIcon from '../FileIcon.vue'
 import EmptyStateArt from '../EmptyStateArt.vue'
 
@@ -100,20 +102,7 @@ defineProps({
   loadingReply: { type: Boolean, default: false },
 })
 
-const toolLabelMap = {
-  search_uploaded_files: '附件检索',
-  web_search: '网页搜索',
-  search_pdf_pages: 'PDF检索',
-  inspect_pdf_page_image: '页面读图',
-}
-
-const formatFileSize = (bytes) => {
-  if (bytes === 0) return '0 B'
-  const k = 1024
-  const sizes = ['B', 'KB', 'MB', 'GB']
-  const i = Math.floor(Math.log(bytes) / Math.log(k))
-  return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i]
-}
+const toolLabelMap = TOOL_LABEL_MAP
 
 const scrollRef = ref(null)
 
