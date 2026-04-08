@@ -501,17 +501,14 @@ onUnmounted(() => {
 <style scoped>
 .generate-page {
   min-height: 100vh;
-  padding: 24px 32px;
-  background-color: var(--bg-body, #faf9f6);
-  background-image: radial-gradient(circle at top left, rgba(197, 61, 67, 0.03), transparent 40%),
-                    radial-gradient(circle at bottom right, rgba(91, 140, 90, 0.04), transparent 50%);
+  padding: 20px 28px;
 }
 
 .layout {
   display: grid;
-  grid-template-columns: 340px 1fr;
+  grid-template-columns: 360px 1fr;
   gap: 20px;
-  max-width: 1440px;
+  max-width: 1500px;
   margin: 0 auto;
   align-items: stretch;
 }
@@ -522,25 +519,25 @@ onUnmounted(() => {
 }
 
 .panel {
-  height: calc(100vh - 48px);
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(24px);
-  -webkit-backdrop-filter: blur(24px);
-  border: 1px solid rgba(255, 255, 255, 0.6);
-  border-radius: 20px;
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.04), 0 2px 8px rgba(0, 0, 0, 0.02);
+  height: calc(100vh - 40px);
+  background: var(--bg-card, rgba(255, 252, 245, 0.85));
+  backdrop-filter: blur(var(--blur-glass, 12px));
+  -webkit-backdrop-filter: blur(var(--blur-glass, 12px));
+  border: 1px solid var(--border-color, rgba(44,44,44,0.1));
+  border-radius: var(--radius-lg, 16px);
+  box-shadow: var(--shadow-md, 0 4px 20px rgba(44,44,44,0.08));
   display: flex;
   flex-direction: column;
-  transition: all 0.3s ease;
+  transition: var(--transition-normal, all 0.3s ease);
 }
 
 .layout.expanded .preview-panel {
   width: 100%;
-  height: calc(100vh - 48px);
+  height: calc(100vh - 40px);
 }
 
 .layout.expanded .preview-shell {
-  min-height: calc(100vh - 210px);
+  min-height: calc(100vh - 200px);
 }
 
 @media (max-width: 1200px) {
@@ -548,7 +545,7 @@ onUnmounted(() => {
     padding: 16px;
   }
   .layout {
-    grid-template-columns: 300px 1fr;
+    grid-template-columns: 320px 1fr;
     gap: 16px;
   }
 }

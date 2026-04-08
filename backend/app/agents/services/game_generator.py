@@ -1,5 +1,6 @@
 """互动小游戏生成服务 - 生成HTML5教学互动小游戏"""
 import os
+import re
 import json
 import logging
 from app.entity import TeachingIntent
@@ -34,21 +35,22 @@ class GameGeneratorService:
             {"role": "user", "content": prompt},
         ]
 
-        html_content = await llm_service.chat(messages, max_tokens=8192, temperature=0.7)
+        html_content = await llm_service.chat(messages, max_tokens=16384, temperature=0.7)
 
-        # 清理可能的markdown标记
+        # 清理 markdown 代码块标记（兼容 ```html / ```HTML / ``` 等变体）
         html_content = html_content.strip()
-        if html_content.startswith("```html"):
-            html_content = html_content[7:]
-        if html_content.startswith("```"):
-            html_content = html_content[3:]
-        if html_content.endswith("```"):
-            html_content = html_content[:-3]
+        html_content = re.sub(r"^```[a-zA-Z]*\s*\n?", "", html_content)
+        html_content = re.sub(r"\n?```\s*$", "", html_content)
         html_content = html_content.strip()
 
         # 确保以 DOCTYPE 开头
         if not html_content.lower().startswith("<!doctype"):
             html_content = "<!DOCTYPE html>\n" + html_content
+
+        # 确保 HTML 闭合完整
+        if "</html>" not in html_content.lower():
+            html_content += "\n</html>"
+            logger.warning("Game HTML was missing </html> closing tag, appended automatically")
 
         # 保存文件
         output_dir = os.path.join(settings.OUTPUT_DIR, session_id)

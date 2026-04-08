@@ -553,7 +553,7 @@ async def list_courseware_versions(session_id: str, user: DBUser = Depends(get_c
                 DBOutputedFile.session_id == sid,
             )
         )
-        fid = r.scalar_one_or_none()
+        fid = r.scalars().first()
         return str(fid) if fid else None
 
     result = []

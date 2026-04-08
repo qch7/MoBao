@@ -1,54 +1,79 @@
 <template>
   <div class="panel glass-card preview-panel">
-    <div class="header preview-header">
-      <div class="preview-title-group">
-        <div>
-          <h2>实时预览</h2>
-          <p class="sub">{{ statusText }}</p>
+    <!-- Header -->
+    <div class="preview-header">
+      <div class="preview-title-row">
+        <div class="preview-title-left">
+          <span class="header-seal">览</span>
+          <div>
+            <h2 class="serif">实时预览</h2>
+            <p class="sub">{{ statusText }}</p>
+          </div>
         </div>
 
-        <div v-if="sortedVersions.length > 0" class="version-selector" style="margin-left: 20px;">
-          <el-select v-model="selectedVersionId" size="small" style="width: 280px" @change="$emit('version-change', selectedVersionId)" placeholder="选择版本快照">
-            <el-option
-              v-for="v in sortedVersions"
-              :key="v.id"
-              :value="v.id"
-              :label="'v' + v.version_num + ' [' + v.target_kind_label + '] - ' + v.user_prompt"
-            ></el-option>
-          </el-select>
-        </div>
+        <div class="preview-controls">
+          <div v-if="sortedVersions.length > 0" class="version-selector">
+            <el-select
+              v-model="selectedVersionId"
+              size="small"
+              style="width: 260px"
+              @change="$emit('version-change', selectedVersionId)"
+              placeholder="选择版本快照"
+            >
+              <el-option
+                v-for="v in sortedVersions"
+                :key="v.id"
+                :value="v.id"
+                :label="'v' + v.version_num + ' [' + v.target_kind_label + '] - ' + v.user_prompt"
+              ></el-option>
+            </el-select>
+          </div>
 
-        <el-tabs v-if="previewableTabs.length" v-model="currentTab" class="header-tabs" @tab-change="(name) => $emit('tab-change', name)">
-          <el-tab-pane
-            v-for="tab in previewableTabs"
-            :key="tab.name"
-            :label="tab.label"
-            :name="tab.name"
-          />
-        </el-tabs>
+          <button class="expand-btn" @click="$emit('toggle-expand')">
+            {{ previewExpanded ? '收起' : '展开' }}
+          </button>
+        </div>
       </div>
-      <button class="ghost-btn expand-btn" @click="$emit('toggle-expand')">
-        {{ previewExpanded ? '收起预览' : '展开预览' }}
-      </button>
+
+      <el-tabs
+        v-if="previewableTabs.length"
+        v-model="currentTab"
+        class="header-tabs"
+        @tab-change="(name) => $emit('tab-change', name)"
+      >
+        <el-tab-pane
+          v-for="tab in previewableTabs"
+          :key="tab.name"
+          :label="tab.label"
+          :name="tab.name"
+        />
+      </el-tabs>
     </div>
 
-    <div v-if="hydratingCourseware || (generating && !coursewareId)" class="state">
-      正在加载课件预览...
+    <!-- Loading / Empty State -->
+    <div v-if="hydratingCourseware || (generating && !coursewareId)" class="empty-state">
+      <div class="empty-icon loading-icon">
+        <span class="ink-brush serif">墨</span>
+      </div>
+      <p class="empty-title serif">正在生成课件...</p>
+      <p class="empty-desc">墨迹尚未干，请稍候片刻</p>
     </div>
-    <div v-else-if="!coursewareId" class="state">
-      生成完成后，预览会直接显示在这里。
+    <div v-else-if="!coursewareId" class="empty-state">
+      <div class="empty-icon">
+        <span class="ink-scroll serif">卷</span>
+      </div>
+      <p class="empty-title serif">等待落笔</p>
+      <p class="empty-desc">配置好参数后点击「开始生成」，预览将在此呈现</p>
     </div>
+
+    <!-- Preview Content -->
     <template v-else>
-      <div class="tags">
-        <span v-if="courseware.topic" class="tag">主题：{{ courseware.topic }}</span>
-        <span v-if="courseware.subject" class="tag">学科：{{ courseware.subject }}</span>
-        <span v-if="courseware.grade_level" class="tag">学段：{{ courseware.grade_level }}</span>
-      </div>
-
       <div class="tab-content-area">
         <!-- PPT 预览 -->
         <div v-show="currentTab === 'ppt'" class="preview-shell">
-          <div v-if="previewLoading.ppt" class="state">PPT 正在加载...</div>
+          <div v-if="previewLoading.ppt" class="state-inline">
+            <span class="state-dot"></span> PPT 正在加载...
+          </div>
           <div v-else-if="pptPdfUrl" class="pdf-wrap">
             <iframe class="pdf-frame" :src="pptPdfUrl" title="PPT PDF 预览"></iframe>
           </div>
@@ -68,7 +93,9 @@
 
         <!-- Word 预览 -->
         <div v-show="currentTab === 'word'" class="preview-shell">
-          <div v-if="previewLoading.word" class="state">Word 正在加载...</div>
+          <div v-if="previewLoading.word" class="state-inline">
+            <span class="state-dot"></span> Word 正在加载...
+          </div>
           <div v-else-if="wordData" class="office-wrap word-wrap">
             <VueOfficeDocx :src="wordData" class="office-view word-view" @rendered="onWordRendered" @error="onWordError" />
           </div>
@@ -80,7 +107,9 @@
 
         <!-- 小游戏预览 -->
         <div v-show="currentTab === 'game'" class="preview-shell">
-          <div v-if="previewLoading.game" class="state">小游戏正在加载...</div>
+          <div v-if="previewLoading.game" class="state-inline">
+            <span class="state-dot"></span> 小游戏正在加载...
+          </div>
           <div v-else-if="gameHtml" class="game-wrap">
             <iframe
               class="game-frame"
@@ -88,7 +117,9 @@
               title="小游戏预览"
               sandbox="allow-scripts allow-same-origin"
             ></iframe>
-            <button class="ghost-btn" @click="$emit('download-kind', 'game')">在新窗口打开</button>
+            <button class="game-open-btn" @click="$emit('download-kind', 'game')">
+              ↗ 在新窗口打开
+            </button>
           </div>
           <div v-else class="fallback">
             <p>{{ previewError.game || '小游戏预览不可用，可以直接下载查看。' }}</p>
@@ -116,7 +147,6 @@ const props = defineProps({
   sortedVersions: { type: Array, default: () => [] },
   activeTab: { type: String, default: 'ppt' },
   currentVersionId: { type: String, default: '' },
-  // Preview data
   pptPdfUrl: { type: String, default: '' },
   pptData: { type: null, default: null },
   wordData: { type: null, default: null },
@@ -141,62 +171,113 @@ const formatSlideContent = (content) => {
 }
 
 const onPptRendered = () => {}
-const onPptError = (e) => {
-  emit('ppt-error', e)
-}
-
+const onPptError = (e) => { emit('ppt-error', e) }
 const onWordRendered = () => {}
-const onWordError = (e) => {
-  emit('word-error', e)
-}
+const onWordError = (e) => { emit('word-error', e) }
 </script>
 
 <style scoped>
+/* ── Panel ── */
 .preview-panel {
-  padding: 24px;
+  padding: 0;
   min-height: 0;
   overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: linear-gradient(170deg, rgba(255,252,245,0.95) 0%, rgba(245,240,232,0.88) 100%);
 }
 
+/* ── Header ── */
 .preview-header {
+  padding: 20px 24px 0;
+  position: relative;
+}
+
+.preview-header::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 24px;
+  right: 24px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--amber, #C9A96E), transparent);
+  opacity: 0.25;
+}
+
+.preview-title-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 14px;
-  padding-bottom: 0;
   gap: 16px;
+  margin-bottom: 12px;
 }
 
-.preview-title-group {
+.preview-title-left {
   display: flex;
   align-items: center;
-  gap: 24px;
-  flex: 1;
-  min-width: 0;
+  gap: 12px;
+}
+
+.header-seal {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 2px solid var(--cinnabar, #C53D43);
+  border-radius: 4px;
+  color: var(--cinnabar, #C53D43);
+  font-family: var(--font-display, 'Noto Serif SC', serif);
+  font-weight: 700;
+  font-size: 13px;
+  transform: rotate(-3deg);
+  flex-shrink: 0;
 }
 
 .preview-header h2 {
   margin: 0;
-  font-size: 20px;
+  font-size: 18px;
   font-weight: 700;
-  color: var(--ink-black, #1a1a1a);
-  letter-spacing: 0.5px;
+  color: var(--ink-black, #2C2C2C);
+  letter-spacing: 1px;
   white-space: nowrap;
 }
 
 .sub {
   margin: 2px 0 0;
-  color: var(--text-muted, #888);
+  color: var(--text-muted, #9C9488);
   font-size: 12px;
-  line-height: 1.4;
+  line-height: 1.3;
+}
+
+.preview-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
 }
 
 .expand-btn {
-  flex-shrink: 0;
-  min-width: 100px;
+  padding: 6px 16px;
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  border: 1.5px solid var(--border-color, rgba(44,44,44,0.1));
+  border-radius: var(--radius-sm, 6px);
+  background: rgba(255,255,255,0.8);
+  color: var(--text-secondary, #6B6358);
+  cursor: pointer;
+  transition: var(--transition-fast, all 0.2s ease);
+  white-space: nowrap;
 }
 
-/* Tabs */
+.expand-btn:hover {
+  border-color: var(--cinnabar, #C53D43);
+  color: var(--cinnabar, #C53D43);
+  background: rgba(197,61,67,0.04);
+}
+
+/* ── Tabs ── */
 .header-tabs {
   margin: 0;
   flex-shrink: 0;
@@ -212,62 +293,133 @@ const onWordError = (e) => {
 }
 
 .header-tabs :deep(.el-tabs__item) {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 500;
-  color: var(--text-secondary);
+  color: var(--text-muted, #9C9488);
   padding: 0 16px;
-  height: 36px;
-  line-height: 36px;
-  transition: color 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  height: 38px;
+  line-height: 38px;
+  transition: color 0.25s ease;
+}
+
+.header-tabs :deep(.el-tabs__item:hover) {
+  color: var(--text-secondary, #6B6358);
 }
 
 .header-tabs :deep(.el-tabs__item.is-active) {
-  color: var(--cinnabar, #c4464a);
+  color: var(--cinnabar, #C53D43);
   font-weight: 600;
 }
 
 .header-tabs :deep(.el-tabs__active-bar) {
-  background-color: var(--cinnabar, #c4464a);
-  height: 3px;
-  border-radius: 3px 3px 0 0;
+  background-color: var(--cinnabar, #C53D43);
+  height: 2.5px;
+  border-radius: 2px 2px 0 0;
 }
 
 .header-tabs :deep(.el-tabs__content) {
   display: none;
 }
 
-/* Tab content */
+/* ── Empty State ── */
+.empty-state {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  padding: 40px 32px;
+  margin: 16px 24px 24px;
+  border-radius: var(--radius-lg, 16px);
+  border: 1.5px dashed var(--border-color, rgba(44,44,44,0.1));
+  background: radial-gradient(ellipse at 50% 40%, rgba(201,169,110,0.04) 0%, transparent 70%);
+}
+
+.empty-icon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  border: 2px solid var(--cinnabar, #C53D43);
+  border-radius: 6px;
+  color: var(--cinnabar, #C53D43);
+  font-size: 22px;
+  font-weight: 700;
+  margin-bottom: 16px;
+  opacity: 0.6;
+  transform: rotate(-3deg);
+}
+
+.loading-icon {
+  animation: float 2.5s ease-in-out infinite;
+}
+
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+
+.empty-title {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink-black, #2C2C2C);
+  margin-bottom: 6px;
+  letter-spacing: 1px;
+}
+
+.empty-desc {
+  font-size: 13px;
+  color: var(--text-muted, #9C9488);
+  line-height: 1.5;
+}
+
+/* ── Tab Content ── */
 .tab-content-area {
   flex: 1;
   min-height: 0;
   overflow: hidden;
+  padding: 16px 24px 24px;
 }
 
-.tags {
+/* ── Preview Shell ── */
+.preview-shell {
+  height: 100%;
+  min-height: 0;
+  border: 1px solid var(--border-color, rgba(44,44,44,0.08));
+  border-radius: var(--radius-lg, 16px);
+  background: rgba(255, 252, 245, 0.6);
+  box-shadow: inset 0 2px 8px rgba(44,44,44,0.02);
+  overflow: hidden;
+  position: relative;
+}
+
+/* ── Inline State ── */
+.state-inline {
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
-.tag {
-  display: inline-flex;
   align-items: center;
-  padding: 6px 14px;
-  border-radius: 999px;
-  border: 1px solid rgba(197, 61, 67, 0.15);
-  background: rgba(197, 61, 67, 0.04);
-  font-size: 13px;
-  color: var(--cinnabar, #c4464a);
-  font-weight: 500;
-  letter-spacing: 0.5px;
+  justify-content: center;
+  gap: 8px;
+  height: 100%;
+  padding: 40px;
+  color: var(--text-muted, #9C9488);
+  font-size: 14px;
 }
 
-.preview-panel > .tags {
-  display: none;
+.state-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--cinnabar, #C53D43);
+  animation: pulse 1.4s ease-in-out infinite;
 }
 
-/* States */
-.state,
+@keyframes pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.3; transform: scale(0.85); }
+}
+
+/* ── Fallback ── */
 .fallback {
   display: flex;
   flex-direction: column;
@@ -275,32 +427,17 @@ const onWordError = (e) => {
   align-items: center;
   height: 100%;
   padding: 40px;
-  color: var(--text-muted, #888);
+  color: var(--text-muted, #9C9488);
   text-align: center;
   font-size: 14px;
   line-height: 1.6;
-  background: rgba(255, 255, 255, 0.3);
-  border-radius: 16px;
-  border: 1px dashed var(--border-color, #ccc);
 }
 
-/* Preview shell */
-.preview-shell {
-  height: 100%;
-  min-height: 0;
-  border: 1px solid rgba(0,0,0,0.08);
-  border-radius: 16px;
-  background: rgba(255, 252, 245, 0.8);
-  box-shadow: inset 0 2px 10px rgba(0,0,0,0.02);
-  overflow: hidden;
-  position: relative;
-}
-
-/* Office views */
+/* ── Office Views ── */
 .office-wrap {
   height: 100%;
   overflow: auto;
-  background: #fdfbf7;
+  background: rgba(253,251,247,0.8);
 }
 
 .word-wrap {
@@ -318,15 +455,15 @@ const onWordError = (e) => {
 .pdf-wrap {
   height: 100%;
   padding: 16px;
-  background: #fcfcfc;
+  background: rgba(252,252,252,0.8);
 }
 
 .pdf-frame {
   width: 100%;
   height: 100%;
   min-height: 720px;
-  border: 1px solid rgba(0,0,0,0.08);
-  border-radius: 14px;
+  border: 1px solid var(--border-color, rgba(44,44,44,0.08));
+  border-radius: var(--radius-md, 10px);
   background: #fff;
 }
 
@@ -363,30 +500,30 @@ const onWordError = (e) => {
   margin-right: auto !important;
 }
 
-/* Outline fallback */
+/* ── Outline Fallback ── */
 .outline-list {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  margin-top: 24px;
+  gap: 12px;
+  margin-top: 20px;
   width: 100%;
   max-width: 600px;
 }
 
 .outline-item {
-  padding: 16px 20px;
-  border-radius: 14px;
-  border: 1px solid rgba(0,0,0,0.06);
-  background: #fff;
-  box-shadow: 0 4px 12px rgba(0,0,0,0.02);
+  padding: 14px 18px;
+  border-radius: var(--radius-md, 10px);
+  border: 1px solid var(--border-color, rgba(44,44,44,0.08));
+  background: rgba(255,255,255,0.9);
+  box-shadow: var(--shadow-sm, 0 2px 8px rgba(44,44,44,0.04));
   text-align: left;
 }
 
 .outline-item strong {
   display: block;
-  font-size: 15px;
-  color: var(--ink-black);
-  margin-bottom: 8px;
+  font-size: 14px;
+  color: var(--ink-black, #2C2C2C);
+  margin-bottom: 6px;
 }
 
 .outline-item p,
@@ -394,78 +531,61 @@ const onWordError = (e) => {
   margin: 0;
   white-space: pre-wrap;
   line-height: 1.7;
-  color: var(--text-secondary);
-  font-size: 14px;
+  color: var(--text-secondary, #6B6358);
+  font-size: 13px;
 }
 
 .plain-text {
   text-align: left;
-  background: #fff;
-  padding: 24px;
-  border-radius: 14px;
-  border: 1px solid rgba(0,0,0,0.06);
+  background: rgba(255,255,255,0.9);
+  padding: 20px;
+  border-radius: var(--radius-md, 10px);
+  border: 1px solid var(--border-color, rgba(44,44,44,0.08));
   width: 100%;
   max-width: 680px;
   overflow-y: auto;
   max-height: 60vh;
 }
 
-/* Game */
+/* ── Game ── */
 .game-wrap {
   height: 100%;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
   padding: 16px;
-  background: #fcfcfc;
+  background: rgba(252,252,252,0.8);
 }
 
 .game-frame {
   flex: 1;
   width: 100%;
   min-height: 480px;
-  border: 1px solid rgba(0,0,0,0.08);
-  border-radius: 14px;
+  border: 1px solid var(--border-color, rgba(44,44,44,0.08));
+  border-radius: var(--radius-md, 10px);
   background: #fff;
-  box-shadow: 0 8px 24px rgba(0,0,0,0.04);
+  box-shadow: var(--shadow-sm, 0 2px 8px rgba(44,44,44,0.04));
 }
 
-.game-wrap .ghost-btn {
+.game-open-btn {
   align-self: flex-end;
-  border-color: var(--cinnabar);
-  color: var(--cinnabar);
-  background: transparent;
-}
-
-.game-wrap .ghost-btn:hover {
-  background: rgba(197, 61, 67, 0.05);
-}
-
-/* Shared button styles */
-.ghost-btn {
-  border-radius: 10px;
-  padding: 10px 14px;
-  font-size: 13px;
-  cursor: pointer;
-  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  padding: 6px 14px;
+  font-size: 12px;
+  font-weight: 600;
   font-family: inherit;
-  font-weight: 500;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  text-align: center;
-  border: 1px solid var(--border-color, #e5e5e5);
-  background: rgba(255, 255, 255, 0.9);
-  color: var(--ink-black, #333);
+  border: 1.5px solid var(--cinnabar, #C53D43);
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--cinnabar, #C53D43);
+  cursor: pointer;
+  transition: var(--transition-fast, all 0.2s ease);
 }
 
-.ghost-btn:hover:not(:disabled) {
-  border-color: rgba(197, 61, 67, 0.4);
-  background: rgba(255, 255, 255, 1);
-  box-shadow: 0 4px 12px rgba(197, 61, 67, 0.05);
-  transform: translateY(-1px);
+.game-open-btn:hover {
+  background: rgba(197, 61, 67, 0.06);
 }
 
+/* ── Responsive ── */
 @media (max-width: 992px) {
   .preview-panel {
     height: 70vh;
@@ -479,11 +599,15 @@ const onWordError = (e) => {
 }
 
 @media (max-width: 768px) {
-  .expand-btn {
-    width: 100%;
-  }
-  .preview-header {
+  .preview-title-row {
     flex-wrap: wrap;
+  }
+  .preview-controls {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  .tab-content-area {
+    padding: 12px 16px 16px;
   }
 }
 </style>

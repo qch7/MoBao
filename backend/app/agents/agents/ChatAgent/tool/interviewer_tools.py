@@ -9,6 +9,7 @@ from langchain_openai import ChatOpenAI
 from app.agents.tools.pdf_page_tools import pdf_page_toolset
 from app.agents.core.prompt_loader import load_prompt_section
 from app.agents.tools.retrieval import agent_retrieval_toolset
+from app.agents.skills.tool_adapter import build_summarize_document_tool
 
 logger = logging.getLogger(__name__)
 
@@ -127,6 +128,11 @@ def _build_interviewer_tools(
                 "读取 search_pdf_pages 返回的真实 image_path 并解析页面内容。\n"
                 "只能使用 search_pdf_pages 的真实返回路径，不能自己编造。"
             ),
+        ),
+        build_summarize_document_tool(
+            session_id=session_id,
+            file_ids=file_ids,
+            llm_configs=llm_configs,
         ),
     ]
 
