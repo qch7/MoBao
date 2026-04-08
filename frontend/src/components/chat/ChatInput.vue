@@ -81,6 +81,34 @@
           >
             {{ isVoiceRecognizing ? '停止录音' : '语音输入' }}
           </el-button>
+          <div class="knowledge-selector">
+            <el-select
+              v-model="knowledgeSource"
+              size="small"
+              placeholder="知识库"
+              style="width: 100px;"
+            >
+              <el-option label="系统知识库" value="system" />
+              <el-option label="个人知识库" value="personal" />
+              <el-option label="全部知识库" value="all" />
+              <el-option label="不使用" value="none" />
+            </el-select>
+            <el-select
+              v-if="knowledgeSource === 'personal' || knowledgeSource === 'all'"
+              v-model="selectedLibraryId"
+              size="small"
+              placeholder="选择知识库"
+              style="width: 140px; margin-left: 4px;"
+              clearable
+            >
+              <el-option
+                v-for="lib in personalLibraries"
+                :key="lib.id"
+                :label="lib.name"
+                :value="lib.id"
+              />
+            </el-select>
+          </div>
         </div>
         <div class="right-tools">
           <button
@@ -99,9 +127,9 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
-import { fileApi } from '../../api'
+import { fileApi, knowledgeApi } from '../../api'
 import { getFileTypeLabel, formatFileSize } from '../../utils/format'
 import FileIcon from '../FileIcon.vue'
 
@@ -118,8 +146,25 @@ const isVoiceRecognizing = ref(false)
 const voiceRecognition = ref(null)
 const isComposing = ref(false)
 
+const knowledgeSource = ref('system')
+const selectedLibraryId = ref(null)
+const personalLibraries = ref([])
+
 const canSend = computed(() => {
   return (inputText.value.trim() || uploadedFiles.value.length > 0) && !props.sendLoading
+})
+
+const fetchPersonalLibraries = async () => {
+  try {
+    const res = await knowledgeApi.getLibraries()
+    personalLibraries.value = res.data?.libraries || []
+  } catch {
+    personalLibraries.value = []
+  }
+}
+
+onMounted(() => {
+  fetchPersonalLibraries()
 })
 
 // getFileTypeLabel and formatFileSize imported from utils/format.js
@@ -251,6 +296,8 @@ const handleSend = () => {
       type: f.type,
     })),
     fileIds: successFiles.map(f => f.uploadedId).filter(Boolean),
+    knowledgeSource: knowledgeSource.value,
+    libraryId: selectedLibraryId.value,
   })
 
   inputText.value = ''
@@ -469,6 +516,12 @@ const handleSend = () => {
   align-items: center;
   gap: 4px;
   font-size: 12px;
+}
+
+.knowledge-selector {
+  display: flex;
+  align-items: center;
+  margin-left: 8px;
 }
 
 .send-btn {

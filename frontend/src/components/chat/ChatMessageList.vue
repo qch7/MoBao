@@ -27,9 +27,12 @@
           </span>
           <span class="time">{{ msg.time }}</span>
         </div>
-        <details v-if="msg.role === 'assistant' && msg.reasoning" class="reasoning-details">
-          <summary>思考过程</summary>
-          <div class="reasoning-content markdown-body" v-html="renderMarkdown(msg.reasoning)" />
+        <details v-if="msg.role === 'assistant' && msg.reasoning" class="reasoning-details" open>
+          <summary class="reasoning-summary">
+            <span class="reasoning-icon">💭</span>
+            <span class="reasoning-title">思考过程</span>
+          </summary>
+          <div class="reasoning-content" v-html="renderMarkdown(msg.reasoning)" />
         </details>
         <div
           v-if="msg.role === 'assistant' && msg.content"
@@ -467,30 +470,60 @@ defineExpose({ scrollToBottom })
 
 /* ── Reasoning ── */
 .reasoning-details {
-  margin-bottom: 8px;
-  padding: 8px 12px;
-  background: var(--bg-overlay);
-  border: 1px dashed var(--border-color);
-  border-radius: 6px;
-  font-size: 13px;
-  color: var(--text-secondary);
-}
-
-.reasoning-details summary {
-  cursor: pointer;
-  outline: none;
-  user-select: none;
-  font-weight: 500;
+  margin-bottom: 12px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  font-size: 12px;
   color: var(--text-muted);
 }
 
-.reasoning-details[open] summary {
+.reasoning-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  outline: none;
+  user-select: none;
+  padding: 4px 0;
+  transition: var(--transition);
+}
+
+.reasoning-icon {
+  font-size: 14px;
+  opacity: 0.8;
+}
+
+.reasoning-title {
+  font-weight: 500;
+  font-size: 12px;
+  letter-spacing: 0.5px;
+  color: var(--text-muted);
+}
+
+.reasoning-summary:hover .reasoning-title {
+  color: var(--text-secondary);
+}
+
+.reasoning-details[open] .reasoning-summary {
   margin-bottom: 8px;
-  color: var(--text-primary);
 }
 
 .reasoning-content {
-  font-size: 13px;
-  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-muted);
+  padding-left: 20px;
+  border-left: 2px solid var(--border-color);
+  margin-left: 6px;
+  opacity: 0.85;
+}
+
+.reasoning-content p {
+  margin: 0 0 8px 0;
+}
+
+.reasoning-content p:last-child {
+  margin-bottom: 0;
 }
 </style>
