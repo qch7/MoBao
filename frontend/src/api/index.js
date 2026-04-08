@@ -136,6 +136,19 @@ export const knowledgeApi = {
     getPersonalDocuments: (libraryId) => api.get(`/knowledge/personal/libraries/${libraryId}/documents`),
     deletePersonalDocument: (docId) => api.delete(`/knowledge/personal/documents/${docId}`),
 
+    // 分享
+    generateShareCode: (libraryId) => api.post(`/knowledge/personal/libraries/${libraryId}/share`),
+    revokeShareCode: (libraryId) => api.delete(`/knowledge/personal/libraries/${libraryId}/share`),
+    previewSharedLibrary: (shareCode) => api.get(`/knowledge/personal/preview/${shareCode}`),
+    importSharedLibrary: (shareCode, name = null) => {
+        const formData = new FormData()
+        if (name) formData.append('name', name)
+        else formData.append('name', '')
+        return api.post(`/knowledge/personal/import/${shareCode}`, formData, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+        })
+    },
+
     // 搜索
     search: (query, params = {}) => api.get('/knowledge/search', {
         params: { query, ...params }

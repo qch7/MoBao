@@ -2,6 +2,9 @@
 import os
 import uuid
 import tempfile
+import secrets
+import string
+from typing import Optional
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, delete
@@ -21,6 +24,11 @@ from app.config import settings
 from app.database import get_db
 
 router = APIRouter(prefix="/api/knowledge", tags=["知识库管理"])
+
+
+def generate_share_code(length: int = 8) -> str:
+    chars = string.ascii_uppercase + string.digits
+    return ''.join(secrets.choice(chars) for _ in range(length))
 
 
 # ─── 系统知识库 API ─────────────────────────────────────────
@@ -203,6 +211,7 @@ async def list_personal_libraries(
             "name": lib.name,
             "description": lib.description,
             "is_default": lib.is_default,
+            "share_code": lib.share_code,
             "document_count": doc_count,
             "created_at": lib.created_at.isoformat() if lib.created_at else None,
         })
@@ -452,4 +461,168 @@ async def get_knowledge_stats(
     return {
         "system": system_stats,
         "personal": personal_stats,
+    }
+
+
+# ─── 分享 API ─────────────────────────────────────────
+
+@router.post("/personal/libraries/{library_id}/share")
+async def generate_library_share_code(
+    library_id: str,
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """生成知识库分享码"""
+    result = await db.execute(
+        select(DBPersonalLibrary).where(
+            DBPersonalLibrary.id == library_id,
+            DBPersonalLibrary.user_id == user.id,
+        )
+    )
+    library = result.scalar_one_or_none()
+    if not library:
+        raise HTTPException(status_code=404, detail="知识库不存在")
+
+    if library.share_code:
+        return {"share_code": library.share_code}
+
+    share_code = generate_share_code()
+    while True:
+        existing = await db.execute(
+            select(DBPersonalLibrary).where(DBPersonalLibrary.share_code == share_code)
+        )
+        if not existing.scalar_one_or_none():
+            break
+        share_code = generate_share_code()
+
+    library.share_code = share_code
+    await db.commit()
+    return {"share_code": share_code}
+
+
+@router.delete("/personal/libraries/{library_id}/share")
+async def revoke_library_share_code(
+    library_id: str,
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """撤销知识库分享码"""
+    result = await db.execute(
+        select(DBPersonalLibrary).where(
+            DBPersonalLibrary.id == library_id,
+            DBPersonalLibrary.user_id == user.id,
+        )
+    )
+    library = result.scalar_one_or_none()
+    if not library:
+        raise HTTPException(status_code=404, detail="知识库不存在")
+
+    library.share_code = None
+    await db.commit()
+    return {"message": "分享码已撤销"}
+
+
+@router.get("/personal/preview/{share_code}")
+async def preview_shared_library(
+    share_code: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """预览分享的知识库（无需登录）"""
+    result = await db.execute(
+        select(DBPersonalLibrary).where(DBPersonalLibrary.share_code == share_code)
+    )
+    library = result.scalar_one_or_none()
+    if not library:
+        raise HTTPException(status_code=404, detail="分享码无效或已过期")
+
+    doc_result = await db.execute(
+        select(DBPersonalLibraryDocument)
+        .where(DBPersonalLibraryDocument.library_id == library.id)
+        .order_by(DBPersonalLibraryDocument.created_at)
+    )
+    documents = doc_result.scalars().all()
+
+    return {
+        "name": library.name,
+        "description": library.description,
+        "document_count": len(documents),
+        "documents": [
+            {
+                "id": str(doc.id),
+                "filename": doc.filename,
+                "chunk_count": doc.chunk_count,
+            }
+            for doc in documents
+        ],
+    }
+
+
+@router.post("/personal/import/{share_code}")
+async def import_shared_library(
+    share_code: str,
+    name: Optional[str] = Form(default=None),
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """导入分享的知识库（复制到自己的知识库）"""
+    result = await db.execute(
+        select(DBPersonalLibrary).where(DBPersonalLibrary.share_code == share_code)
+    )
+    source_library = result.scalar_one_or_none()
+    if not source_library:
+        raise HTTPException(status_code=404, detail="分享码无效或已过期")
+
+    library_name = name.strip() if name else None
+    new_library = DBPersonalLibrary(
+        user_id=user.id,
+        name=library_name or f"{source_library.name}（导入）",
+        description=source_library.description,
+    )
+    db.add(new_library)
+    await db.flush()
+
+    doc_result = await db.execute(
+        select(DBPersonalLibraryDocument)
+        .where(DBPersonalLibraryDocument.library_id == source_library.id)
+        .order_by(DBPersonalLibraryDocument.created_at)
+    )
+    source_documents = doc_result.scalars().all()
+
+    for source_doc in source_documents:
+        new_doc = DBPersonalLibraryDocument(
+            library_id=new_library.id,
+            user_id=user.id,
+            filename=source_doc.filename,
+            description=source_doc.description,
+            file_path=source_doc.file_path,
+            chunk_count=source_doc.chunk_count,
+        )
+        db.add(new_doc)
+        await db.flush()
+
+        chunk_result = await db.execute(
+            select(DBPersonalLibraryChunk)
+            .where(DBPersonalLibraryChunk.doc_id == source_doc.id)
+            .order_by(DBPersonalLibraryChunk.chunk_index)
+        )
+        source_chunks = chunk_result.scalars().all()
+
+        for source_chunk in source_chunks:
+            new_chunk = DBPersonalLibraryChunk(
+                doc_id=new_doc.id,
+                chunk_index=source_chunk.chunk_index,
+                content=source_chunk.content,
+                embedding=source_chunk.embedding,
+                metadata_=source_chunk.metadata_,
+            )
+            db.add(new_chunk)
+
+    await db.commit()
+    return {
+        "message": "导入成功",
+        "library": {
+            "id": str(new_library.id),
+            "name": new_library.name,
+            "document_count": len(source_documents),
+        },
     }

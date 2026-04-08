@@ -123,6 +123,12 @@
               >
                 {{ creatingLibrary ? '创建中…' : '创建' }}
               </button>
+              <button
+                class="import-btn"
+                @click="importDialogVisible = true"
+              >
+                导入
+              </button>
             </div>
           </div>
 
@@ -155,6 +161,7 @@
                 </div>
                 <div class="library-actions">
                   <button class="action-btn" @click.stop="openUploadDialog(lib)">上传</button>
+                  <button class="action-btn" @click.stop="openShareDialog(lib)">分享</button>
                   <button class="action-btn danger" @click.stop="deleteLibrary(lib.id)">删除</button>
                 </div>
               </div>
@@ -342,6 +349,113 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- 分享对话框 -->
+    <el-dialog
+      v-model="shareDialogVisible"
+      title="分享知识库"
+      width="480px"
+      class="share-dialog"
+    >
+      <div class="share-dialog-content">
+        <div class="share-library-info">
+          <div class="share-library-icon">卷</div>
+          <div class="share-library-name">{{ shareTargetLibrary?.name }}</div>
+        </div>
+        
+        <div v-if="!currentShareCode" class="share-empty">
+          <div class="share-empty-icon">🔗</div>
+          <div class="share-empty-text">生成分享码后，其他人可以导入您的知识库副本</div>
+          <el-button type="primary" :loading="generatingShareCode" @click="generateShareCode">
+            生成分享码
+          </el-button>
+        </div>
+        
+        <div v-else class="share-code-section">
+          <div class="share-code-label">您的分享码</div>
+          <div class="share-code-card">
+            <div class="share-code-stamp">享</div>
+            <div class="share-code-main">
+              <div class="share-code-text">{{ currentShareCode }}</div>
+              <div class="share-code-hint">将此码分享给他人即可导入</div>
+            </div>
+          </div>
+          <div class="share-actions">
+            <el-button type="primary" @click="copyShareCode">
+              <span>📋</span> 复制分享码
+            </el-button>
+            <el-button type="danger" plain @click="revokeShareCode">
+              撤销分享
+            </el-button>
+          </div>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="shareDialogVisible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 导入对话框 -->
+    <el-dialog
+      v-model="importDialogVisible"
+      title="导入知识库"
+      width="520px"
+      @keydown.enter="handleImportDialogEnter"
+    >
+      <div class="import-dialog-content">
+        <div class="import-input-section">
+          <div class="import-input-label">输入分享码</div>
+          <div class="import-input-row">
+            <el-input
+              v-model="importShareCode"
+              placeholder="请输入8位分享码"
+              style="flex: 1;"
+              maxlength="8"
+            />
+            <el-button type="primary" :loading="previewLoading" @click="previewSharedLibrary">
+              预览
+            </el-button>
+          </div>
+        </div>
+        
+        <div v-if="importPreview" class="import-preview-section">
+          <div class="preview-card">
+            <div class="preview-header">
+              <div class="preview-icon">📚</div>
+              <div class="preview-info">
+                <div class="preview-name">{{ importPreview.name }}</div>
+                <div class="preview-meta">共 {{ importPreview.document_count }} 篇文档</div>
+              </div>
+            </div>
+            <div v-if="importPreview.documents?.length" class="preview-docs">
+              <div v-for="doc in importPreview.documents" :key="doc.id" class="preview-doc-item">
+                <span class="doc-icon">📄</span>
+                <span class="doc-name">{{ doc.filename }}</span>
+                <span class="doc-chunks">{{ doc.chunk_count }} 块</span>
+              </div>
+            </div>
+          </div>
+          <div class="import-name-section">
+            <div class="import-name-label">自定义名称（选填）</div>
+            <el-input
+              v-model="importLibraryName"
+              placeholder="留空则使用原名称 + （导入）"
+            />
+          </div>
+        </div>
+      </div>
+      <template #footer>
+        <el-button @click="importDialogVisible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="importLoading"
+          :disabled="!importPreview"
+          @click="importSharedLibrary"
+        >
+          确认导入
+        </el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -382,6 +496,18 @@ const searchIncludeSystem = ref(true)
 
 const stats = ref({})
 const loadingStats = ref(false)
+
+const shareDialogVisible = ref(false)
+const shareTargetLibrary = ref(null)
+const currentShareCode = ref('')
+const generatingShareCode = ref(false)
+
+const importDialogVisible = ref(false)
+const importShareCode = ref('')
+const importLibraryName = ref('')
+const importPreview = ref(null)
+const previewLoading = ref(false)
+const importLoading = ref(false)
 
 const toChineseNum = (n) => {
   const nums = ['零', '壹', '贰', '叁', '肆', '伍', '陆', '柒', '捌', '玖', '拾']
@@ -612,6 +738,90 @@ const fetchStats = async () => {
   }
 }
 
+const openShareDialog = (lib) => {
+  shareTargetLibrary.value = lib
+  currentShareCode.value = lib.share_code || ''
+  shareDialogVisible.value = true
+}
+
+const generateShareCode = async () => {
+  if (!shareTargetLibrary.value) return
+  generatingShareCode.value = true
+  try {
+    const res = await knowledgeApi.generateShareCode(shareTargetLibrary.value.id)
+    currentShareCode.value = res.data.share_code
+    shareTargetLibrary.value.share_code = currentShareCode.value
+    ElMessage.success('分享码已生成')
+  } catch (e) {
+    ElMessage.error(e.response?.data?.detail || '生成分享码失败')
+  } finally {
+    generatingShareCode.value = false
+  }
+}
+
+const revokeShareCode = async () => {
+  if (!shareTargetLibrary.value) return
+  try {
+    await knowledgeApi.revokeShareCode(shareTargetLibrary.value.id)
+    currentShareCode.value = ''
+    shareTargetLibrary.value.share_code = null
+    ElMessage.success('分享码已撤销')
+  } catch (e) {
+    ElMessage.error(e.response?.data?.detail || '撤销分享码失败')
+  }
+}
+
+const copyShareCode = async () => {
+  try {
+    await navigator.clipboard.writeText(currentShareCode.value)
+    ElMessage.success('分享码已复制到剪贴板')
+  } catch {
+    ElMessage.error('复制失败')
+  }
+}
+
+const previewSharedLibrary = async () => {
+  if (!importShareCode.value.trim()) return
+  previewLoading.value = true
+  try {
+    const res = await knowledgeApi.previewSharedLibrary(importShareCode.value.trim())
+    importPreview.value = res.data
+  } catch (e) {
+    ElMessage.error(e.response?.data?.detail || '预览失败')
+    importPreview.value = null
+  } finally {
+    previewLoading.value = false
+  }
+}
+
+const importSharedLibrary = async () => {
+  if (!importShareCode.value.trim()) return
+  importLoading.value = true
+  try {
+    const name = importLibraryName.value.trim() || null
+    const res = await knowledgeApi.importSharedLibrary(importShareCode.value.trim(), name)
+    ElMessage.success(res.data.message || '导入成功')
+    importDialogVisible.value = false
+    importPreview.value = null
+    importShareCode.value = ''
+    importLibraryName.value = ''
+    fetchLibraries()
+    fetchStats()
+  } catch (e) {
+    ElMessage.error(e.response?.data?.detail || '导入失败')
+  } finally {
+    importLoading.value = false
+  }
+}
+
+const handleImportDialogEnter = () => {
+  if (importPreview.value) {
+    importSharedLibrary()
+  } else {
+    previewSharedLibrary()
+  }
+}
+
 onMounted(() => {
   fetchStats()
   fetchSystemDocuments()
@@ -808,6 +1018,262 @@ onMounted(() => {
 
 .create-btn {
   letter-spacing: 1px;
+}
+
+.import-btn {
+  background: transparent;
+  border: 1px solid var(--cinnabar);
+  color: var(--cinnabar);
+  padding: 8px 24px;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: 13px;
+  cursor: pointer;
+  transition: var(--transition);
+  letter-spacing: 1px;
+}
+
+.import-btn:hover {
+  background: var(--cinnabar);
+  color: #fff;
+}
+
+/* ── Share Dialog ── */
+.share-dialog-content {
+  padding: 8px 0;
+}
+
+.share-library-info {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 24px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.share-library-icon {
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--cinnabar);
+  color: #fff;
+  font-size: 20px;
+  font-weight: 700;
+  border-radius: var(--radius-sm);
+  font-family: var(--font-serif);
+}
+
+.share-library-name {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ink-black);
+}
+
+.share-empty {
+  text-align: center;
+  padding: 32px 16px;
+}
+
+.share-empty-icon {
+  font-size: 48px;
+  margin-bottom: 16px;
+}
+
+.share-empty-text {
+  font-size: 14px;
+  color: var(--text-secondary);
+  margin-bottom: 20px;
+  line-height: 1.6;
+}
+
+.share-code-section {
+  text-align: center;
+}
+
+.share-code-label {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin-bottom: 12px;
+}
+
+.share-code-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 24px;
+  background: linear-gradient(135deg, var(--bg-card) 0%, var(--bg-overlay) 100%);
+  border: 2px solid var(--cinnabar);
+  border-radius: var(--radius-md);
+  margin-bottom: 20px;
+  position: relative;
+  overflow: hidden;
+}
+
+.share-code-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: linear-gradient(90deg, var(--cinnabar), var(--gold-accent), var(--cinnabar));
+}
+
+.share-code-stamp {
+  width: 56px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--cinnabar);
+  color: #fff;
+  font-size: 24px;
+  font-weight: 700;
+  border-radius: 50%;
+  font-family: var(--font-serif);
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(197, 61, 67, 0.3);
+}
+
+.share-code-main {
+  flex: 1;
+  text-align: left;
+}
+
+.share-code-text {
+  font-size: 32px;
+  font-weight: 700;
+  font-family: monospace;
+  letter-spacing: 6px;
+  color: var(--cinnabar);
+  margin-bottom: 4px;
+}
+
+.share-code-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.share-actions {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+}
+
+/* ── Import Dialog ── */
+.import-dialog-content {
+  padding: 8px 0;
+}
+
+.import-input-section {
+  margin-bottom: 20px;
+}
+
+.import-input-label {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
+}
+
+.import-input-row {
+  display: flex;
+  gap: 8px;
+}
+
+.import-preview-section {
+  margin-top: 16px;
+}
+
+.preview-card {
+  padding: 16px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  margin-bottom: 16px;
+}
+
+.preview-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.preview-icon {
+  font-size: 32px;
+}
+
+.preview-info {
+  flex: 1;
+}
+
+.preview-name {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink-black);
+  margin-bottom: 4px;
+}
+
+.preview-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.preview-docs {
+  max-height: 180px;
+  overflow-y: auto;
+}
+
+.preview-doc-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg-overlay);
+  border-radius: var(--radius-sm);
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+
+.preview-doc-item:last-child {
+  margin-bottom: 0;
+}
+
+.doc-icon {
+  font-size: 14px;
+}
+
+.doc-name {
+  flex: 1;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-chunks {
+  font-size: 11px;
+  color: var(--text-muted);
+  background: var(--indigo-glow);
+  color: var(--indigo);
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+
+.import-name-section {
+  margin-top: 16px;
+}
+
+.import-name-label {
+  font-size: 13px;
+  color: var(--text-secondary);
+  margin-bottom: 8px;
 }
 
 /* ── Library List ── */

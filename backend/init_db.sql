@@ -413,6 +413,9 @@ ALTER TABLE personal_libraries
 ADD COLUMN IF NOT EXISTS is_default BOOLEAN DEFAULT FALSE;
 
 ALTER TABLE personal_libraries
+ADD COLUMN IF NOT EXISTS share_code VARCHAR(20) UNIQUE;
+
+ALTER TABLE personal_libraries
 ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
 
 ALTER TABLE personal_libraries
@@ -507,6 +510,8 @@ CREATE INDEX IF NOT EXISTS idx_knowledge_docs_user ON knowledge_documents (user_
 CREATE INDEX IF NOT EXISTS idx_courseware_versions_session ON courseware_versions (session_id, created_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_personal_libraries_user_id ON personal_libraries (user_id);
+
+CREATE INDEX IF NOT EXISTS idx_personal_libraries_share_code ON personal_libraries (share_code) WHERE share_code IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_personal_library_documents_library_id ON personal_library_documents (library_id);
 

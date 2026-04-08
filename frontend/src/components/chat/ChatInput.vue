@@ -57,7 +57,9 @@
         maxlength="1000"
         show-word-limit
         placeholder="以笔述意，描绘你的教学思路、目标、课堂时长、学生学段…"
-        @keyup.enter.exact.prevent="handleSend"
+        @keydown.enter.exact="handleEnterKey"
+        @compositionstart="isComposing = true"
+        @compositionend="isComposing = false"
       />
       <div class="input-toolbar">
         <div class="left-tools">
@@ -114,6 +116,7 @@ const inputText = ref('')
 const uploadedFiles = ref([])
 const isVoiceRecognizing = ref(false)
 const voiceRecognition = ref(null)
+const isComposing = ref(false)
 
 const canSend = computed(() => {
   return (inputText.value.trim() || uploadedFiles.value.length > 0) && !props.sendLoading
@@ -219,6 +222,12 @@ const stopVoiceInput = () => {
   }
   isVoiceRecognizing.value = false
   ElMessage.info('语音识别已停止')
+}
+
+const handleEnterKey = (e) => {
+  if (isComposing.value) return
+  e.preventDefault()
+  handleSend()
 }
 
 const handleSend = () => {
