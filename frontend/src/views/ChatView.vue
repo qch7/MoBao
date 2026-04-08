@@ -53,11 +53,11 @@
     <!-- Live2D 数字人组件 -->
     <Live2DCharacter
       ref="live2dRef"
-      model-path="/public/models/Haru/Haru.model3.json"
+      model-path="/public/models/Doro/Doro.model3.json"
       position="bottom-right"
       tts-api-url="/api/tts"
       :width="200"
-      :height="400"
+      :height="200"
       :bottom="20"
       :left="20"
       :show-controls="false"
@@ -74,7 +74,7 @@
 import { onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { chatApi, fileApi, knowledgeApi } from '../api'
+import { chatApi, fileApi } from '../api'
 import { storage, STORAGE_KEYS } from '../utils/storage'
 import { getFileTypeLabel } from '../utils/format'
 import { Live2DCharacter } from '../components/Live2D'
@@ -96,11 +96,6 @@ const latestToolSummary = ref('')
 const latestToolSources = ref([])
 const messageListRef = ref(null)
 const live2dRef = ref(null)
-
-const knowledgeSource = ref('system')
-const selectedLibraryId = ref(null)
-const personalLibraries = ref([])
-const loadingLibraries = ref(false)
 
 const loading = ref({
   sessions: false,
@@ -161,18 +156,6 @@ const updateAgentState = (data = {}) => {
 
 const scrollToBottom = () => {
   messageListRef.value?.scrollToBottom()
-}
-
-const fetchPersonalLibraries = async () => {
-  loadingLibraries.value = true
-  try {
-    const res = await knowledgeApi.getLibraries()
-    personalLibraries.value = res.data?.libraries || []
-  } catch {
-    personalLibraries.value = []
-  } finally {
-    loadingLibraries.value = false
-  }
 }
 
 // ── Data Fetching ──
@@ -344,7 +327,7 @@ const handleUploadSessionCreated = (sessionId) => {
 
 // ── Send Message ──
 
-const handleSend = async ({ content, files, fileIds }) => {
+const handleSend = async ({ content, files, fileIds, knowledgeSource: ks, libraryId: lid }) => {
   const userMsg = {
     role: 'user',
     content,
@@ -362,8 +345,8 @@ const handleSend = async ({ content, files, fileIds }) => {
       session_id: currentSessionId.value,
       message: content,
       file_ids: fileIds,
-      knowledge_source: knowledgeSource.value,
-      library_id: selectedLibraryId.value,
+      knowledge_source: ks || 'system',
+      library_id: lid || null,
     }
 
     const token = storage.get(STORAGE_KEYS.TOKEN)
@@ -585,7 +568,6 @@ const narrateLatestAssistantReply = async (msg) => {
 
 onMounted(() => {
   fetchSessions()
-  fetchPersonalLibraries().catch(() => {})
   const sessionId = route.params.sessionId
   if (sessionId) {
     currentSessionId.value = sessionId
