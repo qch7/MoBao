@@ -66,7 +66,13 @@
         </div>
         <div v-if="generateGame" class="game-type-select">
           <span class="small-label">游戏类型</span>
-          <el-select v-model="gameType" size="small" style="width: 100%">
+          <el-select
+            v-model="gameType"
+            size="small"
+            class="ink-select"
+            popper-class="ink-select-dropdown"
+            style="width: 100%"
+          >
             <el-option label="选择题" value="quiz" />
             <el-option label="连线配对" value="matching" />
             <el-option label="排序游戏" value="sorting" />

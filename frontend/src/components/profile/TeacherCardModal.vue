@@ -14,14 +14,14 @@
         <div class="form-group">
           <label>年级</label>
           <el-select v-model="form.grade" placeholder="请选择年级" clearable
-            popper-class="profile-select-dropdown" class="profile-select">
+            popper-class="ink-select-dropdown" class="ink-select">
             <el-option v-for="g in gradeOptions" :key="g" :label="g" :value="g" />
           </el-select>
         </div>
         <div class="form-group">
           <label>学科 / 专业</label>
           <el-select v-model="form._subjectSelect" placeholder="请选择" clearable
-            popper-class="profile-select-dropdown" class="profile-select"
+            popper-class="ink-select-dropdown" class="ink-select"
             @change="onSubjectChange">
             <el-option v-for="s in subjectOptions" :key="s" :label="s" :value="s" />
           </el-select>
@@ -31,7 +31,7 @@
         <div class="form-group">
           <label>性别</label>
           <el-select v-model="form.gender" placeholder="请选择" clearable
-            popper-class="profile-select-dropdown" class="profile-select">
+            popper-class="ink-select-dropdown" class="ink-select">
             <el-option label="男" value="男" />
             <el-option label="女" value="女" />
           </el-select>
@@ -331,53 +331,6 @@ function handleSubmit() {
   border-color: var(--border-strong);
 }
 
-/* ElSelect 触发器样式（与 form-input 统一） */
-.profile-select {
-  width: 100%;
-}
-.profile-select :deep(.el-select__wrapper) {
-  padding: 10px 14px;
-  min-height: 42px;
-  border-radius: var(--radius-sm, 6px);
-  border: 1px solid var(--border-color);
-  background: var(--bg-input, #FFFCF5);
-  box-shadow: none;
-  font-family: var(--font-body);
-  font-size: 14px;
-  letter-spacing: 1px;
-  transition: border-color 0.25s ease, box-shadow 0.25s ease;
-  cursor: pointer;
-}
-.profile-select :deep(.el-select__wrapper:hover) {
-  border-color: var(--border-strong);
-}
-.profile-select :deep(.el-select__wrapper.is-focused) {
-  border-color: var(--cinnabar);
-  box-shadow: 0 0 0 3px var(--cinnabar-glow);
-}
-.profile-select :deep(.el-select__selected-item) {
-  color: var(--text-primary);
-  font-size: 14px;
-}
-.profile-select :deep(.el-select__placeholder) {
-  color: var(--text-muted);
-  font-size: 14px;
-}
-.profile-select :deep(.el-select__caret) {
-  color: var(--text-muted);
-  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), color 0.25s ease;
-  font-size: 14px;
-}
-.profile-select :deep(.el-select__wrapper.is-focused .el-select__caret) {
-  color: var(--cinnabar);
-}
-.profile-select :deep(.el-select__caret.el-icon .el-select__icon) {
-  font-size: 13px;
-}
-.profile-select :deep(.el-select__suffix) {
-  gap: 4px;
-}
-
 /* ===== 教学风格选择器 ===== */
 .style-selector {
   display: flex;
@@ -499,132 +452,5 @@ function handleSubmit() {
 @media (max-width: 700px) {
   .form-grid { grid-template-columns: 1fr; }
   .form-group.full-width { grid-column: span 1; }
-}
-</style>
-
-<style>
-/* ElSelect 下拉选项样式（popper 渲染在 body，需全局） */
-.profile-select-dropdown.el-select-dropdown {
-  --el-bg-color-overlay: #FFFCF5;
-  border: 1px solid rgba(44, 44, 44, 0.10);
-  border-radius: 10px;
-  box-shadow:
-    0 4px 6px -1px rgba(44, 44, 44, 0.06),
-    0 10px 24px -4px rgba(44, 44, 44, 0.10);
-  padding: 6px 4px;
-  animation: selectDropIn 0.2s cubic-bezier(0.34, 1.56, 0.64, 1) both;
-  overflow: hidden;
-}
-
-@keyframes selectDropIn {
-  from {
-    opacity: 0;
-    transform: translateY(-6px) scaleY(0.96);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scaleY(1);
-  }
-}
-
-/* 下拉面板滚动条 */
-.profile-select-dropdown .el-select-dropdown__wrap {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(44, 44, 44, 0.15) transparent;
-}
-.profile-select-dropdown .el-select-dropdown__wrap::-webkit-scrollbar {
-  width: 5px;
-}
-.profile-select-dropdown .el-select-dropdown__wrap::-webkit-scrollbar-track {
-  background: transparent;
-}
-.profile-select-dropdown .el-select-dropdown__wrap::-webkit-scrollbar-thumb {
-  background: rgba(44, 44, 44, 0.15);
-  border-radius: 10px;
-}
-.profile-select-dropdown .el-select-dropdown__wrap::-webkit-scrollbar-thumb:hover {
-  background: rgba(44, 44, 44, 0.25);
-}
-
-/* 选项基础样式 */
-.profile-select-dropdown .el-select-dropdown__item {
-  position: relative;
-  padding: 10px 16px 10px 16px;
-  font-size: 14px;
-  font-family: var(--font-body);
-  letter-spacing: 1px;
-  color: var(--text-primary);
-  transition:
-    background 0.2s ease,
-    color 0.2s ease,
-    padding-left 0.2s ease;
-  min-height: 40px;
-  line-height: 1.5;
-  display: flex;
-  align-items: center;
-  border-radius: 6px;
-  margin: 2px 0;
-}
-
-/* 悬停态 */
-.profile-select-dropdown .el-select-dropdown__item:hover {
-  background: rgba(197, 61, 67, 0.08);
-  color: var(--cinnabar);
-  padding-left: 20px;
-}
-.profile-select-dropdown .el-select-dropdown__item:hover::before {
-  content: '';
-  position: absolute;
-  left: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 3px;
-  height: 18px;
-  border-radius: 2px;
-  background: var(--cinnabar);
-  opacity: 0.6;
-}
-
-/* 选中态 */
-.profile-select-dropdown .el-select-dropdown__item.is-selected,
-.profile-select-dropdown .el-select-dropdown__item.selected {
-  background: rgba(197, 61, 67, 0.10);
-  color: var(--cinnabar);
-  font-weight: 600;
-  padding-left: 20px;
-}
-.profile-select-dropdown .el-select-dropdown__item.is-selected::before,
-.profile-select-dropdown .el-select-dropdown__item.selected::before {
-  content: '';
-  position: absolute;
-  left: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 3px;
-  height: 18px;
-  border-radius: 2px;
-  background: var(--cinnabar);
-}
-
-/* 选中态勾选标 */
-.profile-select-dropdown .el-select-dropdown__item.is-selected::after,
-.profile-select-dropdown .el-select-dropdown__item.selected::after {
-  content: '✓';
-  position: absolute;
-  right: 14px;
-  top: 50%;
-  transform: translateY(-50%);
-  font-size: 12px;
-  color: var(--cinnabar);
-  font-weight: 700;
-}
-
-/* 空态提示 */
-.profile-select-dropdown .el-select-dropdown__empty {
-  padding: 20px 16px;
-  color: var(--text-muted);
-  font-size: 13px;
-  text-align: center;
-  letter-spacing: 1px;
 }
 </style>

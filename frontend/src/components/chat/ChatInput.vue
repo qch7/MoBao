@@ -85,6 +85,8 @@
             <el-select
               v-model="knowledgeSource"
               size="small"
+              class="ink-select"
+              popper-class="ink-select-dropdown"
               placeholder="知识库"
               style="width: 100px;"
             >
@@ -97,6 +99,8 @@
               v-if="knowledgeSource === 'personal' || knowledgeSource === 'all'"
               v-model="selectedLibraryId"
               size="small"
+              class="ink-select"
+              popper-class="ink-select-dropdown"
               placeholder="选择知识库"
               style="width: 140px; margin-left: 4px;"
               clearable

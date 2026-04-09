@@ -1,0 +1,193 @@
+/* ===== 墨韵书卷 · el-select 统一主题 ===== */
+
+/*
+ * 用法：
+ *   <el-select class="ink-select" popper-class="ink-select-dropdown" ...>
+ *
+ * 触发器（ink-select）为 scoped 安全写法，需在组件 <style scoped> 中 import 本文件；
+ * 下拉面板（ink-select-dropdown）渲染在 body，需在组件中额外写一个
+ * 非 scoped 的 <style> 引入本文件，或直接在 main.css 中 @import。
+ *
+ * 本文件同时包含 scoped 和 global 两部分，放在全局 import 最简单。
+ */
+
+/* ━━━━━ 触发器（el-select wrapper） ━━━━━ */
+
+.ink-select .el-select__wrapper {
+  padding: 6px 12px;
+  min-height: 34px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1.5px solid var(--border-color, rgba(44,44,44,0.1));
+  background: var(--bg-input, #FFFCF5);
+  box-shadow: none;
+  font-family: inherit;
+  font-size: 13px;
+  letter-spacing: 0.3px;
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+  cursor: pointer;
+}
+
+.ink-select .el-select__wrapper:hover {
+  border-color: var(--border-strong, rgba(44,44,44,0.2));
+}
+
+.ink-select .el-select__wrapper.is-focused {
+  border-color: var(--cinnabar, #C53D43);
+  box-shadow: 0 0 0 3px var(--cinnabar-glow, rgba(197,61,67,0.15));
+}
+
+.ink-select .el-select__selected-item {
+  color: var(--text-primary, #2C2C2C);
+  font-size: 13px;
+}
+
+.ink-select .el-select__placeholder {
+  color: var(--text-muted, #9C9488);
+  font-size: 13px;
+}
+
+.ink-select .el-select__caret {
+  color: var(--text-muted, #9C9488);
+  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), color 0.25s ease;
+  font-size: 13px;
+}
+
+.ink-select .el-select__wrapper.is-focused .el-select__caret {
+  color: var(--cinnabar, #C53D43);
+}
+
+.ink-select .el-select__suffix {
+  gap: 4px;
+}
+
+/* ━━━━━ 下拉面板（popper 渲染在 body） ━━━━━ */
+
+.ink-select-dropdown.el-select-dropdown {
+  --el-bg-color-overlay: #FFFCF5;
+  border: 1px solid rgba(44, 44, 44, 0.10);
+  border-radius: 10px;
+  box-shadow:
+    0 4px 6px -1px rgba(44, 44, 44, 0.06),
+    0 10px 24px -4px rgba(44, 44, 44, 0.10);
+  padding: 6px 4px;
+  animation: inkSelectDropIn 0.2s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  overflow: hidden;
+}
+
+@keyframes inkSelectDropIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scaleY(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scaleY(1);
+  }
+}
+
+/* 滚动条 */
+.ink-select-dropdown .el-select-dropdown__wrap {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(44, 44, 44, 0.15) transparent;
+}
+
+.ink-select-dropdown .el-select-dropdown__wrap::-webkit-scrollbar {
+  width: 5px;
+}
+
+.ink-select-dropdown .el-select-dropdown__wrap::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.ink-select-dropdown .el-select-dropdown__wrap::-webkit-scrollbar-thumb {
+  background: rgba(44, 44, 44, 0.15);
+  border-radius: 10px;
+}
+
+.ink-select-dropdown .el-select-dropdown__wrap::-webkit-scrollbar-thumb:hover {
+  background: rgba(44, 44, 44, 0.25);
+}
+
+/* 选项基础 */
+.ink-select-dropdown .el-select-dropdown__item {
+  position: relative;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-family: inherit;
+  letter-spacing: 0.5px;
+  color: var(--text-primary, #2C2C2C);
+  transition:
+    background 0.2s ease,
+    color 0.2s ease,
+    padding-left 0.2s ease;
+  min-height: 36px;
+  line-height: 1.5;
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+  margin: 2px 0;
+}
+
+/* 悬停态 */
+.ink-select-dropdown .el-select-dropdown__item:hover {
+  background: rgba(197, 61, 67, 0.08);
+  color: var(--cinnabar, #C53D43);
+  padding-left: 18px;
+}
+
+.ink-select-dropdown .el-select-dropdown__item:hover::before {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--cinnabar, #C53D43);
+  opacity: 0.6;
+}
+
+/* 选中态 */
+.ink-select-dropdown .el-select-dropdown__item.is-selected,
+.ink-select-dropdown .el-select-dropdown__item.selected {
+  background: rgba(197, 61, 67, 0.10);
+  color: var(--cinnabar, #C53D43);
+  font-weight: 600;
+  padding-left: 18px;
+}
+
+.ink-select-dropdown .el-select-dropdown__item.is-selected::before,
+.ink-select-dropdown .el-select-dropdown__item.selected::before {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--cinnabar, #C53D43);
+}
+
+/* 选中勾选标 */
+.ink-select-dropdown .el-select-dropdown__item.is-selected::after,
+.ink-select-dropdown .el-select-dropdown__item.selected::after {
+  content: '\2713';
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 11px;
+  color: var(--cinnabar, #C53D43);
+  font-weight: 700;
+}
+
+/* 空态 */
+.ink-select-dropdown .el-select-dropdown__empty {
+  padding: 16px 14px;
+  color: var(--text-muted, #9C9488);
+  font-size: 12px;
+  text-align: center;
+  letter-spacing: 0.5px;
+}

@@ -16,6 +16,8 @@
             <el-select
               v-model="selectedVersionId"
               size="small"
+              class="ink-select version-select"
+              popper-class="ink-select-dropdown"
               style="width: 260px"
               @change="$emit('version-change', selectedVersionId)"
               placeholder="选择版本快照"
@@ -275,6 +277,13 @@ const onWordError = (e) => { emit('word-error', e) }
   border-color: var(--cinnabar, #C53D43);
   color: var(--cinnabar, #C53D43);
   background: rgba(197,61,67,0.04);
+}
+
+/* ── Version Select 文本溢出处理 ── */
+.version-select :deep(.el-select__selected-item) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ── Tabs ── */
