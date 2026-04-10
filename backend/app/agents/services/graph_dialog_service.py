@@ -363,8 +363,6 @@ async def process_graph_chat(
         "teacher_intent": session.teaching_intent or {},
         "rag_context": effective_rag_context,
         "blueprint": session.blueprint or {},
-        "required_outputs": ["ppt", "doc"],
-        "generated_files": {},
         "llm_configs": llm_configs,
         "next_route": None,
         "error_occurred": False,
@@ -395,15 +393,6 @@ async def process_graph_chat(
             latest_reply = last_msg.content
         elif isinstance(last_msg, dict):
             latest_reply = last_msg.get("content", "")
-
-    generated_files = final_state.get("generated_files", {})
-    if not latest_reply and generated_files:
-        generated_labels = []
-        if "ppt" in generated_files:
-            generated_labels.append("PPT")
-        if "doc" in generated_files:
-            generated_labels.append("教案")
-        latest_reply = f"我已经完成{'和'.join(generated_labels)}生成，您可以继续下载或提出修改意见。"
 
     # 提取思考过程（Supervisor reasoning）
     reasoning_parts = []
@@ -504,14 +493,10 @@ async def process_graph_chat(
     tool_summary = final_state.get("tool_summary", "")
     tool_sources = final_state.get("tool_sources", [])
 
-    if final_state.get("blueprint") and not generated_files:
+    if final_state.get("blueprint"):
         suggested_actions.append("confirm_blueprint")
-    elif intent_model and intent_model.is_complete:
+    if intent_model and intent_model.is_complete:
         suggested_actions.append("generate_courseware")
-    if "ppt" in generated_files:
-        suggested_actions.append("download_ppt")
-    if "doc" in generated_files:
-        suggested_actions.append("download_doc")
 
     return ChatResponse(
         session_id=str(session.id),
@@ -524,7 +509,6 @@ async def process_graph_chat(
         plan_steps=plan_steps,
         missing_fields=missing_fields,
         user_confirmation_required=user_confirmation_required,
-        generated_files=generated_files,
         tool_summary=tool_summary,
         tool_sources=tool_sources,
         active_memories=(memory_context or {}).get("active_memories", []),
@@ -675,8 +659,6 @@ async def process_graph_chat_stream(
         "teacher_intent": session.teaching_intent or {},
         "rag_context": effective_rag_context,
         "blueprint": session.blueprint or {},
-        "required_outputs": ["ppt", "doc"],
-        "generated_files": {},
         "llm_configs": llm_configs,
         "next_route": None,
         "error_occurred": False,
@@ -766,15 +748,6 @@ async def process_graph_chat_stream(
         elif isinstance(last_msg, dict):
             latest_reply = last_msg.get("content", "")
 
-    generated_files = final_state.get("generated_files", {})
-    if not latest_reply and generated_files:
-        generated_labels = []
-        if "ppt" in generated_files:
-            generated_labels.append("PPT")
-        if "doc" in generated_files:
-            generated_labels.append("教案")
-        latest_reply = f"我已经完成{'和'.join(generated_labels)}生成，您可以继续下载或提出修改意见。"
-
     final_reasoning_str = "\n".join(r for r in final_reasonings_by_run.values() if r)
 
     if latest_reply:
@@ -858,14 +831,10 @@ async def process_graph_chat_stream(
 
     intent_model = TeachingIntent(**new_intent_dict) if new_intent_dict else None
     suggested_actions = []
-    if final_state.get("blueprint") and not generated_files:
+    if final_state.get("blueprint"):
         suggested_actions.append("confirm_blueprint")
-    elif intent_model and intent_model.is_complete:
+    if intent_model and intent_model.is_complete:
         suggested_actions.append("generate_courseware")
-    if "ppt" in generated_files:
-        suggested_actions.append("download_ppt")
-    if "doc" in generated_files:
-        suggested_actions.append("download_doc")
 
     final_response = ChatResponse(
         session_id=str(session.id),
@@ -878,7 +847,6 @@ async def process_graph_chat_stream(
         plan_steps=final_state.get("plan_steps", []),
         missing_fields=final_state.get("missing_fields", []),
         user_confirmation_required=bool(final_state.get("user_confirmation_required", False)),
-        generated_files=generated_files,
         tool_summary=final_state.get("tool_summary", ""),
         tool_sources=final_state.get("tool_sources", []),
         active_memories=(memory_context or {}).get("active_memories", []),

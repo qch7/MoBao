@@ -21,6 +21,8 @@ from app.agents.services.word_generator import word_generator_service
 from app.agents.services.game_generator import game_generator_service
 from app.agents.services.rag_service import rag_service
 from app.agents.services.editor_ppt_generator import editor_ppt_generator_service
+from app.agents.services.memory_service import get_memory_context
+from app.agents.memory.memory_formatter import format_memory_context
 from app.services.auth_service import get_current_user
 from app.database import get_db
 from app.config import settings
@@ -181,6 +183,19 @@ async def _collect_context(
     # 2. RAG检索增强
     query = f"{intent.subject} {intent.topic} " + " ".join(intent.knowledge_points)
     rag_context = await rag_service.get_augmented_context(db, query)
+
+    # 3. 记忆上下文（历史摘要 / 绑定身份卡 / 主动记忆 / 长期画像 / 近期对话）
+    try:
+        memory_context = await get_memory_context(
+            session_id=str(session.id),
+            include_summary=True,
+            user_id=str(session.user_id),
+        )
+        memory_str = format_memory_context(memory_context)
+        if memory_str:
+            rag_context = "\n\n".join(p for p in (rag_context, memory_str) if p)
+    except Exception as mem_err:
+        logger.warning("加载记忆上下文失败，跳过记忆注入: %s", mem_err)
 
     return reference_summary, rag_context
 

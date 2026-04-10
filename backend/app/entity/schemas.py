@@ -188,7 +188,6 @@ class ChatResponse(BaseModel):
     plan_steps: List[str] = Field(default_factory=list)
     missing_fields: List[str] = Field(default_factory=list)
     user_confirmation_required: bool = False
-    generated_files: Dict[str, str] = Field(default_factory=dict)
     tool_summary: str = ""
     tool_sources: List[str] = Field(default_factory=list)
     active_memories: List[ActiveMemoryItem] = Field(default_factory=list)

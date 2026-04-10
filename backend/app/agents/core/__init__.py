@@ -4,12 +4,11 @@
 
 from app.agents.core.llm_factory import create_agent_llm
 from app.agents.core.prompt_loader import load_prompt_section
-from app.agents.core.state import Blueprint, SystemState, merge_dicts
+from app.agents.core.state import Blueprint, SystemState
 
 __all__ = [
     "create_agent_llm",
     "load_prompt_section",
     "SystemState",
     "Blueprint",
-    "merge_dicts",
 ]

@@ -4,11 +4,6 @@ from langchain_core.messages import BaseMessage
 from langgraph.graph.message import add_messages
 
 
-def merge_dicts(existing: Dict[str, str], update: Dict[str, str]) -> Dict[str, str]:
-    merged = {**(existing or {}), **(update or {})}
-    return merged
-
-
 class Blueprint(TypedDict, total=False):
     title: str
     structure: List[Dict[str, Any]]
@@ -22,8 +17,6 @@ class SystemState(TypedDict):
     teacher_intent: dict
     rag_context: str
     blueprint: Blueprint
-    required_outputs: List[str]
-    generated_files: Annotated[Dict[str, str], merge_dicts]
     llm_configs: Optional[Dict[str, Dict[str, Any]]]
     next_route: Optional[str]
     error_occurred: bool

@@ -3,6 +3,7 @@ import json
 import re
 from typing import Literal
 
+from langchain_core.messages import AIMessage
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 
@@ -188,6 +189,7 @@ async def supervisor_node(state: SystemState) -> dict:
     next_best_action = {
         "interviewer": "继续澄清需求或回答资料相关问题。",
         "architect": "整理教学蓝图与内容结构。",
+        "generate": "请点击右侧面板的【前往生成】按钮进入生成页。",
         "finish": "等待老师下一步指令。",
     }.get(route, "")
 
@@ -200,7 +202,7 @@ async def supervisor_node(state: SystemState) -> dict:
 
     logger.info("最终路由：%s | 原因：%s", route, result["reasoning"])
 
-    return {
+    update: dict = {
         "next_route": route,
         "current_stage": stage,
         "route_reason": result["reasoning"],
@@ -208,3 +210,17 @@ async def supervisor_node(state: SystemState) -> dict:
         "next_best_action": next_best_action,
         "user_confirmation_required": route == "generate",
     }
+
+    if route == "generate":
+        update["messages"] = [
+            AIMessage(
+                content=(
+                    "蓝图已确认，可以开始生成课件。\n"
+                    "请点击右侧面板中的【前往生成】按钮进入生成页，"
+                    "在那里可以选择需要生成的产物（PPT / 教案 / 互动游戏）与高级参数，"
+                    "生成结果会进入课件列表并支持后续预览、下载与修改。"
+                )
+            )
+        ]
+
+    return update
