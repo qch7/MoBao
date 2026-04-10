@@ -3,8 +3,8 @@
     <section class="chat-layout">
 
       <!-- 对话 · 信笺 -->
-      <section class="chat-main">
-        <div class="chat-panel glass-card">
+      <section class="chat-main" ref="chatMainRef">
+        <div class="chat-panel glass-card" :style="{ width: chatPanelWidth + '%' }">
           <div class="section-header">
             <div class="title-wrap serif">
               <span class="header-seal">笔</span>
@@ -36,6 +36,14 @@
           />
         </div>
 
+        <!-- 拖拽分割线 -->
+        <div
+          class="resize-handle"
+          @mousedown="onResizeStart"
+        >
+          <div class="resize-line"></div>
+        </div>
+
         <!-- 右侧：教学意图 -->
         <ChatIntentPanel
           :intent-summary="intentSummary"
@@ -46,6 +54,7 @@
           :loading-intent="loading.intent"
           :current-session-id="currentSessionId"
           @generate="handleGenerateCourseware"
+          style="flex: 1; min-width: 0;"
         />
       </section>
     </section>
@@ -71,7 +80,7 @@
 </template>
 
 <script setup>
-import { onMounted, ref, watch } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { chatApi, fileApi } from '../api'
@@ -103,6 +112,44 @@ const loading = ref({
   send: false,
   reply: false,
   intent: false,
+})
+
+// ── 拖拽调整面板比例 ──
+const chatMainRef = ref(null)
+const chatPanelWidth = ref(64) // 默认左侧占 64%
+const PANEL_MIN = 45
+const PANEL_MAX = 80
+let resizing = false
+
+const onResizeStart = (e) => {
+  e.preventDefault()
+  resizing = true
+  document.body.style.cursor = 'col-resize'
+  document.body.style.userSelect = 'none'
+  document.addEventListener('mousemove', onResizeMove)
+  document.addEventListener('mouseup', onResizeEnd)
+}
+
+const onResizeMove = (e) => {
+  if (!resizing || !chatMainRef.value) return
+  const rect = chatMainRef.value.getBoundingClientRect()
+  const offset = e.clientX - rect.left
+  let pct = (offset / rect.width) * 100
+  pct = Math.max(PANEL_MIN, Math.min(PANEL_MAX, pct))
+  chatPanelWidth.value = pct
+}
+
+const onResizeEnd = () => {
+  resizing = false
+  document.body.style.cursor = ''
+  document.body.style.userSelect = ''
+  document.removeEventListener('mousemove', onResizeMove)
+  document.removeEventListener('mouseup', onResizeEnd)
+}
+
+onUnmounted(() => {
+  document.removeEventListener('mousemove', onResizeMove)
+  document.removeEventListener('mouseup', onResizeEnd)
 })
 
 // ── Helpers ──
@@ -597,19 +644,18 @@ watch(
 <style scoped>
 .chat-page {
   min-height: 100vh;
-  padding: 24px 28px;
+  padding: 10px 12px;
 }
 
 .chat-layout {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 20px;
+  gap: 10px;
 }
 
 .chat-main {
-  display: grid;
-  grid-template-columns: 1.6fr 0.9fr;
-  gap: 20px;
+  display: flex;
+  gap: 0;
 }
 
 /* ── Header ── */
@@ -617,7 +663,7 @@ watch(
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 14px;
+  margin-bottom: 6px;
 }
 
 .title-wrap {
@@ -649,7 +695,10 @@ watch(
 .chat-panel {
   display: flex;
   flex-direction: column;
-  height: calc(100vh - 80px);
+  height: calc(100vh - 40px);
+  padding: 14px 16px;
+  flex-shrink: 0;
+  min-width: 0;
 }
 
 .header-meta {
@@ -674,10 +723,46 @@ watch(
   font-weight: 700;
 }
 
+/* ── Resize Handle ── */
+.resize-handle {
+  width: 12px;
+  cursor: col-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 2;
+}
+
+.resize-handle:hover .resize-line,
+.resize-handle:active .resize-line {
+  background: var(--cinnabar);
+  opacity: 0.6;
+}
+
+.resize-line {
+  width: 3px;
+  height: 40px;
+  border-radius: 2px;
+  background: var(--border-color);
+  opacity: 0.5;
+  transition: background 0.2s, opacity 0.2s, height 0.2s;
+}
+
+.resize-handle:hover .resize-line {
+  height: 60px;
+}
+
 @media (max-width: 1200px) {
   .chat-main {
-    grid-template-columns: 1fr;
-    grid-template-rows: 1fr auto;
+    flex-direction: column;
+  }
+  .chat-panel {
+    width: 100% !important;
+  }
+  .resize-handle {
+    display: none;
   }
 }
 </style>

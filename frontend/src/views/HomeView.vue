@@ -50,10 +50,11 @@
             </h1>
 
             <p class="hero-subtitle" :class="{ visible: heroVisible }">
-              以教师教学思路为核心的课件共创系统
+              <span class="typewriter-text">{{ subtitleText }}</span>
+              <span v-if="subtitleTyping || taglineTyping" class="typewriter-cursor">|</span>
             </p>
             <p class="hero-tagline" :class="{ visible: heroVisible }">
-              从构思到课件，翰墨之间，AI全程助力
+              <span class="typewriter-text">{{ taglineText }}</span>
             </p>
 
             <div class="hero-actions" :class="{ visible: heroVisible }">
@@ -217,15 +218,93 @@ const steps = [
 ]
 
 const stats = [
+  { icon: '创', value: '∞', suffix: '', label: '创意可能' },
   { icon: '能', value: '6', suffix: '项', label: '核心能力' },
   { icon: '式', value: '3', suffix: '种', label: '输出格式' },
-  { icon: '创', value: '∞', suffix: '', label: '创意可能' },
   { icon: '键', value: '1', suffix: '键', label: '一键生成' },
 ]
 
 const toChineseNum = (n) => {
   const nums = ['零', '壹', '贰', '叁', '肆', '伍']
   return nums[n] || n
+}
+
+// 打字机轮播
+const subtitleLines = [
+  '以教师教学思路为核心的课件共创系统',
+  '语音、文字、文件，多模态理解教学需求',
+  '一键生成PPT、教案与互动游戏',
+  'RAG知识库加持，让课件内容精准专业',
+]
+const taglineLines = [
+  '从构思到课件，翰墨之间，AI全程助力',
+  '说出你的想法，剩下的交给AI',
+  '三种格式同步输出，备课效率倍增',
+  '上传资料即刻检索，教学有据可依',
+]
+
+const subtitleText = ref('')
+const taglineText = ref('')
+const subtitleTyping = ref(false)
+const taglineTyping = ref(false)
+
+let typewriterTimer = null
+
+function typeText(fullText, textRef, typingRef, speed = 80) {
+  return new Promise((resolve) => {
+    typingRef.value = true
+    let i = 0
+    const timer = setInterval(() => {
+      if (i < fullText.length) {
+        textRef.value = fullText.slice(0, i + 1)
+        i++
+      } else {
+        clearInterval(timer)
+        typingRef.value = false
+        resolve()
+      }
+    }, speed)
+  })
+}
+
+function eraseText(textRef, typingRef, speed = 30) {
+  return new Promise((resolve) => {
+    typingRef.value = true
+    const timer = setInterval(() => {
+      if (textRef.value.length > 0) {
+        textRef.value = textRef.value.slice(0, -1)
+      } else {
+        clearInterval(timer)
+        resolve()
+      }
+    }, speed)
+  })
+}
+
+async function startTypewriterLoop() {
+  let idx = 0
+  // 首轮：直接打字
+  await typeText(subtitleLines[0], subtitleText, subtitleTyping, 70)
+  await new Promise(r => setTimeout(r, 300))
+  await typeText(taglineLines[0], taglineText, taglineTyping, 60)
+
+  // 轮播
+  while (true) {
+    await new Promise(r => { typewriterTimer = setTimeout(r, 4000) })
+    idx = (idx + 1) % subtitleLines.length
+
+    // 同时擦除
+    await Promise.all([
+      eraseText(subtitleText, subtitleTyping, 30),
+      eraseText(taglineText, taglineTyping, 25),
+    ])
+    await new Promise(r => setTimeout(r, 400))
+
+    // 打出新内容
+    await typeText(subtitleLines[idx], subtitleText, subtitleTyping, 70)
+    await new Promise(r => setTimeout(r, 300))
+    await typeText(taglineLines[idx], taglineText, taglineTyping, 60)
+  }
 }
 
 // 可见性
@@ -283,7 +362,12 @@ function onMouse(e) {
 }
 
 onMounted(() => {
-  setTimeout(() => { heroVisible.value = true }, 150)
+  setTimeout(async () => {
+    heroVisible.value = true
+    // 等标题逐字动画完成后开始打字机轮播
+    await new Promise(r => setTimeout(r, 1800))
+    startTypewriterLoop()
+  }, 150)
 
   observer = new IntersectionObserver(
     (entries) => {
@@ -307,6 +391,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   if (observer) observer.disconnect()
+  if (typewriterTimer) clearTimeout(typewriterTimer)
 })
 </script>
 
@@ -592,9 +677,10 @@ onUnmounted(() => {
   color: var(--text-secondary);
   margin-bottom: 8px;
   line-height: 1.8;
+  min-height: 1.8em;
   opacity: 0;
   transform: translateY(15px);
-  transition: opacity 0.7s ease 1.4s, transform 0.7s cubic-bezier(0.22, 1, 0.36, 1) 1.4s;
+  transition: opacity 0.5s ease 1.4s, transform 0.5s cubic-bezier(0.22, 1, 0.36, 1) 1.4s;
 }
 
 .hero-subtitle.visible {
@@ -607,14 +693,29 @@ onUnmounted(() => {
   color: var(--ink-light);
   letter-spacing: 3px;
   margin-bottom: 40px;
+  min-height: 1.6em;
   opacity: 0;
   transform: translateY(10px);
-  transition: opacity 0.7s ease 1.6s, transform 0.7s ease 1.6s;
+  transition: opacity 0.5s ease 1.6s, transform 0.5s ease 1.6s;
 }
 
 .hero-tagline.visible {
   opacity: 1;
   transform: translateY(0);
+}
+
+/* 打字机光标 */
+.typewriter-cursor {
+  display: inline-block;
+  color: var(--cinnabar, #d9480f);
+  font-weight: 300;
+  animation: cursorBlink 0.8s steps(2) infinite;
+  margin-left: 1px;
+}
+
+@keyframes cursorBlink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
 }
 
 /* 按钮 */

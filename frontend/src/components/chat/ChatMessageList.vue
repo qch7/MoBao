@@ -1,13 +1,14 @@
 <template>
   <el-scrollbar class="chat-messages" ref="scrollRef">
-    <EmptyStateArt
-      v-if="messages.length === 0 && !loading"
-      class="chat-empty"
-      size="lg"
-      :show-image="false"
-      title="请在下方落笔，描绘你的教学思路"
-      description="例如：我想给高一学生上一堂关于二次函数图像的 45 分钟课。"
-    />
+    <div v-if="messages.length === 0 && !loading" class="chat-empty">
+      <div class="greeting-section">
+        <h2 class="greeting-title serif">{{ greetingText }}</h2>
+        <p class="greeting-tagline">
+          <span>{{ taglineText }}</span>
+          <span v-if="taglineCursorVisible" class="typewriter-cursor">|</span>
+        </p>
+      </div>
+    </div>
     <div
       v-for="msg in messages"
       :key="msg.id || msg.time"
@@ -92,21 +93,96 @@
 </template>
 
 <script setup>
-import { ref, nextTick } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted, watch } from 'vue'
 import { renderMarkdown } from '../../utils/renderMarkdown'
 import { formatFileSize } from '../../utils/format'
 import { TOOL_LABEL_MAP } from '../../constants/chat'
+import { useAuthStore } from '../../stores/auth'
 import FileIcon from '../FileIcon.vue'
-import EmptyStateArt from '../EmptyStateArt.vue'
 
-defineProps({
+const props = defineProps({
   messages: { type: Array, required: true },
   loading: { type: Boolean, default: false },
   loadingReply: { type: Boolean, default: false },
 })
 
 const toolLabelMap = TOOL_LABEL_MAP
+const authStore = useAuthStore()
 
+// ─── 问候语 ─────────────────────────────────────
+const timeGreeting = computed(() => {
+  const h = new Date().getHours()
+  if (h < 6) return '夜深了'
+  if (h < 12) return '早上好'
+  if (h < 14) return '中午好'
+  if (h < 18) return '下午好'
+  return '晚上好'
+})
+
+const greetingText = computed(() => {
+  const name = authStore.user?.display_name || authStore.user?.username || ''
+  return name ? `${name}老师，${timeGreeting.value}` : `老师，${timeGreeting.value}`
+})
+
+// ─── 打字机轮播 ────────────────────────────────────
+const taglines = [
+  '请在下方落笔，描绘你的教学思路',
+  '例如：我想给高一学生上一堂关于二次函数图像的课',
+  '支持语音、文字、文件等多种方式输入',
+  '上传参考资料，让AI帮你生成更专业的课件',
+  '一键生成PPT、教案与互动小游戏',
+]
+
+const taglineText = ref('')
+const taglineCursorVisible = ref(false)
+let typewriterTimer = null
+
+function typeText(text, speed = 60) {
+  return new Promise((resolve) => {
+    taglineCursorVisible.value = true
+    let i = 0
+    const timer = setInterval(() => {
+      if (i < text.length) {
+        taglineText.value = text.slice(0, i + 1)
+        i++
+      } else {
+        clearInterval(timer)
+        resolve()
+      }
+    }, speed)
+  })
+}
+
+function eraseText(speed = 25) {
+  return new Promise((resolve) => {
+    const timer = setInterval(() => {
+      if (taglineText.value.length > 0) {
+        taglineText.value = taglineText.value.slice(0, -1)
+      } else {
+        clearInterval(timer)
+        resolve()
+      }
+    }, speed)
+  })
+}
+
+async function startTypewriterLoop() {
+  let idx = 0
+  await typeText(taglines[0])
+  taglineCursorVisible.value = false
+
+  while (true) {
+    await new Promise(r => { typewriterTimer = setTimeout(r, 3500) })
+    idx = (idx + 1) % taglines.length
+    taglineCursorVisible.value = true
+    await eraseText()
+    await new Promise(r => setTimeout(r, 300))
+    await typeText(taglines[idx])
+    taglineCursorVisible.value = false
+  }
+}
+
+// ─── 生命周期 ────────────────────────────────────
 const scrollRef = ref(null)
 
 const scrollToBottom = async () => {
@@ -117,23 +193,74 @@ const scrollToBottom = async () => {
   }
 }
 
+onMounted(() => {
+  if (props.messages.length === 0) {
+    startTypewriterLoop()
+  }
+})
+
+onUnmounted(() => {
+  if (typewriterTimer) clearTimeout(typewriterTimer)
+})
+
+// 有消息后停止打字机
+watch(() => props.messages.length, (len) => {
+  if (len > 0 && typewriterTimer) {
+    clearTimeout(typewriterTimer)
+    typewriterTimer = null
+  }
+})
+
 defineExpose({ scrollToBottom })
 </script>
 
 <style scoped>
 .chat-messages {
   flex: 1;
-  padding: 8px 4px 8px 0;
+  padding: 4px 4px 4px 0;
 }
 
 .chat-empty {
-  padding: 24px 0 12px;
+  padding: 24px 16px 16px;
+}
+
+.greeting-section {
+  text-align: center;
+}
+
+.greeting-title {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--ink-black);
+  letter-spacing: 2px;
+  margin: 0 0 8px;
+}
+
+.greeting-tagline {
+  font-size: 14px;
+  color: var(--text-muted);
+  letter-spacing: 1px;
+  min-height: 1.6em;
+  margin: 0;
+}
+
+.typewriter-cursor {
+  display: inline-block;
+  color: var(--cinnabar, #d9480f);
+  font-weight: 300;
+  animation: cursorBlink 0.8s steps(2) infinite;
+  margin-left: 1px;
+}
+
+@keyframes cursorBlink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0; }
 }
 
 .chat-message {
   display: flex;
-  margin-bottom: 16px;
-  gap: 10px;
+  margin-bottom: 10px;
+  gap: 8px;
 }
 
 .chat-message.user {
@@ -169,7 +296,7 @@ defineExpose({ scrollToBottom })
 
 .bubble {
   max-width: 72%;
-  padding: 12px 16px;
+  padding: 10px 14px;
   border-radius: 12px;
   background: var(--bg-card);
   border: 1px solid var(--border-color);
@@ -186,7 +313,7 @@ defineExpose({ scrollToBottom })
   display: flex;
   justify-content: space-between;
   font-size: 11px;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
   color: var(--text-muted);
   gap: 12px;
 }
@@ -323,7 +450,7 @@ defineExpose({ scrollToBottom })
   gap: 8px;
   font-size: 13px;
   color: var(--text-muted);
-  margin: 8px 0 0 44px;
+  margin: 4px 0 0 42px;
 }
 
 .typing-dots {
@@ -349,8 +476,8 @@ defineExpose({ scrollToBottom })
 
 /* ── Bubble Files ── */
 .bubble-files {
-  margin-top: 12px;
-  padding-top: 12px;
+  margin-top: 8px;
+  padding-top: 8px;
   border-top: 1px solid var(--border-color);
 }
 
@@ -439,8 +566,8 @@ defineExpose({ scrollToBottom })
 
 /* ── Tool Tags ── */
 .bubble-tools {
-  margin-top: 10px;
-  padding-top: 10px;
+  margin-top: 6px;
+  padding-top: 6px;
   border-top: 1px dashed var(--ink-faint);
 }
 
@@ -470,7 +597,7 @@ defineExpose({ scrollToBottom })
 
 /* ── Reasoning ── */
 .reasoning-details {
-  margin-bottom: 12px;
+  margin-bottom: 8px;
   padding: 0;
   background: transparent;
   border: none;

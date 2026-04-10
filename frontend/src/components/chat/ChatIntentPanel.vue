@@ -70,16 +70,17 @@ const toolLabelMap = TOOL_LABEL_MAP
 
 <style scoped>
 .chat-side {
-  height: calc(100vh - 80px);
+  height: calc(100vh - 40px);
   display: flex;
   flex-direction: column;
+  padding: 14px 16px;
 }
 
 .section-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 14px;
+  margin-bottom: 6px;
 }
 
 .title-wrap {
@@ -108,7 +109,7 @@ const toolLabelMap = TOOL_LABEL_MAP
 }
 
 .intent-card {
-  padding: 12px 0;
+  padding: 6px 0;
   position: relative;
 }
 
@@ -146,7 +147,7 @@ const toolLabelMap = TOOL_LABEL_MAP
 .ink-divider-side {
   height: 1px;
   background: linear-gradient(90deg, transparent, var(--ink-faint), transparent);
-  margin: 14px 0;
+  margin: 8px 0;
 }
 
 .courseware-actions h4 {
@@ -158,7 +159,7 @@ const toolLabelMap = TOOL_LABEL_MAP
 .courseware-actions .desc {
   font-size: 12px;
   color: var(--text-secondary);
-  margin-bottom: 12px;
+  margin-bottom: 6px;
   line-height: 1.6;
 }
 
@@ -187,7 +188,7 @@ const toolLabelMap = TOOL_LABEL_MAP
 }
 
 .agent-tools-panel {
-  margin-top: 12px;
+  margin-top: 6px;
 }
 
 .intent-empty {

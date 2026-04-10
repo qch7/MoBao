@@ -88,7 +88,7 @@
               class="ink-select"
               popper-class="ink-select-dropdown"
               placeholder="知识库"
-              style="width: 100px;"
+              style="width: 130px;"
             >
               <el-option label="系统知识库" value="system" />
               <el-option label="个人知识库" value="personal" />
@@ -102,7 +102,7 @@
               class="ink-select"
               popper-class="ink-select-dropdown"
               placeholder="选择知识库"
-              style="width: 140px; margin-left: 4px;"
+              style="width: 180px; margin-left: 4px;"
               clearable
             >
               <el-option
@@ -312,7 +312,7 @@ const handleSend = () => {
 <style scoped>
 /* ── File Preview ── */
 .file-preview-area {
-  padding: 8px 0;
+  padding: 4px 0;
   border-top: 1px solid var(--border-color);
 }
 
@@ -503,8 +503,8 @@ const handleSend = () => {
 
 /* ── Input · 砚台 ── */
 .chat-input {
-  margin-top: 10px;
-  padding-top: 10px;
+  margin-top: 6px;
+  padding-top: 6px;
   border-top: 1px solid var(--border-color);
 }
 
@@ -512,7 +512,7 @@ const handleSend = () => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-top: 8px;
+  margin-top: 4px;
 }
 
 .left-tools {
