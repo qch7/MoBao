@@ -61,7 +61,7 @@ def format_memory_context(memory_context: Optional[Dict[str, Any]]) -> str:
             role = msg.get("role", "unknown")
             content = msg.get("content", "")
             role_label = {"user": "老师", "assistant": "助手", "system": "系统"}.get(role, role)
-            msg_parts.append(f"{role_label}: {content[:200]}...")
+            msg_parts.append(f"{role_label}: {content}")
         
         if msg_parts:
             parts.append(f"【最近{recent_count}轮对话摘要】\n" + "\n".join(msg_parts))

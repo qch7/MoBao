@@ -5,8 +5,19 @@ from app.entity.schemas import TeachingIntent
 from app.agents.services.codex_ppt_generator import codex_ppt_generator_service
 from app.agents.services.ppt_generator import ppt_generator_service
 from app.agents.services.word_generator import word_generator_service
+from app.agents.memory.memory_formatter import format_memory_context
 
 logger = logging.getLogger(__name__)
+
+
+def _build_enriched_rag_context(state: SystemState) -> str:
+    """将 rag_context 与 memory_context 合并，为生成器提供更完整的上下文。"""
+    rag_context = state.get("rag_context", "")
+    memory_str = format_memory_context(state.get("memory_context"))
+    if not memory_str:
+        return rag_context
+    parts = [p for p in (rag_context, memory_str) if p]
+    return "\n\n".join(parts)
 
 
 async def ppt_generator_node(state: SystemState) -> dict:
@@ -14,7 +25,7 @@ async def ppt_generator_node(state: SystemState) -> dict:
     intent_dict = state.get("teacher_intent", {})
     intent = TeachingIntent(**intent_dict)
     session_id = state.get("session_id", "default_session")
-    rag_context = state.get("rag_context", "")
+    rag_context = _build_enriched_rag_context(state)
     blueprint = state.get("blueprint", {})
 
     try:
@@ -54,7 +65,7 @@ async def doc_generator_node(state: SystemState) -> dict:
     intent_dict = state.get("teacher_intent", {})
     intent = TeachingIntent(**intent_dict)
     session_id = state.get("session_id", "default_session")
-    rag_context = state.get("rag_context", "")
+    rag_context = _build_enriched_rag_context(state)
 
     try:
         output_path = await word_generator_service.generate(
