@@ -4,6 +4,9 @@ import uuid
 import tempfile
 import io
 import logging
+import shutil
+import subprocess
+from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends, Query
@@ -22,6 +25,66 @@ from app.entity import FileType
 
 router = APIRouter(prefix="/api/files", tags=["文件管理"])
 logger = logging.getLogger(__name__)
+
+
+def _resolve_soffice_path() -> str | None:
+    configured = os.getenv("SOFFICE_PATH")
+    if configured and os.path.exists(configured):
+        return configured
+
+    discovered = shutil.which("soffice") or shutil.which("soffice.exe") or shutil.which("soffice.com")
+    if discovered:
+        return discovered
+
+    common_windows_path = Path(r"C:\Program Files\LibreOffice\program\soffice.com")
+    if common_windows_path.exists():
+        return str(common_windows_path)
+
+    return None
+
+
+def _convert_ppt_to_pptx(ppt_path: str) -> str:
+    """将.ppt文件转换为.pptx格式，返回转换后的文件路径"""
+    soffice_path = _resolve_soffice_path()
+    if not soffice_path:
+        raise RuntimeError("LibreOffice 未安装或未配置 SOFFICE_PATH，无法转换 PPT")
+
+    source = Path(ppt_path)
+    if not source.exists():
+        raise FileNotFoundError(f"源文件不存在: {ppt_path}")
+
+    with tempfile.TemporaryDirectory(prefix="ppt-convert-") as temp_dir:
+        output_dir = Path(temp_dir)
+        command = [
+            soffice_path,
+            "--headless",
+            "--convert-to",
+            "pptx",
+            "--outdir",
+            str(output_dir),
+            str(source),
+        ]
+        completed = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+        if completed.returncode != 0:
+            raise RuntimeError(
+                "LibreOffice PPT 转 PPTX 失败: "
+                f"{completed.stderr.strip() or completed.stdout.strip() or 'unknown error'}"
+            )
+
+        generated_pptx = output_dir / f"{source.stem}.pptx"
+        if not generated_pptx.exists():
+            raise RuntimeError("LibreOffice 转换已执行，但未找到输出的 PPTX 文件")
+
+        output_path = source.with_suffix(".pptx")
+        shutil.move(str(generated_pptx), str(output_path))
+
+    return str(output_path)
 
 def _parse_uuid(value: str, *, field_name: str = "id") -> uuid.UUID:
     try:
@@ -62,8 +125,26 @@ async def upload_file(
         with open(tmp_path, "wb") as f:
             f.write(content)
 
+        # 如果是 .ppt 文件，先转换为 .pptx
+        if ext.lower() == ".ppt":
+            try:
+                tmp_path = _convert_ppt_to_pptx(tmp_path)
+                ext = ".pptx"
+                logger.info("PPT 文件已转换为 PPTX: %s -> %s", file.filename, tmp_path)
+                with open(tmp_path, "rb") as f:
+                    content = f.read()
+                # 更新文件类型为 PPT
+                from app.entity import FileType
+                file_type = FileType.PPT
+                use_file_type = file_type
+            except Exception as e:
+                logger.error("PPT 转 PPTX 失败: %s", e)
+                raise HTTPException(status_code=500, detail=f"PPT 文件转换失败: {str(e)}")
+        else:
+            use_file_type = None
+
         # 解析文件内容
-        file_type = file_parser_service.detect_file_type(file.filename)
+        file_type = use_file_type if use_file_type else file_parser_service.detect_file_type(file.filename)
         llm_configs = await get_active_llm_configs_for_user(user.id, db)
         selected_parser_config = None
         if file_type in (FileType.IMAGE, FileType.VIDEO, FileType.AUDIO):
@@ -85,11 +166,12 @@ async def upload_file(
 
         # 上传到 MinIO
         object_name = f"{user.id}/{file_id}{ext}"
+        content_type = "application/vnd.openxmlformats-officedocument.presentationml.presentation" if ext == ".pptx" else (file.content_type or "application/octet-stream")
         minio_service.upload_file(
             bucket=minio_service.files_bucket,
             object_name=object_name,
             content=content,
-            content_type=file.content_type or "application/octet-stream",
+            content_type=content_type,
         )
 
         # 删除本地临时文件
