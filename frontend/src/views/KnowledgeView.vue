@@ -33,7 +33,7 @@
           <div class="upload-block">
             <h4 class="serif">投卷入阁</h4>
             <p class="desc">
-              支持 PDF / Word / PPT 等典籍格式，将作为教学 RAG 的知识源泉。
+              支持 PDF / Word / PPT / Markdown / HTML / JSON 等常用格式，将作为教学 RAG 的知识源泉。
             </p>
             <el-upload
               drag
@@ -160,6 +160,7 @@
                   </div>
                 </div>
                 <div class="library-actions">
+                  <button class="action-btn" @click.stop="renameLibrary(lib)">重命名</button>
                   <button class="action-btn" @click.stop="openUploadDialog(lib)">上传</button>
                   <button class="action-btn" @click.stop="openShareDialog(lib)">分享</button>
                   <button class="action-btn danger" @click.stop="deleteLibrary(lib.id)">删除</button>
@@ -582,6 +583,10 @@ const fetchLibraries = async () => {
   try {
     const res = await knowledgeApi.getLibraries()
     libraries.value = res.data?.libraries || []
+    if (selectedLibrary.value?.id) {
+      const refreshed = libraries.value.find((lib) => lib.id === selectedLibrary.value.id)
+      selectedLibrary.value = refreshed || null
+    }
   } catch {
     libraries.value = []
   } finally {
@@ -633,6 +638,36 @@ const openUploadDialog = (lib) => {
   personalUploadFile.value = null
   personalUploadDescription.value = ''
   uploadDialogVisible.value = true
+}
+
+const renameLibrary = async (lib) => {
+  if (!lib?.id) return
+  try {
+    const { value } = await ElMessageBox.prompt(
+      '请输入新的知识库名称',
+      '重命名知识库',
+      {
+        confirmButtonText: '确定',
+        cancelButtonText: '取消',
+        inputValue: lib.name || '',
+        inputValidator: (val) => (val && val.trim().length > 0) || '名称不能为空',
+      }
+    )
+
+    const nextName = value?.trim()
+    if (!nextName || nextName === lib.name) return
+
+    const fd = new FormData()
+    fd.append('name', nextName)
+    await knowledgeApi.updateLibrary(lib.id, fd)
+
+    ElMessage.success('知识库已重命名')
+    await fetchLibraries()
+  } catch (e) {
+    if (e !== 'cancel') {
+      ElMessage.error(e.response?.data?.detail || '重命名失败')
+    }
+  }
 }
 
 const handlePersonalUploadChange = (file) => {

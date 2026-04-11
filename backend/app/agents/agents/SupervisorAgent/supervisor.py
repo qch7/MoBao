@@ -1,32 +1,49 @@
 import logging
 import json
 import re
-from typing import Literal
+from typing import Literal, AsyncGenerator
 
 from langchain_core.messages import AIMessage
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
+from openai import AsyncOpenAI
 
 from app.agents.core.llm_factory import create_agent_llm
 from app.agents.core.prompt_loader import load_prompt_section
 from app.agents.core.state import SystemState
 from app.agents.debug.prompt_debug import render_agent_prompt
 from app.agents.memory.memory_formatter import format_memory_context
+from app.config import settings
 
 logger = logging.getLogger(__name__)
 
 # 合法路由节点
 VALID_ROUTES = {"interviewer", "architect", "generate", "finish"}
 
-# 中文格式指令（强制JSON、禁止Markdown）
 FORMAT_INSTRUCTIONS = """
 输出要求：
 JSON结构必须严格如下：
 {
-  "next_node": "interviewer/architect/generate/finish 选一个",
-  "reasoning": "选择该路由的简短中文原因"
+  "next_node": "interviewer/architect/generate/finish 选一个"
 }
 """
+
+def _create_native_openai_client(state: dict, role: str) -> AsyncOpenAI:
+    llm_configs = state.get("llm_configs", {})
+    llm_config = llm_configs.get(role) or llm_configs.get("default") or {}
+    
+    api_key = llm_config.get("api_key", settings.LLM_API_KEY)
+    base_url = llm_config.get("base_url", settings.LLM_BASE_URL)
+    
+    return AsyncOpenAI(
+        api_key=api_key,
+        base_url=base_url,
+    )
+
+def _get_model_name(state: dict, role: str) -> str:
+    llm_configs = state.get("llm_configs", {})
+    llm_config = llm_configs.get(role) or llm_configs.get("default") or {}
+    return llm_config.get("model", settings.LLM_MODEL)
 
 async def _repair_supervisor_json(
     llm,
@@ -69,7 +86,7 @@ async def _repair_supervisor_json(
         return repaired
     except:
         logger.error("JSON修复失败，使用默认路由")
-        return {"next_node": "interviewer", "reasoning": "格式修复失败，默认路由"}
+        return {"next_node": "interviewer"}
 
 async def supervisor_node(state: SystemState) -> dict:
     messages = state.get("messages", [])
@@ -80,7 +97,6 @@ async def supervisor_node(state: SystemState) -> dict:
     memory_context = state.get("memory_context")
     memory_context_str = format_memory_context(memory_context)
 
-    # 有上传文件 → 直接进入需求澄清
     if file_ids:
         logger.info("检测到文件上传，路由至：interviewer")
         return {
@@ -96,11 +112,11 @@ async def supervisor_node(state: SystemState) -> dict:
             "user_confirmation_required": False,
         }
 
-    llm = create_agent_llm(state, "supervisor")
+    client = _create_native_openai_client(state, "supervisor")
+    model_name = _get_model_name(state, "supervisor")
     has_blueprint = bool(blueprint)
     intent_complete = bool(teacher_intent.get("is_complete"))
 
-    # 主提示词（全中文）
     prompt = ChatPromptTemplate.from_messages(
         [
             ("system", load_prompt_section("supervisor.system")),
@@ -115,7 +131,6 @@ async def supervisor_node(state: SystemState) -> dict:
         ]
     )
 
-    # 渲染调试
     formatted_messages = prompt.format_messages(
         messages=messages,
         current_input=current_input,
@@ -126,18 +141,42 @@ async def supervisor_node(state: SystemState) -> dict:
     )
     render_agent_prompt("supervisor", formatted_messages)
 
-    # 调用LLM
-    chain = prompt | llm | StrOutputParser()
-    raw_output = await chain.ainvoke({
-        "messages": messages,
-        "current_input": current_input,
-        "has_blueprint": has_blueprint,
-        "intent_complete": intent_complete,
-        "memory_context": memory_context_str,
-        "format_instructions": FORMAT_INSTRUCTIONS,
-    })
+    openai_messages = []
+    for m in formatted_messages:
+        role = "user" if m.type == "human" else "assistant"
+        if m.type == "system":
+            role = "system"
+        openai_messages.append({"role": role, "content": m.content})
 
-    logger.info("调度器原始返回：%s", str(raw_output)[:400])
+    try:
+        completion = await client.chat.completions.create(
+            model=model_name,
+            messages=openai_messages,
+            stream=True,
+        )
+
+        full_content = ""
+
+        async for chunk in completion:
+            delta = chunk.choices[0].delta
+            if hasattr(delta, 'content') and delta.content:
+                full_content += delta.content
+
+        logger.info("调度器原始返回：%s", str(full_content)[:400])
+
+    except Exception as e:
+        logger.error("原生 OpenAI 调用失败：%s，尝试使用 LangChain 回退", e)
+        llm = create_agent_llm(state, "supervisor")
+        chain = prompt | llm | StrOutputParser()
+        full_content = await chain.ainvoke({
+            "messages": messages,
+            "current_input": current_input,
+            "has_blueprint": has_blueprint,
+            "intent_complete": intent_complete,
+            "memory_context": memory_context_str,
+            "format_instructions": FORMAT_INSTRUCTIONS,
+        })
+        logger.info("调度器原始返回（回退）：%s", str(full_content)[:400])
 
     def extract_json_from_output(text: str) -> dict | None:
         text = text.strip()
@@ -162,13 +201,14 @@ async def supervisor_node(state: SystemState) -> dict:
         
         return None
 
-    result = extract_json_from_output(raw_output)
+    result = extract_json_from_output(full_content)
     
     if result is None:
         logger.warning("JSON解析失败，尝试修复")
+        llm = create_agent_llm(state, "supervisor")
         result = await _repair_supervisor_json(
             llm=llm,
-            raw_output=str(raw_output),
+            raw_output=str(full_content),
             current_input=current_input,
             has_blueprint=has_blueprint,
             intent_complete=intent_complete,
@@ -177,7 +217,6 @@ async def supervisor_node(state: SystemState) -> dict:
     if result.get("next_node") not in VALID_ROUTES:
         result["next_node"] = "interviewer"
 
-    # 路由映射
     route = result["next_node"]
     stage = {
         "interviewer": "clarifying",
@@ -200,12 +239,12 @@ async def supervisor_node(state: SystemState) -> dict:
         "finish": ["等待下一轮输入"],
     }.get(route, [])
 
-    logger.info("最终路由：%s | 原因：%s", route, result["reasoning"])
+    logger.info("最终路由：%s", route)
 
     update: dict = {
         "next_route": route,
         "current_stage": stage,
-        "route_reason": result["reasoning"],
+        "route_reason": "",
         "plan_steps": plan_steps,
         "next_best_action": next_best_action,
         "user_confirmation_required": route == "generate",

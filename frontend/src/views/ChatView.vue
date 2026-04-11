@@ -237,6 +237,7 @@ const fetchSessionDetail = async (id) => {
       role: m.role,
       content: m.content,
       reasoning: m.reasoning || '',
+      reasoningExpanded: false,
       time: m.time || formatMessageTime(m.timestamp),
       attachments: toArray(m.attachments),
       files: toArray(m.files),
@@ -429,6 +430,7 @@ const handleSSEResponse = async (response) => {
     role: 'assistant',
     content: '',
     reasoning: '',
+    reasoningExpanded: true,
     time: new Date().toLocaleTimeString(),
     toolSources: [],
     toolSummary: '',
@@ -461,6 +463,7 @@ const handleSSEResponse = async (response) => {
               scrollToBottom()
             } else if (edata.type === 'reasoning') {
               if (proxyMsg.reasoning === undefined) proxyMsg.reasoning = ''
+              proxyMsg.reasoningExpanded = true
               proxyMsg.reasoning += edata.content
               scrollToBottom()
             } else if (edata.type === 'final') {
@@ -492,6 +495,7 @@ const handleJSONResponse = async (response) => {
     role: 'assistant',
     content: data.message || '课件智能体已收到你的需求，并正在进行分析与规划。',
     reasoning: '',
+    reasoningExpanded: false,
     time: new Date().toLocaleTimeString(),
     toolSources: Array.isArray(data.tool_sources) ? data.tool_sources : [],
     toolSummary: data.tool_summary || '',
@@ -515,6 +519,7 @@ const handleFinalEvent = (data, proxyMsg) => {
   if (!proxyMsg.content) {
     proxyMsg.content = data.message || '课件智能体已收到你的需求...'
   }
+  proxyMsg.reasoningExpanded = false
   proxyMsg.toolSources = Array.isArray(data.tool_sources) ? data.tool_sources : []
   proxyMsg.toolSummary = data.tool_summary || ''
 

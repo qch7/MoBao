@@ -1,11 +1,14 @@
 import json
 import logging
 import re
-from typing import Optional
+from typing import Optional, Any
 
 from langchain_core.messages import AIMessage
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.callbacks.manager import adispatch_custom_event
+from langchain_core.runnables import RunnableConfig
+from openai import AsyncOpenAI
 
 from app.agents.core.llm_factory import create_agent_llm
 from app.agents.core.prompt_loader import load_prompt_section
@@ -13,6 +16,7 @@ from app.agents.core.state import SystemState
 from app.agents.debug.prompt_debug import render_agent_prompt
 from .tool.interviewer_tools import collect_interviewer_tool_context
 from app.agents.memory.memory_formatter import format_memory_context
+from app.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +59,40 @@ def _find_missing_fields(intent: dict) -> list[str]:
             missing_fields.append(label)
     return missing_fields
 
-async def interviewer_node(state: SystemState) -> dict:
+def _create_native_openai_client(state: dict, role: str) -> AsyncOpenAI:
+    llm_configs = state.get("llm_configs", {})
+    llm_config = llm_configs.get(role) or llm_configs.get("default") or {}
+    return AsyncOpenAI(
+        api_key=llm_config.get("api_key", settings.LLM_API_KEY),
+        base_url=llm_config.get("base_url", settings.LLM_BASE_URL),
+    )
+
+
+def _get_model_name(state: dict, role: str) -> str:
+    llm_configs = state.get("llm_configs", {})
+    llm_config = llm_configs.get(role) or llm_configs.get("default") or {}
+    return llm_config.get("model", settings.LLM_MODEL)
+
+
+def _normalize_openai_delta_text(value: Any) -> str:
+    if not value:
+        return ""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        parts: list[str] = []
+        for item in value:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict):
+                parts.append(str(item.get("text") or item.get("content") or ""))
+            else:
+                parts.append(str(getattr(item, "text", "") or getattr(item, "content", "") or ""))
+        return "".join(parts)
+    return str(value)
+
+
+async def interviewer_node(state: SystemState, config: RunnableConfig | None = None) -> dict:
     messages = state.get("messages", [])
     current_input = state.get("current_input", "")
     current_intent = state.get("teacher_intent", {})
@@ -72,6 +109,8 @@ async def interviewer_node(state: SystemState) -> dict:
     )
 
     llm = create_agent_llm(state, "interviewer")
+    client = _create_native_openai_client(state, "interviewer")
+    model_name = _get_model_name(state, "interviewer")
 
     # 工具上下文获取
     tool_context = ""
@@ -118,19 +157,59 @@ async def interviewer_node(state: SystemState) -> dict:
         )
         render_agent_prompt("interviewer", formatted_messages)
 
-        # LLM 调用
-        chain = prompt | llm | StrOutputParser()
-        raw_output = await chain.ainvoke(
-            {
-                "messages": messages,
-                "current_intent": json.dumps(current_intent, ensure_ascii=False),
-                "current_input": current_input,
-                "rag_context": rag_context or "",
-                "tool_context": tool_context or "",
-                "memory_context": memory_context_str,
-                "format_instructions": FORMAT_INSTRUCTIONS,
-            }
-        )
+        openai_messages = []
+        for m in formatted_messages:
+            role = "user" if m.type == "human" else "assistant"
+            if m.type == "system":
+                role = "system"
+            openai_messages.append({"role": role, "content": m.content})
+
+        try:
+            completion = await client.chat.completions.create(
+                model=model_name,
+                messages=openai_messages,
+                stream=True,
+                extra_body={"enable_thinking": True},
+            )
+
+            raw_output = ""
+            reasoning_content = ""
+
+            async for chunk in completion:
+                delta = chunk.choices[0].delta
+
+                reasoning_delta = _normalize_openai_delta_text(getattr(delta, "reasoning_content", ""))
+                if reasoning_delta:
+                    reasoning_content += reasoning_delta
+                    await adispatch_custom_event(
+                        "interviewer_reasoning",
+                        {"content": reasoning_delta},
+                        config=config,
+                    )
+
+                content_delta = _normalize_openai_delta_text(getattr(delta, "content", ""))
+                if content_delta:
+                    raw_output += content_delta
+                    await adispatch_custom_event(
+                        "interviewer_content",
+                        {"content": content_delta},
+                        config=config,
+                    )
+        except Exception as exc:
+            logger.warning("Interviewer 原生流式调用失败，回退 LangChain: %s", exc)
+            chain = prompt | llm | StrOutputParser()
+            raw_output = await chain.ainvoke(
+                {
+                    "messages": messages,
+                    "current_intent": json.dumps(current_intent, ensure_ascii=False),
+                    "current_input": current_input,
+                    "rag_context": rag_context or "",
+                    "tool_context": tool_context or "",
+                    "memory_context": memory_context_str,
+                    "format_instructions": FORMAT_INSTRUCTIONS,
+                }
+            )
+            reasoning_content = ""
 
         logger.info("Interviewer 原始输出: %s", raw_output[:400])
 
@@ -226,4 +305,5 @@ async def interviewer_node(state: SystemState) -> dict:
         "user_confirmation_required": False,
         "tool_summary": display_summary,
         "tool_sources": tool_sources,
+        "reasoning_content": reasoning_content or None,
     }

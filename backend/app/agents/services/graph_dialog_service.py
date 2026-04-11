@@ -679,9 +679,9 @@ async def process_graph_chat_stream(
     
     llm_accumulators = {}
     yielded_reply_lens = {}
-    yielded_reasoning_lens = {}
     final_reasonings_by_run = {}
-
+    custom_content_accumulators = {}
+    custom_reply_lens = {}
     try:
         event_count = 0
         async for event in app_graph.astream_events(initial_state, version="v2", config={"recursion_limit": 10}):
@@ -706,24 +706,12 @@ async def process_graph_chat_stream(
                     if run_id not in llm_accumulators:
                         llm_accumulators[run_id] = ""
                         yielded_reply_lens[run_id] = 0
-                        yielded_reasoning_lens[run_id] = 0
                         
                     llm_accumulators[run_id] += chunk.content
                     current_text = llm_accumulators[run_id]
                     
                     try:
-                        text_to_search = str(current_text)
-                        
-                        reasoning_match = re.search(r'"reasoning"\s*:\s*"((?:[^"\\]|\\.)*)', text_to_search)
-                        if reasoning_match:
-                            reasoning_str = reasoning_match.group(1).replace('\\"', '"').replace('\\n', '\n').replace('\\t', '\t')
-                            if len(reasoning_str) > yielded_reasoning_lens[run_id]:
-                                new_reasoning = reasoning_str[yielded_reasoning_lens[run_id]:]
-                                yielded_reasoning_lens[run_id] = len(reasoning_str)
-                                yield f"data: {json.dumps({'type': 'reasoning', 'content': new_reasoning})}\n\n"
-                                final_reasonings_by_run[run_id] = reasoning_str
-                                
-                        reply_match = re.search(r'"reply_to_user"\s*:\s*"((?:[^"\\]|\\.)*)', text_to_search)
+                        reply_match = re.search(r'"reply_to_user"\s*:\s*"((?:[^"\\]|\\.)*)', current_text)
                         if reply_match:
                             reply_str = reply_match.group(1).replace('\\"', '"').replace('\\n', '\n').replace('\\t', '\t')
                             if len(reply_str) > yielded_reply_lens[run_id]:
@@ -732,7 +720,49 @@ async def process_graph_chat_stream(
                                 yield f"data: {json.dumps({'type': 'chunk', 'content': new_reply})}\n\n"
                     except Exception:
                         pass
-            elif kind == "on_chain_end" and len(event.get("parent_ids", [])) == 0 and event.get("name") == "LangGraph":
+            elif kind == "on_custom_event":
+                event_name = event.get("name")
+                event_data = event.get("data") or {}
+                if event_name == "interviewer_reasoning":
+                    reasoning_delta = event_data.get("content", "")
+                    if reasoning_delta:
+                        if run_id not in final_reasonings_by_run:
+                            final_reasonings_by_run[run_id] = ""
+                        final_reasonings_by_run[run_id] += reasoning_delta
+                        yield f"data: {json.dumps({'type': 'reasoning', 'content': reasoning_delta})}\n\n"
+                elif event_name == "interviewer_content":
+                    content_delta = event_data.get("content", "")
+                    if content_delta:
+                        if run_id not in custom_content_accumulators:
+                            custom_content_accumulators[run_id] = ""
+                            custom_reply_lens[run_id] = 0
+                        custom_content_accumulators[run_id] += content_delta
+                        current_text = custom_content_accumulators[run_id]
+                        try:
+                            # 使用正则匹配 reply_to_user 的值。
+                            # ((?:[^"\\]|\\.)*) 会精准匹配到该字段字符串结束（或流式截断）为止，不会匹配到后面的 updated_intent
+                            reply_match = re.search(r'"reply_to_user"\s*:\s*"((?:[^"\\]|\\.)*)', current_text)
+                            if reply_match:
+                                raw_str = reply_match.group(1)
+                                try:
+                                    # 核心修复：补全双引号，利用标准的 json 库来做反转义。
+                                    # 它可以完美解析 LaTeX 的 \\，\n，\t 以及 \uXXXX 字符。
+                                    # strict=False 允许解析 LLM 偶尔生成的非法换行符。
+                                    reply_str = json.loads(f'"{raw_str}"', strict=False)
+                                    
+                                    if len(reply_str) > custom_reply_lens[run_id]:
+                                        new_reply = reply_str[custom_reply_lens[run_id]:]
+                                        custom_reply_lens[run_id] = len(reply_str)
+                                        # 确保不发送空 chunk
+                                        if new_reply:
+                                            yield f"data: {json.dumps({'type': 'chunk', 'content': new_reply})}\n\n"
+                                except json.JSONDecodeError:
+                                    # 如果由于流式输出截断，导致转义字符只输出了一半（例如 "hello \n wor\"），
+                                    # json.loads 会报错。此时只需 pass 忽略，等待下一个 chunk 补全即可。
+                                    pass
+                        except Exception:
+                            pass
+            if kind == "on_chain_end" and len(event.get("parent_ids", [])) == 0 and event.get("name") == "LangGraph":
                 final_state = event["data"].get("output") or initial_state
     except Exception as e:
         logger.error("LangGraph streaming execution failed: %s", e)
@@ -772,7 +802,7 @@ async def process_graph_chat_stream(
             turn_index = await _get_user_turn_count(db, session.id)
             await rag_service.add_session_turn(
                 db=db,
-                session_id=session_id,
+                    session_id=session_id,
                 turn_index=turn_index,
                 user_message=request.message,
                 assistant_message=latest_reply,

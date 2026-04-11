@@ -28,7 +28,11 @@
           </span>
           <span class="time">{{ msg.time }}</span>
         </div>
-        <details v-if="msg.role === 'assistant' && msg.reasoning" class="reasoning-details" open>
+        <details
+          v-if="msg.role === 'assistant' && msg.reasoning"
+          class="reasoning-details"
+          :open="msg.reasoningExpanded !== false"
+        >
           <summary class="reasoning-summary">
             <span class="reasoning-icon">💭</span>
             <span class="reasoning-title">思考过程</span>
