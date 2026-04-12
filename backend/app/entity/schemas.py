@@ -174,6 +174,7 @@ class ChatRequest(BaseModel):
     selected_profile_id: Optional[str] = None
     knowledge_source: str = "system"
     library_id: Optional[str] = None
+    skill_mode: Optional[str] = None  # "parent_comm" | "error_analysis" | None
 
 
 class ChatResponse(BaseModel):

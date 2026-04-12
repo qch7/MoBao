@@ -136,10 +136,33 @@ async def interviewer_node(state: SystemState, config: RunnableConfig | None = N
         bool(rag_context),
     )
 
+    # 组装系统提示词（基础 + 心情随动 + 按需技能插件）
+    base_system_prompt = load_prompt_section("interviewer.system")
+    try:
+        mood_prompt = load_prompt_section("skill.mood_empathy")
+        base_system_prompt += "\n\n" + mood_prompt
+    except KeyError:
+        logger.warning("skill.mood_empathy prompt section not found, skipping")
+
+    skill_mode = state.get("skill_mode")
+    if skill_mode:
+        skill_section_map = {
+            "parent_comm": "skill.parent_comm",
+            "error_analysis": "skill.error_analysis",
+        }
+        section_key = skill_section_map.get(skill_mode)
+        if section_key:
+            try:
+                skill_prompt = load_prompt_section(section_key)
+                base_system_prompt += "\n\n" + skill_prompt
+                logger.info("Interviewer 已激活技能插件: %s", skill_mode)
+            except KeyError:
+                logger.warning("Skill prompt section '%s' not found, skipping", section_key)
+
     # 提示词
     prompt = ChatPromptTemplate.from_messages(
         [
-            ("system", load_prompt_section("interviewer.system")),
+            ("system", base_system_prompt),
             ("placeholder", "{messages}"),
             ("user", "最新输入：{current_input}\n{format_instructions}"),
         ]

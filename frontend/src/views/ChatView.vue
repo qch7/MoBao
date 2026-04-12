@@ -375,7 +375,7 @@ const handleUploadSessionCreated = (sessionId) => {
 
 // ── Send Message ──
 
-const handleSend = async ({ content, files, fileIds, knowledgeSource: ks, libraryId: lid }) => {
+const handleSend = async ({ content, files, fileIds, knowledgeSource: ks, libraryId: lid, skillMode: sm }) => {
   const userMsg = {
     role: 'user',
     content,
@@ -395,6 +395,7 @@ const handleSend = async ({ content, files, fileIds, knowledgeSource: ks, librar
       file_ids: fileIds,
       knowledge_source: ks || 'system',
       library_id: lid || null,
+      skill_mode: sm || null,
     }
 
     const token = storage.get(STORAGE_KEYS.TOKEN)

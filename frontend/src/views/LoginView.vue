@@ -78,7 +78,7 @@
 <script setup>
 import { reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElNotification } from 'element-plus'
 import { Lock, User } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
 
@@ -92,6 +92,84 @@ const form = reactive({
   password: '',
   displayName: '',
 })
+
+// ── 每日运势 / 彩蛋 ──
+
+const fortunes = [
+  '今日，忌忘记保存',
+  '今日，宜整理教案',
+  '今日，忌熬夜备课',
+  '今日，宜喝杯咖啡',
+  '今日，忌焦躁',
+  '今日，宜学习新技术',
+  '今日，忌拖延症发作',
+  '今日，宜完成一个小目标',
+  '今日，忌不吃东西',
+  '今日，宜讲新课',
+]
+
+const easterEggs = {
+  friday: '周五快乐！今天是摸鱼的好日子，建议早点下班，放松一下～',
+  weekend: '周末到了！好好休息，充电准备下周的工作～',
+}
+
+const generateFortune = () => {
+  const today = new Date().toDateString()
+  const lastDate = localStorage.getItem('last_fortune_date')
+
+  if (lastDate !== today) {
+    let fortune = ''
+    const dayOfWeek = new Date().getDay()
+
+    if (dayOfWeek === 5) {
+      fortune = easterEggs.friday
+    } else if (dayOfWeek === 0 || dayOfWeek === 6) {
+      fortune = easterEggs.weekend
+    } else {
+      fortune = fortunes[Math.floor(Math.random() * fortunes.length)]
+    }
+
+    localStorage.setItem('today_fortune', fortune)
+    localStorage.setItem('last_fortune_date', today)
+    return fortune
+  }
+
+  return localStorage.getItem('today_fortune') || '今日运势已生成'
+}
+
+const showFortune = () => {
+  const fortune = generateFortune()
+  const dayOfWeek = new Date().getDay()
+  const isSpecial = dayOfWeek === 0 || dayOfWeek === 5 || dayOfWeek === 6
+  const sealChar = isSpecial ? '彩' : '运'
+  const titleText = isSpecial ? '今日彩蛋' : '今日运势'
+
+  ElNotification({
+    title: '',
+    dangerouslyUseHTMLString: true,
+    message: `
+      <div class="fortune-body">
+        <div class="fortune-header">
+          <div class="fortune-seal">${sealChar}</div>
+          <div class="fortune-title-group">
+            <div class="fortune-title">${titleText}</div>
+            <div class="fortune-date">${new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })}</div>
+          </div>
+        </div>
+        <div class="fortune-divider"></div>
+        <p class="fortune-text">${fortune}</p>
+        <div class="fortune-footer">墨韵书卷 · 笔墨丹青</div>
+      </div>
+    `,
+    duration: 8000,
+    position: 'top-right',
+    offset: 24,
+    customClass: 'fortune-notification',
+    showClose: true,
+  })
+}
+
+// ── 登录/注册 ──
 
 const handleSubmit = async () => {
   if (!form.username.trim()) {
@@ -112,6 +190,7 @@ const handleSubmit = async () => {
     if (mode.value === 'login') {
       await authStore.login(form.username, form.password)
       ElMessage.success('登录成功')
+      showFortune()
     } else {
       await authStore.register(form.username, form.password, form.displayName)
       ElMessage.success('注册成功')

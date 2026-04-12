@@ -113,6 +113,21 @@
               />
             </el-select>
           </div>
+          <div class="skill-selector">
+            <el-select
+              v-model="skillMode"
+              size="small"
+              class="ink-select"
+              popper-class="ink-select-dropdown"
+              placeholder="功能模式"
+              style="width: 120px;"
+              clearable
+            >
+              <el-option label="默认对话" :value="null" />
+              <el-option label="家长沟通" value="parent_comm" />
+              <el-option label="错题分析" value="error_analysis" />
+            </el-select>
+          </div>
         </div>
         <div class="right-tools">
           <button
@@ -153,6 +168,7 @@ const isComposing = ref(false)
 const knowledgeSource = ref('system')
 const selectedLibraryId = ref(null)
 const personalLibraries = ref([])
+const skillMode = ref(null)
 
 const canSend = computed(() => {
   return (inputText.value.trim() || uploadedFiles.value.length > 0) && !props.sendLoading
@@ -302,6 +318,7 @@ const handleSend = () => {
     fileIds: successFiles.map(f => f.uploadedId).filter(Boolean),
     knowledgeSource: knowledgeSource.value,
     libraryId: selectedLibraryId.value,
+    skillMode: skillMode.value,
   })
 
   inputText.value = ''
@@ -523,6 +540,12 @@ const handleSend = () => {
 }
 
 .knowledge-selector {
+  display: flex;
+  align-items: center;
+  margin-left: 8px;
+}
+
+.skill-selector {
   display: flex;
   align-items: center;
   margin-left: 8px;

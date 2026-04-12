@@ -376,6 +376,7 @@ async def process_graph_chat(
         "tool_summary": "",
         "tool_sources": [],
         "memory_context": memory_context,
+        "skill_mode": request.skill_mode,
     }
 
     app_graph = get_graph()
@@ -672,6 +673,7 @@ async def process_graph_chat_stream(
         "tool_summary": "",
         "tool_sources": [],
         "memory_context": memory_context,
+        "skill_mode": request.skill_mode,
     }
 
     app_graph = get_graph()

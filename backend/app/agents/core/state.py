@@ -31,3 +31,5 @@ class SystemState(TypedDict):
     tool_sources: List[str]
     # 预留：memory 模块注入的上下文（长期记忆摘要、用户偏好等）
     memory_context: Optional[Dict[str, Any]]
+    # 当前激活的技能模式 (parent_comm / error_analysis / None)
+    skill_mode: Optional[str]

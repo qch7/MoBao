@@ -489,3 +489,152 @@ select:focus-visible {
   font-size: 12px;
   transform: rotate(-3deg);
 }
+
+/* ===== 运势弹窗 · 墨韵风 ===== */
+
+.fortune-notification {
+  background: linear-gradient(145deg, #FFFCF5 0%, #F5F0E8 100%) !important;
+  border: 1px solid rgba(197, 61, 67, 0.2) !important;
+  border-radius: 16px !important;
+  box-shadow:
+    0 8px 32px rgba(44, 44, 44, 0.12),
+    0 2px 8px rgba(197, 61, 67, 0.08),
+    inset 0 1px 0 rgba(255, 255, 255, 0.6) !important;
+  padding: 0 !important;
+  width: 320px !important;
+  overflow: hidden;
+  animation: fortuneSlideIn 0.6s cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+.fortune-notification .el-notification__group {
+  margin: 0 !important;
+  width: 100%;
+}
+
+.fortune-notification .el-notification__title {
+  display: none !important;
+}
+
+.fortune-notification .el-notification__content {
+  margin: 0 !important;
+  width: 100%;
+}
+
+.fortune-notification .el-notification__icon {
+  display: none !important;
+}
+
+.fortune-notification .el-notification__closeBtn {
+  top: 14px !important;
+  right: 14px !important;
+  color: var(--ink-light) !important;
+  font-size: 14px !important;
+  transition: all 0.2s ease !important;
+}
+
+.fortune-notification .el-notification__closeBtn:hover {
+  color: var(--cinnabar) !important;
+  transform: rotate(90deg);
+}
+
+/* 弹窗内部元素 */
+.fortune-body {
+  padding: 20px 22px 16px;
+}
+
+.fortune-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.fortune-seal {
+  width: 42px;
+  height: 42px;
+  border: 2.5px solid var(--cinnabar);
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-size: 18px;
+  color: var(--cinnabar);
+  transform: rotate(-3deg);
+  position: relative;
+  flex-shrink: 0;
+  animation: sealPress 0.6s 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.fortune-seal::before {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  border: 1px solid var(--cinnabar);
+  border-radius: 3px;
+  opacity: 0.25;
+}
+
+.fortune-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.fortune-title {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink-black);
+  letter-spacing: 3px;
+}
+
+.fortune-date {
+  font-family: var(--font-body);
+  font-size: 11px;
+  color: var(--text-muted);
+  letter-spacing: 1px;
+}
+
+.fortune-divider {
+  height: 2px;
+  margin: 14px 0;
+  background: linear-gradient(90deg,
+    var(--cinnabar) 0%,
+    rgba(197, 61, 67, 0.3) 30%,
+    rgba(201, 169, 110, 0.4) 60%,
+    transparent 100%
+  );
+  border-radius: 1px;
+  animation: brushStroke 0.8s 0.3s ease both;
+}
+
+.fortune-text {
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.8;
+  color: var(--ink-dark);
+  letter-spacing: 0.5px;
+  margin: 0;
+  padding: 0;
+}
+
+.fortune-footer {
+  margin-top: 14px;
+  text-align: right;
+  font-family: var(--font-display);
+  font-size: 10px;
+  color: var(--ink-faint);
+  letter-spacing: 3px;
+}
+
+@keyframes fortuneSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(40px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
