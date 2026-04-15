@@ -289,10 +289,12 @@ async def download_file(file_id: str, user: DBUser = Depends(get_current_user), 
     except Exception:
         raise HTTPException(status_code=500, detail="文件下载失败")
 
+    from urllib.parse import quote
+    safe_filename = quote(db_file.filename, safe='')
     return StreamingResponse(
         io.BytesIO(data),
         media_type="application/octet-stream",
-        headers={"Content-Disposition": f'attachment; filename="{db_file.filename}"'},
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{safe_filename}"},
     )
 
 

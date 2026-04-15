@@ -2,8 +2,8 @@
   <div class="login-panel glass-card">
     <div class="login-header">
       <div class="login-seal">墨</div>
-      <h2 class="serif">墨韵书卷</h2>
-      <p class="login-subtitle">AI 教学智能体</p>
+      <h2 class="serif">墨宝</h2>
+      <p class="login-subtitle">多智能体教学课件生成系统</p>
     </div>
 
     <div class="login-tabs" role="tablist" aria-label="登录注册切换">
@@ -158,7 +158,7 @@ const showFortune = () => {
         </div>
         <div class="fortune-divider"></div>
         <p class="fortune-text">${fortune}</p>
-        <div class="fortune-footer">墨韵书卷 · 笔墨丹青</div>
+        <div class="fortune-footer">墨宝 · 笔墨丹青</div>
       </div>
     `,
     duration: 8000,

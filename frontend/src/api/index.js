@@ -69,6 +69,12 @@ export const workspaceApi = {
     recent: () => api.get('/workspace/recent'),
     getSession: (id) => api.get(`/workspace/sessions/${id}`),
     getFiles: (sessionId) => api.get(`/workspace/files/${sessionId}`),
+    getSessions: (params = {}) => api.get('/workspace/sessions', { params }),
+    getSessionFiles: (sessionId) => api.get(`/workspace/sessions/${sessionId}/files`),
+    getStats: () => api.get('/workspace/stats'),
+    searchFiles: (params = {}) => api.get('/workspace/files/search', { params }),
+    getActivity: (limit = 10) => api.get('/workspace/activity', { params: { limit } }),
+    batchDownload: (files) => api.post('/workspace/files/batch-download', { files }, { responseType: 'blob' }),
 }
 
 // 文件相关API

@@ -33,7 +33,7 @@
 
             <h1 class="hero-title serif">
               <span class="gradient-text title-line line-1" :class="{ visible: heroVisible }">
-                <span v-for="(ch, ci) in '多模态AI互动式'" :key="'a'+ci"
+                <span v-for="(ch, ci) in '\u201c墨宝\u201d多智能体'" :key="'a'+ci"
                   class="title-char"
                   :style="{ animationDelay: (0.5 + ci * 0.06) + 's' }"
                   :class="{ visible: heroVisible }"
@@ -41,7 +41,7 @@
               </span>
               <br/>
               <span class="title-line line-2" :class="{ visible: heroVisible }">
-                <span v-for="(ch, ci) in '教学智能体'" :key="'b'+ci"
+                <span v-for="(ch, ci) in '教学课件生成系统'" :key="'b'+ci"
                   class="title-char"
                   :style="{ animationDelay: (1.0 + ci * 0.08) + 's' }"
                   :class="{ visible: heroVisible }"
@@ -231,7 +231,7 @@ const toChineseNum = (n) => {
 
 // 打字机轮播
 const subtitleLines = [
-  '以教师教学思路为核心的课件共创系统',
+  '以教师教学思路为核心的多智能体课件生成系统',
   '语音、文字、文件，多模态理解教学需求',
   '一键生成PPT、教案与互动游戏',
   'RAG知识库加持，让课件内容精准专业',
