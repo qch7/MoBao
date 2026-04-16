@@ -90,7 +90,9 @@ START → [Supervisor] ──→ [Interviewer] ──→ END
 ```
 
 - **Supervisor**：分析用户意图，路由到 Interviewer（继续对话）或 Architect（生成蓝图）
-- **Interviewer**：多轮引导教师完善 13 项教学要素
+- **Interviewer**：多轮引导教师完善 13 项教学要素，并采用 ReAct 风格的“思考 → 工具调用 → 观察 → 继续追问/总结”流程
+- **Interviewer 工具能力**：按需调用 `search_uploaded_files`、`web_search`、`search_pdf_pages`、`inspect_pdf_page_image`、文档摘要工具，对附件、网页资料、教材 PDF 页面和页面截图内容进行检索与解析
+- **Interviewer 工具回灌机制**：工具返回结果会被追加回当前节点上下文，供模型继续生成追问、澄清、阶段性总结与教学意图补全，而不是只做一次静态检索
 - **Architect**：将结构化教学意图转化为课件蓝图
 - **Reviewer**：审查生成内容质量
 
@@ -390,7 +392,7 @@ mobao/
 基于 **LangGraph StateGraph** 构建，采用 Supervisor 路由模式：
 
 - **SupervisorAgent**：分析对话上下文，决策路由（继续采访 / 生成蓝图 / 结束）
-- **ChatAgent (Interviewer)**：基于 SOUL.md 系统提示，多轮引导教师明确教学意图
+- **ChatAgent (Interviewer)**：基于 SOUL.md 系统提示，采用 ReAct 架构按需调用附件检索、网页搜索、PDF 页面检索与页面解析等工具，多轮引导教师明确教学意图
 - **ArchitectAgent**：将结构化意图转化为可执行的课件蓝图 (Blueprint)
 - **ReviewerAgent**：审查与质量控制
 
