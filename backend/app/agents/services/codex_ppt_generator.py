@@ -12,7 +12,7 @@ from app.agents.agents.ReviewerAgent.reviewer import review_js_code
 from app.agents.core.prompt_loader import load_prompt_section
 from app.agents.services.filename_utils import sanitize_filename
 from app.config import BASE_DIR, settings
-from app.entity import TeachingIntent
+from app.entity import TeachingIntent, GenerationManifest
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +37,7 @@ class CodexPptGeneratorService:
         blueprint: Optional[dict] = None,
         enable_web_search: bool = False,
         enable_ai_image: bool = False,
-    ) -> tuple[str, str]:
+    ) -> GenerationManifest:
         """Run the full Codex -> review -> Node.js -> move-artifacts flow."""
         topic_str = intent.topic or "lesson"
         safe_topic = sanitize_filename(topic_str, max_len=30)
@@ -136,7 +136,23 @@ class CodexPptGeneratorService:
             session_workspace,
             final_output_dir,
         )
-        return str(final_pptx_path), str(moved_files.get(js_filename, ""))
+
+        # Classify moved files into manifest assets by suffix
+        assets: dict[str, list[str]] = {}
+        for name, fpath in moved_files.items():
+            if name == pptx_filename:
+                continue  # primary, not an asset
+            suffix = Path(name).suffix.lower()
+            if suffix == ".js":
+                assets.setdefault("script", []).append(str(fpath))
+            elif suffix == ".png":
+                assets.setdefault("image", []).append(str(fpath))
+
+        return GenerationManifest(
+            primary=str(final_pptx_path),
+            kind="ppt",
+            assets=assets,
+        )
 
     def _build_fix_prompt(
         self,

@@ -7,7 +7,7 @@ from pptx.util import Inches, Pt, Emu
 from pptx.dml.color import RGBColor
 from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
 from pptx.enum.shapes import MSO_SHAPE
-from app.entity import TeachingIntent, PptOutline, SlideContent
+from app.entity import TeachingIntent, PptOutline, SlideContent, GenerationManifest
 from app.agents.services.llm_service import llm_service
 from app.config import settings
 from app.agents.services.filename_utils import sanitize_filename
@@ -344,11 +344,11 @@ class PptGeneratorService:
         session_id: str,
         reference_summary: str = "",
         rag_context: str = "",
-    ) -> tuple[str, PptOutline]:
+    ) -> GenerationManifest:
         """完整生成流程：生成大纲 → 创建PPTX
 
         Returns:
-            (output_path, outline) 元组
+            GenerationManifest with the PPTX as primary and outline as metadata.
         """
         # 1. 生成大纲
         outline = await self.generate_outline(intent, reference_summary, rag_context)
@@ -362,7 +362,12 @@ class PptGeneratorService:
         output_path = os.path.join(output_dir, f"{safe_title}_{unique_id}.pptx")
         self.create_pptx(outline, output_path)
 
-        return output_path, outline
+        return GenerationManifest(
+            primary=output_path,
+            kind="ppt",
+            assets={},
+            metadata=outline.model_dump(),
+        )
 
 
 # 全局实例

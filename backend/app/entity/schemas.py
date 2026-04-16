@@ -211,22 +211,19 @@ class ModifyRequest(BaseModel):
     """修改请求"""
     session_id: str
     courseware_id: Optional[str] = None
-    target_version_id: Optional[str] = None
-    target_kind: str = "ppt"             # 'ppt', 'word', 'game' 等
-    modification: str                    # 教师的修改意见
+    target_file_id: Optional[str] = None             # edit 时指定基于哪个文件版本
+    target_ppt_file_id: Optional[str] = None         # modify 时指定 PPT 父节点
+    target_word_file_id: Optional[str] = None        # modify 时指定 Word 父节点
+    target_kind: str = "ppt"                         # 'ppt', 'word', 'game' 等
+    modification: str                                # 教师的修改意见
 
 
-class CoursewareVersionResponse(BaseModel):
-    """课件版本响应"""
-    id: str
-    session_id: str
-    version_num: int
-    pptx_file_path: Optional[str] = None
-    js_file_path: Optional[str] = None
-    word_file_path: Optional[str] = None
-    user_prompt: Optional[str] = None
-    created_at: datetime
-    parent_version_id: Optional[str] = None
+class GenerationManifest(BaseModel):
+    """生成器统一返回的产物清单"""
+    primary: str                                     # 主产物路径（.pptx / .docx / .html）
+    kind: str                                        # "ppt" / "word" / "game"
+    assets: Dict[str, List[str]] = Field(default_factory=dict)  # {"script": ["x.js"], "image": ["a.png"]}
+    metadata: Optional[Dict[str, Any]] = None        # 主产物的元数据（PPT 大纲 / 教案结构等）
 
 
 class KnowledgeUploadRequest(BaseModel):

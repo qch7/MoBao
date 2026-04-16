@@ -7,7 +7,7 @@ from docx.shared import Inches, Pt, Cm, RGBColor
 from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.oxml.ns import qn
-from app.entity import TeachingIntent, LessonPlan
+from app.entity import TeachingIntent, LessonPlan, GenerationManifest
 from app.agents.services.llm_service import llm_service
 from app.config import settings
 from app.agents.services.filename_utils import sanitize_filename
@@ -46,7 +46,7 @@ class WordGeneratorService:
         session_id: str,
         original_metadata_json: dict,
         user_prompt: str,
-    ) -> tuple[str, LessonPlan]:
+    ) -> GenerationManifest:
         """对已有的教案结构进行局部修改"""
         prompt = (
             "你是一个专业的教案编辑专家。\n"
@@ -70,10 +70,15 @@ class WordGeneratorService:
         os.makedirs(output_dir, exist_ok=True)
         safe_title = sanitize_filename(new_plan.title)
         output_path = os.path.join(output_dir, f"edited_{unique_id}_{safe_title}-教案.docx")
-        
+
         self.create_docx(new_plan, output_path)
-        
-        return output_path, new_plan
+
+        return GenerationManifest(
+            primary=output_path,
+            kind="word",
+            assets={},
+            metadata=new_plan.model_dump(),
+        )
 
     def _set_cell_shading(self, cell, color_hex: str):
         """设置单元格背景色"""
@@ -230,11 +235,11 @@ class WordGeneratorService:
         session_id: str,
         reference_summary: str = "",
         rag_context: str = "",
-    ) -> tuple[str, LessonPlan]:
+    ) -> GenerationManifest:
         """完整生成流程
 
         Returns:
-            (output_path, plan) 元组
+            GenerationManifest with the DOCX as primary and lesson plan as metadata.
         """
         plan = await self.generate_lesson_plan(intent, reference_summary, rag_context)
 
@@ -246,7 +251,12 @@ class WordGeneratorService:
         output_path = os.path.join(output_dir, f"{safe_title}_{unique_id}-教案.docx")
         self.create_docx(plan, output_path)
 
-        return output_path, plan
+        return GenerationManifest(
+            primary=output_path,
+            kind="word",
+            assets={},
+            metadata=plan.model_dump(),
+        )
 
 
 # 全局实例

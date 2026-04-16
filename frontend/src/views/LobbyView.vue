@@ -283,6 +283,13 @@
                 @click="viewInWorkshop()"
               >查看</button>
               <button
+                v-if="file.category === 'produced' && file.has_versions"
+                type="button"
+                class="action-btn action-btn-secondary"
+                title="版本历史"
+                @click="openVersionDrawer(file)"
+              >版本</button>
+              <button
                 v-if="file.category === 'produced'"
                 type="button"
                 class="action-btn"
@@ -309,6 +316,27 @@
           <router-link to="/chat" class="btn btn-sm btn-primary">开始新对话</router-link>
         </EmptyStateArt>
       </section>
+
+      <!-- 版本树抽屉 -->
+      <el-drawer
+        v-model="versionDrawerVisible"
+        title="版本历史"
+        direction="rtl"
+        size="360px"
+        :append-to-body="true"
+      >
+        <FileVersionTree
+          :nodes="drawerTreeNodes"
+          :current-file-id="drawerSelectedFileId"
+          @select="onDrawerFileSelect"
+        />
+        <FileAssetPanel
+          v-if="drawerAssets.length > 0"
+          :assets="drawerAssets"
+          @download="downloadProducedFileById"
+          style="margin-top: 16px"
+        />
+      </el-drawer>
 
       <!-- 快速功能 -->
       <section class="quick-nav-section anim-4">
@@ -365,10 +393,12 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import api, { workspaceApi } from '../api'
+import api, { workspaceApi, coursewareApi } from '../api'
 import { formatFileSize, getFileTypeLabel } from '../utils/fileDisplay'
 import FileIcon from '../components/FileIcon.vue'
 import EmptyStateArt from '../components/EmptyStateArt.vue'
+import FileVersionTree from '../components/generate/FileVersionTree.vue'
+import FileAssetPanel from '../components/generate/FileAssetPanel.vue'
 // ── 路由 ──
 const router = useRouter()
 
@@ -417,6 +447,12 @@ const donutSegments = computed(() => {
 
 // Phase 2: 批量选择
 const selectedFiles = ref([])
+
+// 版本树抽屉
+const versionDrawerVisible = ref(false)
+const drawerTreeNodes = ref([])
+const drawerSelectedFileId = ref('')
+const drawerAssets = ref([])
 
 // ── Computed ──
 const selectedSession = computed(() =>
@@ -665,6 +701,57 @@ const viewUploadedFile = async (file) => {
     a.click()
     document.body.removeChild(a)
     URL.revokeObjectURL(blobUrl)
+  } catch {
+    ElMessage.error('文件下载失败，请重试。')
+  }
+}
+
+// ── 版本树抽屉操作 ──
+
+const openVersionDrawer = async (file) => {
+  if (!selectedSessionId.value || !file.kind) return
+  versionDrawerVisible.value = true
+  drawerSelectedFileId.value = file.id
+  try {
+    const resp = await coursewareApi.getFileTree(selectedSessionId.value, file.kind)
+    drawerTreeNodes.value = resp.data || []
+  } catch {
+    drawerTreeNodes.value = []
+  }
+  // Load assets for the selected file
+  try {
+    const resp = await coursewareApi.getFileAssets(file.id)
+    drawerAssets.value = resp.data || []
+  } catch {
+    drawerAssets.value = []
+  }
+}
+
+const onDrawerFileSelect = async (fileId) => {
+  drawerSelectedFileId.value = fileId
+  try {
+    const resp = await coursewareApi.getFileAssets(fileId)
+    drawerAssets.value = resp.data || []
+  } catch {
+    drawerAssets.value = []
+  }
+}
+
+const downloadProducedFileById = async (fileId) => {
+  try {
+    const response = await coursewareApi.downloadFileBlob(fileId)
+    const blob = response.data
+    const disposition = response.headers?.['content-disposition'] || ''
+    const match = disposition.match(/filename\*?=(?:UTF-8'')?([^;\n]+)/i)
+    const filename = match ? decodeURIComponent(match[1].replace(/"/g, '')) : 'download'
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    URL.revokeObjectURL(url)
   } catch {
     ElMessage.error('文件下载失败，请重试。')
   }

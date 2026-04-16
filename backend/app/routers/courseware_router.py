@@ -13,8 +13,9 @@ from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
-from app.entity import GenerateRequest, ModifyRequest, CoursewareStatus, TeachingIntent
-from app.entity.db import DBChatSession, DBCoursewareResult, DBUploadedFile, DBChatMessage, DBUser, DBOutputedFile
+from app.entity import GenerateRequest, ModifyRequest, CoursewareStatus, TeachingIntent, GenerationManifest
+from app.entity.db import DBChatSession, DBCoursewareResult, DBUploadedFile, DBChatMessage, DBUser, DBOutputedFile, DBFileSeqCounter
+from sqlalchemy import text
 from app.agents.services.codex_ppt_generator import codex_ppt_generator_service
 from app.agents.services.ppt_generator import ppt_generator_service
 from app.agents.services.word_generator import word_generator_service
@@ -200,89 +201,114 @@ async def _collect_context(
     return reference_summary, rag_context
 
 
-async def _scan_and_register_outputs(
+async def _allocate_seq(db: AsyncSession, session_id: _uuid.UUID, kind: str) -> int:
+    """通过 file_seq_counters 表的 upsert + 行锁原子分配 seq。"""
+    result = await db.execute(
+        text(
+            "INSERT INTO file_seq_counters (session_id, kind, next_seq) "
+            "VALUES (:sid, :kind, 2) "
+            "ON CONFLICT (session_id, kind) "
+            "DO UPDATE SET next_seq = file_seq_counters.next_seq + 1 "
+            "RETURNING next_seq - 1 AS seq"
+        ),
+        {"sid": session_id, "kind": kind},
+    )
+    row = result.fetchone()
+    return row[0]
+
+
+async def _register_file(
     db: AsyncSession,
-    output_dir: str,
+    file_path: str,
+    kind: str,
+    *,
     user_id: _uuid.UUID,
     session_id: _uuid.UUID,
     courseware_id: _uuid.UUID,
-    metadata_map: dict[str, dict] = None,
-) -> list[DBOutputedFile]:
-    """扫描 output_dir 下所有文件，为新增的文件创建 DBOutputedFile 记录。
-    如果文件已在数据库中，则跳过（避免重复插入）。"""
-    if metadata_map is None:
-        metadata_map = {}
+    parent_file_id: _uuid.UUID | None = None,
+    primary_file_id: _uuid.UUID | None = None,
+    user_prompt: str | None = None,
+    metadata_json: dict | None = None,
+) -> DBOutputedFile:
+    """注册单个产出文件。主产物自动分配 seq，副产物 seq=0。"""
+    seq = 0
+    if primary_file_id is None:
+        # 主产物：分配唯一递增 seq
+        seq = await _allocate_seq(db, session_id, kind)
 
-    dir_path = Path(output_dir)
-    if not dir_path.is_dir():
-        logger.warning("产出目录不存在，跳过扫描: %s", output_dir)
-        return []
-
-    # 先查出数据库中该课件已绑定的所有文件记录（用于同名更新）
-    exist_result = await db.execute(
-        select(DBOutputedFile)
-        .where(DBOutputedFile.courseware_id == courseware_id)
+    record = DBOutputedFile(
+        user_id=user_id,
+        session_id=session_id,
+        courseware_id=courseware_id,
+        kind=kind,
+        filename=os.path.basename(file_path),
+        file_path=file_path,
+        file_size=_safe_getsize(file_path),
+        parent_file_id=parent_file_id,
+        primary_file_id=primary_file_id,
+        user_prompt=user_prompt,
+        seq=seq,
+        metadata_json=metadata_json,
     )
-    existing_records: dict[str, DBOutputedFile] = {
-        r.filename: r for r in exist_result.scalars().all()
-    }
+    db.add(record)
+    await db.flush()
+    return record
 
-    registered: list[DBOutputedFile] = []
-    added_count = 0
-    updated_count = 0
-    
-    for file_path in sorted(dir_path.iterdir()):
-        if not file_path.is_file():
-            continue
 
-        # 跳过预览用的 PDF 文件
-        if file_path.name.endswith(".preview.pdf"):
-            continue
+class _RegistrationResult:
+    """注册结果，支持 .primary 直接访问主产物，.values() 返回所有记录的扁平列表。"""
 
-        filename = file_path.name
-        kind = _infer_kind(filename)
-        meta = metadata_map.get(kind)
-        
-        # 同名文件已存在：更新 file_path / file_size / metadata
-        if filename in existing_records:
-            existing = existing_records[filename]
-            existing.file_path = str(file_path)
-            existing.file_size = _safe_getsize(str(file_path))
-            if meta:
-                existing.metadata_json = meta
-            updated_count += 1
-            continue
+    def __init__(self, primary: DBOutputedFile):
+        self.primary = primary
+        self._all: list[DBOutputedFile] = [primary]
 
-        # 新文件
+    def add(self, record: DBOutputedFile):
+        self._all.append(record)
 
-        record = DBOutputedFile(
-            user_id=user_id,
-            session_id=session_id,
-            courseware_id=courseware_id,
-            kind=kind,
-            filename=filename,
-            file_path=str(file_path),
-            file_size=_safe_getsize(str(file_path)),
-            metadata_json=meta,
-        )
-        db.add(record)
-        registered.append(record)
-        added_count += 1
+    def values(self) -> list[DBOutputedFile]:
+        return list(self._all)
 
-    if added_count > 0 or updated_count > 0:
-        await db.flush()
-        logger.info(
-            "动态扫描目录 %s，新增 %d 个文件，更新 %d 个已有文件",
-            output_dir, added_count, updated_count,
-        )
 
-    # 查出合并后的全量列表并返回
-    final_result = await db.execute(
-        select(DBOutputedFile)
-        .where(DBOutputedFile.courseware_id == courseware_id)
-        .order_by(DBOutputedFile.created_at.desc())
+async def _register_generation_outputs(
+    db: AsyncSession,
+    manifest: GenerationManifest,
+    *,
+    user_id: _uuid.UUID,
+    session_id: _uuid.UUID,
+    courseware_id: _uuid.UUID,
+    parent_file_id: _uuid.UUID | None = None,
+    user_prompt: str | None = None,
+) -> _RegistrationResult:
+    """注册 GenerationManifest 中的主产物及其副产物。
+
+    Returns:
+        _RegistrationResult — .primary 为主产物，.values() 为所有记录的扁平列表。
+    """
+    # 1. 注册主产物
+    primary_record = await _register_file(
+        db, manifest.primary, manifest.kind,
+        user_id=user_id,
+        session_id=session_id,
+        courseware_id=courseware_id,
+        parent_file_id=parent_file_id,
+        user_prompt=user_prompt,
+        metadata_json=manifest.metadata,
     )
-    return list(final_result.scalars().all())
+    result = _RegistrationResult(primary_record)
+
+    # 2. 注册副产物（script, image, ...）
+    for asset_kind, paths in manifest.assets.items():
+        for path in paths:
+            asset_record = await _register_file(
+                db, path, asset_kind,
+                user_id=user_id,
+                session_id=session_id,
+                courseware_id=courseware_id,
+                primary_file_id=primary_record.id,
+            )
+            result.add(asset_record)
+
+    return result
 
 
 def _serialize_output_file(f: DBOutputedFile) -> dict:
@@ -291,6 +317,10 @@ def _serialize_output_file(f: DBOutputedFile) -> dict:
         "kind": f.kind,
         "filename": f.filename,
         "file_size": f.file_size,
+        "seq": f.seq,
+        "parent_file_id": str(f.parent_file_id) if f.parent_file_id else None,
+        "primary_file_id": str(f.primary_file_id) if f.primary_file_id else None,
+        "user_prompt": f.user_prompt,
         "metadata": f.metadata_json,
         "created_at": f.created_at.isoformat() if f.created_at else None,
     }
@@ -331,14 +361,15 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
         # 收集上下文（附件摘要 + RAG）
         reference_summary, rag_context = await _collect_context(db, session, intent)
 
+        all_registered: list[DBOutputedFile] = []
+
         # 生成PPT（优先 Codex，fallback python-pptx）
         if request.generate_ppt:
-            ppt_outline = None
             try:
-                _codex_pptx, _codex_js = await codex_ppt_generator_service.generate(
-                    intent=intent, 
-                    session_id=str(session.id), 
-                    reference_summary=reference_summary, 
+                ppt_manifest = await codex_ppt_generator_service.generate(
+                    intent=intent,
+                    session_id=str(session.id),
+                    reference_summary=reference_summary,
                     rag_context=rag_context,
                     blueprint=session.blueprint,
                     enable_web_search=request.enable_web_search,
@@ -346,59 +377,48 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
                 )
             except Exception as codex_err:
                 logger.warning(f"Codex PPT 生成失败，回退到 python-pptx: {codex_err}")
-                _, ppt_outline = await ppt_generator_service.generate(
+                ppt_manifest = await ppt_generator_service.generate(
                     intent, str(session.id), reference_summary, rag_context
                 )
-            if ppt_outline is not None:
-                metadata_map["ppt"] = ppt_outline.model_dump()
+            ppt_records = await _register_generation_outputs(
+                db, ppt_manifest,
+                user_id=user.id,
+                session_id=session.id,
+                courseware_id=db_result.id,
+                user_prompt="原始生成",
+            )
+            all_registered.extend(ppt_records.values())
 
         # 生成Word教案
         if request.generate_word:
-            _, lesson_plan = await word_generator_service.generate(
-                intent=intent, 
-                session_id=str(session.id), 
-                reference_summary=reference_summary, 
+            word_manifest = await word_generator_service.generate(
+                intent=intent,
+                session_id=str(session.id),
+                reference_summary=reference_summary,
                 rag_context=rag_context,
             )
-            if lesson_plan is not None:
-                metadata_map["word"] = lesson_plan.model_dump()
+            word_records = await _register_generation_outputs(
+                db, word_manifest,
+                user_id=user.id,
+                session_id=session.id,
+                courseware_id=db_result.id,
+                user_prompt="原始生成",
+            )
+            all_registered.extend(word_records.values())
 
         # 生成互动游戏
         if request.generate_game:
-            await game_generator_service.generate(
+            game_manifest = await game_generator_service.generate(
                 intent, str(session.id), request.game_type
             )
-
-        # 扫描产出目录，批量入库
-        output_dir = os.path.join(settings.OUTPUT_DIR, str(session.id))
-        files = await _scan_and_register_outputs(
-            db=db,
-            output_dir=output_dir,
-            user_id=user.id,
-            session_id=session.id,
-            courseware_id=db_result.id,
-            metadata_map=metadata_map,
-        )
-
-        from app.entity.db import DBCoursewareVersion
-        version_exists = await db.execute(select(DBCoursewareVersion).where(DBCoursewareVersion.session_id == session.id))
-        if not version_exists.scalars().first():
-            js_file = next((f for f in files if f.kind == 'script'), None)
-            ppt_file = next((f for f in files if f.kind == 'ppt'), None)
-            word_file = next((f for f in files if f.kind == 'word'), None)
-            
-            if js_file or ppt_file or word_file:
-                v0 = DBCoursewareVersion(
-                    session_id=session.id,
-                    courseware_id=db_result.id,
-                    parent_version_id=None,
-                    version_num=0,
-                    js_file_path=js_file.file_path if js_file else None,
-                    pptx_file_path=ppt_file.file_path if ppt_file else None,
-                    word_file_path=word_file.file_path if word_file else None,
-                    user_prompt="原始生成(初始版本)"
-                )
-                db.add(v0)
+            game_records = await _register_generation_outputs(
+                db, game_manifest,
+                user_id=user.id,
+                session_id=session.id,
+                courseware_id=db_result.id,
+                user_prompt="原始生成",
+            )
+            all_registered.extend(game_records.values())
 
         db_result.status = CoursewareStatus.COMPLETED.value
         await db.flush()
@@ -406,7 +426,7 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
         return {
             "id": str(db_result.id),
             "status": db_result.status,
-            "files": [_serialize_output_file(f) for f in files],
+            "files": [_serialize_output_file(f) for f in all_registered],
             "message": "课件生成成功！",
         }
 
@@ -471,8 +491,9 @@ async def get_courseware_by_session(session_id: str, user: DBUser = Depends(get_
     if not db_result:
         if not has_files:
             raise HTTPException(status_code=404, detail="未找到该会话关联的课件")
-        
-        # 智能体可能绕过了/generate接口直接写入了文件，我们需要为其懒加载一个 CoursewareResult
+
+        # 智能体可能绕过了 /generate 接口直接写入了文件，懒加载一个空壳 CoursewareResult 防止 404。
+        # 注意：不再扫描目录注册文件。多智能体写入的文件需要由智能体自身调用注册链路完成登记。
         session_exec = await db.execute(
             select(DBChatSession).where(
                 DBChatSession.id == _uuid.UUID(session_id),
@@ -482,27 +503,16 @@ async def get_courseware_by_session(session_id: str, user: DBUser = Depends(get_
         chat_session = session_exec.scalar_one_or_none()
         if not chat_session:
             raise HTTPException(status_code=404, detail="会话不存在")
-            
+
         db_result = DBCoursewareResult(
             session_id=chat_session.id,
-            status=CoursewareStatus.COMPLETED.value
+            status=CoursewareStatus.COMPLETED.value,
         )
         db.add(db_result)
         await db.flush()
-
-        # 仅在懒加载创建记录时做一次初始化扫描
-        # ℹ️ 已知局限：若目录里混有多次离线生成的产物，它们会被全部归属到这个全新课件。
-        # 这是“智能体绕过/generate直接写文件”场景的已知不精确行为，仅作为最后兜底。
-        files = await _scan_and_register_outputs(
-            db=db,
-            output_dir=output_dir,
-            user_id=user.id,
-            session_id=db_result.session_id,
-            courseware_id=db_result.id,
-        )
         await db.commit()
+        files = []
     else:
-        # 非懒加载路径：只查已注册的文件（不扫描目录）
         files_result = await db.execute(
             select(DBOutputedFile)
             .where(DBOutputedFile.courseware_id == db_result.id)
@@ -535,11 +545,19 @@ async def list_courseware_files(courseware_id: str, user: DBUser = Depends(get_c
     return [_serialize_output_file(f) for f in files]
 
 
-@router.get("/session/{session_id}/versions")
-async def list_courseware_versions(session_id: str, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    """获取与某个会话关联的所有修改版本列表"""
-    from app.entity.db import DBCoursewareVersion
-    
+# ─── 版本树 / 副产物 API ──────────────────────────────────
+
+@router.get("/session/{session_id}/files/tree")
+async def get_file_version_tree(
+    session_id: str,
+    kind: str = "ppt",
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """返回某 session 下指定 kind 的主产物版本树。
+
+    每个节点包含 seq（全局唯一标签）、depth（距根的层级深度）、asset_count（副产物数量）。
+    """
     # 鉴权
     session_result = await db.execute(
         select(DBChatSession).where(
@@ -550,50 +568,101 @@ async def list_courseware_versions(session_id: str, user: DBUser = Depends(get_c
     if not session_result.scalar_one_or_none():
         raise HTTPException(status_code=404, detail="会话不存在")
 
-    versions_result = await db.execute(
-        select(DBCoursewareVersion)
-        .where(DBCoursewareVersion.session_id == _uuid.UUID(session_id))
-        .order_by(DBCoursewareVersion.version_num.asc())
-    )
-    
-    versions = versions_result.scalars().all()
-    
-    # 辅助函数：按 file_path 反查 file_id（仅当存储的 file_id 为空时回退）
-    async def _resolve_file_id_fallback(file_path: str, sid: _uuid.UUID) -> str | None:
-        if not file_path:
-            return None
-        r = await db.execute(
-            select(DBOutputedFile.id).where(
-                DBOutputedFile.file_path == file_path,
-                DBOutputedFile.session_id == sid,
-            )
+    sid = _uuid.UUID(session_id)
+
+    # 查出该 kind 的所有主产物（primary_file_id IS NULL）
+    files_result = await db.execute(
+        select(DBOutputedFile)
+        .where(
+            DBOutputedFile.session_id == sid,
+            DBOutputedFile.kind == kind,
+            DBOutputedFile.primary_file_id.is_(None),
         )
-        fid = r.scalars().first()
-        return str(fid) if fid else None
+        .order_by(DBOutputedFile.seq.asc())
+    )
+    files = list(files_result.scalars().all())
+
+    if not files:
+        return []
+
+    # 构建 id → file 映射和 id → children 映射
+    file_map = {f.id: f for f in files}
+
+    # 计算 depth（距根的层级数）
+    def _calc_depth(f: DBOutputedFile) -> int:
+        depth = 0
+        visited = set()
+        cur = f
+        while cur.parent_file_id and cur.parent_file_id in file_map and cur.id not in visited:
+            visited.add(cur.id)
+            cur = file_map[cur.parent_file_id]
+            depth += 1
+        return depth
+
+    # 批量查询副产物数量
+    asset_count_result = await db.execute(
+        text(
+            "SELECT primary_file_id, COUNT(*) "
+            "FROM outputed_files "
+            "WHERE session_id = :sid AND primary_file_id IS NOT NULL "
+            "GROUP BY primary_file_id"
+        ),
+        {"sid": sid},
+    )
+    asset_counts = {row[0]: row[1] for row in asset_count_result.fetchall()}
 
     result = []
-    sid = _uuid.UUID(session_id)
-    for v in versions:
-        # 优先用存储的 file_id，旧数据回退到运行时反查
-        ppt_fid = str(v.ppt_file_id) if v.ppt_file_id else await _resolve_file_id_fallback(v.pptx_file_path, sid)
-        js_fid = str(v.js_file_id) if v.js_file_id else await _resolve_file_id_fallback(v.js_file_path, sid)
-        word_fid = str(v.word_file_id) if v.word_file_id else await _resolve_file_id_fallback(v.word_file_path, sid)
+    for f in files:
         result.append({
-            "id": str(v.id),
-            "session_id": str(v.session_id),
-            "version_num": v.version_num,
-            "parent_version_id": str(v.parent_version_id) if v.parent_version_id else None,
-            "user_prompt": v.user_prompt,
-            "pptx_file_path": v.pptx_file_path,
-            "js_file_path": v.js_file_path,
-            "word_file_path": v.word_file_path,
-            "ppt_file_id": ppt_fid,
-            "js_file_id": js_fid,
-            "word_file_id": word_fid,
-            "created_at": v.created_at.isoformat() if v.created_at else None,
+            "id": str(f.id),
+            "filename": f.filename,
+            "seq": f.seq,
+            "user_prompt": f.user_prompt,
+            "parent_file_id": str(f.parent_file_id) if f.parent_file_id else None,
+            "depth": _calc_depth(f),
+            "created_at": f.created_at.isoformat() if f.created_at else None,
+            "metadata": f.metadata_json,
+            "asset_count": asset_counts.get(f.id, 0),
         })
-        
+
     return result
+
+
+@router.get("/files/{file_id}/assets")
+async def get_file_assets(
+    file_id: str,
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """返回某个主产物的所有副产物（script, image 等）。"""
+    # 校验主产物归属
+    primary_result = await db.execute(
+        select(DBOutputedFile).where(
+            DBOutputedFile.id == _uuid.UUID(file_id),
+            DBOutputedFile.user_id == user.id,
+        )
+    )
+    primary = primary_result.scalar_one_or_none()
+    if not primary:
+        raise HTTPException(status_code=404, detail="文件不存在")
+
+    assets_result = await db.execute(
+        select(DBOutputedFile)
+        .where(DBOutputedFile.primary_file_id == primary.id)
+        .order_by(DBOutputedFile.kind, DBOutputedFile.created_at)
+    )
+    assets = assets_result.scalars().all()
+
+    return [
+        {
+            "id": str(a.id),
+            "kind": a.kind,
+            "filename": a.filename,
+            "file_size": a.file_size,
+            "created_at": a.created_at.isoformat() if a.created_at else None,
+        }
+        for a in assets
+    ]
 
 
 # ─── 通用文件下载 / 预览 ───────────────────────────────────
@@ -774,12 +843,11 @@ async def preview_game(courseware_id: str, user: DBUser = Depends(get_current_us
 
 @router.post("/modify")
 async def modify_courseware(request: ModifyRequest, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    """根据教师修改意见重新生成课件"""
+    """根据教师修改意见重新生成课件（整体重做）"""
     db_result = await _get_courseware(db, request.courseware_id, user.id)
     if not db_result:
         raise HTTPException(status_code=404, detail="课件不存在")
 
-    # 获取关联的会话
     session_result = await db.execute(
         select(DBChatSession).where(DBChatSession.id == db_result.session_id)
     )
@@ -787,137 +855,96 @@ async def modify_courseware(request: ModifyRequest, user: DBUser = Depends(get_c
     if not session or not session.teaching_intent:
         raise HTTPException(status_code=400, detail="会话或意图不存在")
 
-    # 将修改意见加入意图
     intent_data = dict(session.teaching_intent)
     intent_data["additional_notes"] = intent_data.get("additional_notes", "") + f"\n【修改意见】{request.modification}"
     intent = TeachingIntent(**intent_data)
 
-    # 重建上下文（与首次生成一致）
     reference_summary, rag_context = await _collect_context(db, session, intent)
 
-    # 查询该课件已有的文件类型，用于决定重新生成哪些
+    # 查询该课件已有的文件类型
     existing_files_result = await db.execute(
         select(DBOutputedFile.kind)
         .where(DBOutputedFile.courseware_id == db_result.id)
     )
     existing_kinds = set(existing_files_result.scalars().all())
 
-    metadata_map: dict[str, dict] = {}
+    # 解析父节点：优先前端传入，兼容旧调用 fallback 取最新
+    parent_inferred = False
+
+    async def _resolve_parent(target_file_id: str | None, kind: str) -> _uuid.UUID | None:
+        nonlocal parent_inferred
+        if target_file_id:
+            return _uuid.UUID(target_file_id)
+        # Fallback：取同 session+kind 最新主产物
+        r = await db.execute(
+            select(DBOutputedFile.id)
+            .where(
+                DBOutputedFile.session_id == db_result.session_id,
+                DBOutputedFile.kind == kind,
+                DBOutputedFile.primary_file_id.is_(None),  # 仅主产物
+            )
+            .order_by(DBOutputedFile.seq.desc())
+        )
+        fid = r.scalars().first()
+        if fid:
+            parent_inferred = True
+        return fid
 
     try:
-        generated_paths: list[str] = []  # 收集本次生成的文件路径
+        all_registered: list[DBOutputedFile] = []
 
-        # 重新生成PPT
         if "ppt" in existing_kinds:
-            ppt_outline = None
+            ppt_parent_id = await _resolve_parent(request.target_ppt_file_id, "ppt")
             try:
-                ppt_path, js_path = await codex_ppt_generator_service.generate(
-                    intent=intent, 
+                ppt_manifest = await codex_ppt_generator_service.generate(
+                    intent=intent,
                     session_id=str(db_result.session_id),
                     reference_summary=reference_summary,
                     rag_context=rag_context,
                     blueprint=session.blueprint,
                 )
-                generated_paths.append(ppt_path)
-                if js_path:
-                    generated_paths.append(js_path)
             except Exception as codex_err:
                 logger.warning(f"Codex PPT 修改生成失败，回退: {codex_err}")
-                ppt_path, ppt_outline = await ppt_generator_service.generate(
+                ppt_manifest = await ppt_generator_service.generate(
                     intent, str(db_result.session_id),
                     reference_summary=reference_summary,
                     rag_context=rag_context,
                 )
-                generated_paths.append(ppt_path)
-            if ppt_outline is not None:
-                metadata_map["ppt"] = ppt_outline.model_dump()
+            ppt_records = await _register_generation_outputs(
+                db, ppt_manifest,
+                user_id=user.id,
+                session_id=db_result.session_id,
+                courseware_id=db_result.id,
+                parent_file_id=ppt_parent_id,
+                user_prompt=request.modification,
+            )
+            all_registered.extend(ppt_records.values())
 
-        # 重新生成Word
         if "word" in existing_kinds:
-            word_path, lesson_plan = await word_generator_service.generate(
-                intent=intent, 
+            word_parent_id = await _resolve_parent(request.target_word_file_id, "word")
+            word_manifest = await word_generator_service.generate(
+                intent=intent,
                 session_id=str(db_result.session_id),
                 reference_summary=reference_summary,
                 rag_context=rag_context,
             )
-            generated_paths.append(word_path)
-            if lesson_plan is not None:
-                metadata_map["word"] = lesson_plan.model_dump()
-
-        # 只注册本次生成器返回的文件（不扫描目录）
-        async def _register_single_file(fpath: str, kind: str, meta=None):
-            if not fpath or not os.path.exists(fpath):
-                return None
-            exist_check = await db.execute(
-                select(DBOutputedFile).where(
-                    DBOutputedFile.file_path == fpath,
-                    DBOutputedFile.courseware_id == db_result.id,
-                )
-            )
-            existing = exist_check.scalar_one_or_none()
-            if existing:
-                return existing
-            record = DBOutputedFile(
+            word_records = await _register_generation_outputs(
+                db, word_manifest,
                 user_id=user.id,
                 session_id=db_result.session_id,
                 courseware_id=db_result.id,
-                kind=kind,
-                filename=os.path.basename(fpath),
-                file_path=fpath,
-                file_size=_safe_getsize(fpath),
-                metadata_json=meta,
+                parent_file_id=word_parent_id,
+                user_prompt=request.modification,
             )
-            db.add(record)
-            await db.flush()
-            return record
-
-        for gpath in generated_paths:
-            kind = _infer_kind(os.path.basename(gpath))
-            await _register_single_file(gpath, kind, metadata_map.get(kind))
-
-        # 查出已注册文件用于构建版本记录
-        all_files_result = await db.execute(
-            select(DBOutputedFile)
-            .where(DBOutputedFile.courseware_id == db_result.id)
-            .order_by(DBOutputedFile.created_at.desc())
-        )
-        files = list(all_files_result.scalars().all())
-
-        from app.entity.db import DBCoursewareVersion
-        version_result = await db.execute(
-            select(DBCoursewareVersion)
-            .where(DBCoursewareVersion.session_id == db_result.session_id)
-            .order_by(DBCoursewareVersion.version_num.desc())
-        )
-        parent_version = version_result.scalars().first()
-        
-        js_file = next((f for f in files if f.kind == 'script'), None)
-        ppt_file = next((f for f in files if f.kind == 'ppt'), None)
-        word_file = next((f for f in files if f.kind == 'word'), None)
-        
-        if js_file or ppt_file or word_file:
-            next_version_num = (parent_version.version_num + 1) if parent_version else 0
-            new_version = DBCoursewareVersion(
-                session_id=db_result.session_id,
-                courseware_id=db_result.id,
-                parent_version_id=parent_version.id if parent_version else None,
-                version_num=next_version_num,
-                js_file_path=js_file.file_path if js_file else (parent_version.js_file_path if parent_version else None),
-                pptx_file_path=ppt_file.file_path if ppt_file else (parent_version.pptx_file_path if parent_version else None),
-                word_file_path=word_file.file_path if word_file else (parent_version.word_file_path if parent_version else None),
-                ppt_file_id=ppt_file.id if ppt_file else (parent_version.ppt_file_id if parent_version else None),
-                word_file_id=word_file.id if word_file else (parent_version.word_file_id if parent_version else None),
-                js_file_id=js_file.id if js_file else (parent_version.js_file_id if parent_version else None),
-                user_prompt=request.modification
-            )
-            db.add(new_version)
+            all_registered.extend(word_records.values())
 
         await db.flush()
 
         return {
             "id": str(db_result.id),
             "status": "completed",
-            "files": [_serialize_output_file(f) for f in files],
+            "files": [_serialize_output_file(f) for f in all_registered],
+            "parent_inferred": parent_inferred,
             "message": "课件已根据修改意见重新生成",
         }
     except Exception as e:
@@ -926,54 +953,67 @@ async def modify_courseware(request: ModifyRequest, user: DBUser = Depends(get_c
 
 @router.post("/edit")
 async def edit_courseware_via_patch(request: ModifyRequest, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    """基于补丁机制对已有课件脚本进行对话式修改"""
-    from app.entity.db import DBCoursewareVersion
-    
-    # 1. 查找依赖项：session 和 最初始的 script 文件
+    """基于补丁机制对已有课件进行对话式修改"""
+    # 1. 查找会话
     session_result = await db.execute(
         select(DBChatSession).where(
             DBChatSession.id == request.session_id,
-            DBChatSession.user_id == user.id
+            DBChatSession.user_id == user.id,
         )
     )
     session = session_result.scalar_one_or_none()
     if not session:
         raise HTTPException(status_code=404, detail="会话不存在")
 
-    # 找到最近的一个版本（校验归属：必须属于当前会话）
-    if request.target_version_id:
-        version_result = await db.execute(
-            select(DBCoursewareVersion).where(
-                DBCoursewareVersion.id == request.target_version_id,
-                DBCoursewareVersion.session_id == session.id,
+    # 2. 解析目标文件（前端传 target_file_id，否则 fallback 取最新主产物）
+    parent_file: DBOutputedFile | None = None
+    if request.target_file_id:
+        pf_result = await db.execute(
+            select(DBOutputedFile).where(
+                DBOutputedFile.id == _uuid.UUID(request.target_file_id),
+                DBOutputedFile.session_id == session.id,
+                DBOutputedFile.user_id == user.id,
             )
         )
-        parent_version = version_result.scalar_one_or_none()
-        if not parent_version:
-            raise HTTPException(status_code=403, detail="目标版本不存在或不属于当前会话")
+        parent_file = pf_result.scalar_one_or_none()
+        if not parent_file:
+            raise HTTPException(status_code=403, detail="目标文件不存在或不属于当前会话")
     else:
-        version_result = await db.execute(
-            select(DBCoursewareVersion)
-            .where(DBCoursewareVersion.session_id == session.id)
-            .order_by(DBCoursewareVersion.version_num.desc())
+        # Fallback: 取 target_kind 的最新主产物
+        fallback_kind = request.target_kind
+        pf_result = await db.execute(
+            select(DBOutputedFile)
+            .where(
+                DBOutputedFile.session_id == session.id,
+                DBOutputedFile.kind == fallback_kind,
+                DBOutputedFile.primary_file_id.is_(None),
+            )
+            .order_by(DBOutputedFile.seq.desc())
         )
-        parent_version = version_result.scalars().first()
+        parent_file = pf_result.scalars().first()
 
-    js_file_path = parent_version.js_file_path if parent_version else None
-    pptx_file_path = parent_version.pptx_file_path if parent_version else None
-    word_file_path = parent_version.word_file_path if parent_version else None
-    parent_version_id = parent_version.id if parent_version else None
-    next_version_num = (parent_version.version_num + 1) if parent_version else 1
-    
-    metadata_map = {}
+    edit_manifest: GenerationManifest | None = None
 
     if request.target_kind == "ppt":
+        # 查找该 PPT 对应的 JS 脚本（通过 primary_file_id 反查，kind='script'）
+        js_file_path: str | None = None
+        if parent_file:
+            script_result = await db.execute(
+                select(DBOutputedFile).where(
+                    DBOutputedFile.primary_file_id == parent_file.id,
+                    DBOutputedFile.kind == "script",
+                )
+            )
+            script_file = script_result.scalar_one_or_none()
+            if script_file:
+                js_file_path = script_file.file_path
+
         if not js_file_path:
-            # Fallback
+            # Fallback: 取最新 script
             script_file_result = await db.execute(
                 select(DBOutputedFile).where(
                     DBOutputedFile.session_id == session.id,
-                    DBOutputedFile.kind == "script"
+                    DBOutputedFile.kind == "script",
                 ).order_by(DBOutputedFile.created_at.desc())
             )
             script_file = script_file_result.scalars().first()
@@ -985,62 +1025,36 @@ async def edit_courseware_via_patch(request: ModifyRequest, user: DBUser = Depen
             raise HTTPException(status_code=404, detail="PPT脚本文件在系统中已丢失")
 
         try:
-            new_pptx, new_js = await editor_ppt_generator_service.generate_edit(
+            edit_manifest = await editor_ppt_generator_service.generate_edit(
                 session_id=str(session.id),
                 original_js_path=js_file_path,
                 user_prompt=request.modification,
             )
-            js_file_path = new_js
-            pptx_file_path = new_pptx
         except Exception as e:
             logger.error(f"PPT修补编辑生成失败: {e}", exc_info=True)
             raise HTTPException(status_code=500, detail=f"PPT修补编辑生成失败: {str(e)}")
 
     elif request.target_kind == "word":
-        if not word_file_path:
-            # Fallback
-            word_file_result = await db.execute(
-                select(DBOutputedFile).where(
-                    DBOutputedFile.session_id == session.id,
-                    DBOutputedFile.kind == "word"
-                ).order_by(DBOutputedFile.created_at.desc())
-            )
-            word_file = word_file_result.scalars().first()
-            if not word_file:
-                raise HTTPException(status_code=404, detail="找不到原Word教案，无法进行基于对话的修改，请先重新生成。")
-            word_file_path = word_file.file_path
-            
-        # Get metadata JSON for this word（加 user_id + session_id 约束防止跨会话误取）
-        word_record_result = await db.execute(
-            select(DBOutputedFile).where(
-                DBOutputedFile.file_path == word_file_path,
-                DBOutputedFile.user_id == user.id,
-                DBOutputedFile.session_id == session.id,
-            )
-        )
-        word_record = word_record_result.scalars().first()
-        if not word_record or not word_record.metadata_json:
+        if not parent_file:
+            raise HTTPException(status_code=404, detail="找不到原Word教案，无法进行基于对话的修改，请先重新生成。")
+        if not parent_file.metadata_json:
             raise HTTPException(status_code=404, detail="未找到原始Word教案的大纲数据，无法修改。")
-            
+
         try:
-            from app.agents.services.word_generator import word_generator_service
-            new_word_path, new_plan = await word_generator_service.generate_edit(
+            edit_manifest = await word_generator_service.generate_edit(
                 session_id=str(session.id),
-                original_metadata_json=word_record.metadata_json,
+                original_metadata_json=parent_file.metadata_json,
                 user_prompt=request.modification,
             )
-            word_file_path = new_word_path
-            metadata_map["word"] = new_plan.model_dump()
         except Exception as e:
             logger.error(f"Word重写编辑生成失败: {e}", exc_info=True)
             raise HTTPException(status_code=500, detail=f"Word重写编辑生成失败: {str(e)}")
     else:
         raise HTTPException(status_code=400, detail="不支持的修改目标类型。")
 
-    # courseware_id 校验与兜底
-    effective_courseware_id = None
+    # 3. courseware_id 校验与兜底
+    effective_courseware_id: _uuid.UUID
     if request.courseware_id:
-        # 校验 courseware_id 属于当前会话/当前用户
         cw_check = await db.execute(
             select(DBCoursewareResult)
             .join(DBChatSession, DBCoursewareResult.session_id == DBChatSession.id)
@@ -1065,66 +1079,25 @@ async def edit_courseware_via_patch(request: ModifyRequest, user: DBUser = Depen
             raise HTTPException(status_code=400, detail="当前会话尚未生成课件，无法编辑。")
         effective_courseware_id = latest_cw.id
 
-    # 3. 注册新文件（按路径单独注册，不扫全目录）
-    async def _register_single_file(fpath: str, kind: str, meta=None):
-        """Register a single output file if not already registered."""
-        if not fpath or not os.path.exists(fpath):
-            return None
-        exist_check = await db.execute(
-            select(DBOutputedFile).where(
-                DBOutputedFile.file_path == fpath,
-                DBOutputedFile.courseware_id == effective_courseware_id,
-            )
-        )
-        existing = exist_check.scalar_one_or_none()
-        if existing:
-            return existing
-        record = DBOutputedFile(
-            user_id=user.id,
-            session_id=session.id,
-            courseware_id=effective_courseware_id,
-            kind=kind,
-            filename=os.path.basename(fpath),
-            file_path=fpath,
-            file_size=_safe_getsize(fpath),
-            metadata_json=meta,
-        )
-        db.add(record)
-        await db.flush()
-        return record
-
-    ppt_record = await _register_single_file(pptx_file_path, "ppt", metadata_map.get("ppt"))
-    js_record = await _register_single_file(js_file_path, "script")
-    word_record_new = await _register_single_file(word_file_path, "word", metadata_map.get("word"))
-
-    # 4. 创建版本记录（带 file_id）
-    new_version = DBCoursewareVersion(
+    # 4. 注册新文件（parent_file_id 指向被编辑的文件）
+    records = await _register_generation_outputs(
+        db, edit_manifest,
+        user_id=user.id,
         session_id=session.id,
         courseware_id=effective_courseware_id,
-        parent_version_id=parent_version_id,
-        version_num=next_version_num,
-        js_file_path=js_file_path,
-        pptx_file_path=pptx_file_path,
-        word_file_path=word_file_path,
-        ppt_file_id=ppt_record.id if ppt_record else (parent_version.ppt_file_id if parent_version else None),
-        word_file_id=word_record_new.id if word_record_new else (parent_version.word_file_id if parent_version else None),
-        js_file_id=js_record.id if js_record else (parent_version.js_file_id if parent_version else None),
-        user_prompt=request.modification
+        parent_file_id=parent_file.id if parent_file else None,
+        user_prompt=request.modification,
     )
-    db.add(new_version)
-    await db.flush()
 
+    await db.flush()
     await db.commit()
 
+    primary = records.primary
     return {
-        "id": str(new_version.id),
-        "version_num": new_version.version_num,
-        "pptx_file_path": new_version.pptx_file_path,
-        "js_file_path": new_version.js_file_path,
-        "word_file_path": new_version.word_file_path,
-        "ppt_file_id": str(new_version.ppt_file_id) if new_version.ppt_file_id else None,
-        "word_file_id": str(new_version.word_file_id) if new_version.word_file_id else None,
-        "js_file_id": str(new_version.js_file_id) if new_version.js_file_id else None,
-        "message": "已根据指示生成新版本"
+        "id": str(primary.id),
+        "seq": primary.seq,
+        "file_id": str(primary.id),
+        "parent_file_id": str(primary.parent_file_id) if primary.parent_file_id else None,
+        "message": "已根据指示生成新版本",
     }
 

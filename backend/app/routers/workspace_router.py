@@ -3,13 +3,14 @@ import os
 import io
 import uuid
 import zipfile
+from collections import Counter
 from typing import Optional
 from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Depends, Query, Body
 from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, desc, func, case, union_all, literal, or_
+from sqlalchemy import select, desc, func, case, union_all, literal, or_, text
 
 from app.agents.services import dialog_service
 from app.entity.db import DBChatSession, DBUploadedFile, DBUser, DBOutputedFile
@@ -384,6 +385,14 @@ async def get_session_files(
     )
     produced_files = produced_result.scalars().all()
 
+    # 预计算：每种 kind 有多少个主产物，以及每个主产物有多少副产物
+    primary_count_by_kind = Counter(
+        p.kind for p in produced_files if p.primary_file_id is None
+    )
+    asset_count_by_primary = Counter(
+        str(p.primary_file_id) for p in produced_files if p.primary_file_id is not None
+    )
+
     return {
         "session": {
             "id": str(session.id),
@@ -409,9 +418,15 @@ async def get_session_files(
                 "kind": p.kind,
                 "filename": p.filename or os.path.basename(p.file_path),
                 "file_size": p.file_size,
+                "seq": p.seq,
                 "download_url": f"/api/workspace/outputed-files/{p.id}/download",
                 "created_at": p.created_at.isoformat(),
                 "category": "produced",
+                "is_primary": p.primary_file_id is None,
+                "has_versions": (
+                    primary_count_by_kind[p.kind] > 1
+                    or asset_count_by_primary.get(str(p.id), 0) > 0
+                ) if p.primary_file_id is None else False,
             }
             for p in produced_files
         ],
@@ -457,13 +472,21 @@ async def get_recent_workspace(
         .limit(10)
     )
     produced_rows = produced_result.scalars().all()
+    primary_cnt = Counter(p.kind for p in produced_rows if p.primary_file_id is None)
+    asset_cnt = Counter(str(p.primary_file_id) for p in produced_rows if p.primary_file_id is not None)
     produced_files = [
         {
             "id": str(p.id),
             "kind": p.kind,
             "filename": p.filename or os.path.basename(p.file_path),
+            "seq": p.seq,
             "download_url": f"/api/workspace/outputed-files/{p.id}/download",
             "created_at": p.created_at.isoformat(),
+            "is_primary": p.primary_file_id is None,
+            "has_versions": (
+                primary_cnt[p.kind] > 1
+                or asset_cnt.get(str(p.id), 0) > 0
+            ) if p.primary_file_id is None else False,
         }
         for p in produced_rows
     ]

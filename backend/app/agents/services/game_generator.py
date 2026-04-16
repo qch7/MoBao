@@ -3,7 +3,7 @@ import os
 import re
 import json
 import logging
-from app.entity import TeachingIntent
+from app.entity import TeachingIntent, GenerationManifest
 from app.agents.services.llm_service import llm_service
 from app.config import settings
 from app.agents.core.prompt_loader import load_prompt_section
@@ -21,7 +21,7 @@ class GameGeneratorService:
         intent: TeachingIntent,
         session_id: str,
         game_type: str = "quiz",
-    ) -> str:
+    ) -> GenerationManifest:
         """生成HTML5互动小游戏"""
         prompt = load_prompt_section("generators.game").format(
             subject=intent.subject or "通用",
@@ -71,7 +71,11 @@ class GameGeneratorService:
             f.write(html_content)
 
         logger.info(f"互动游戏已生成: {output_path}")
-        return output_path
+        return GenerationManifest(
+            primary=output_path,
+            kind="game",
+            assets={},
+        )
 
 
 # 全局实例

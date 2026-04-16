@@ -26,9 +26,10 @@
         :preview-expanded="previewExpanded"
         :status-text="statusText"
         :previewable-tabs="previewableTabs"
-        :sorted-versions="sortedVersions"
+        :file-tree-nodes="activeTreeNodes"
         :active-tab="activeTab"
-        :current-version-id="currentVersionId"
+        :current-file-id="currentFileId"
+        :file-assets="currentAssets"
         :ppt-pdf-url="pptPdfUrl"
         :ppt-data="pptData"
         :word-data="wordData"
@@ -38,9 +39,11 @@
         :ppt-outline-slides="pptOutlineSlides"
         :lesson-plan-fallback-text="lessonPlanFallbackText"
         @toggle-expand="togglePreviewExpanded"
-        @version-change="onVersionChange"
-        @tab-change="(tab) => activeTab = tab"
+        @file-select="onFileSelect"
+        @file-branch="onFileBranch"
+        @tab-change="onTabChange"
         @download-kind="downloadFirstOfKind"
+        @download-asset="downloadByFileId"
         @ppt-error="onPptError"
         @word-error="onWordError"
       />
@@ -68,8 +71,9 @@ const editing = ref(false)
 const intentData = ref(null)
 const courseware = ref({})
 const coursewareFiles = ref([])
-const versions = ref([])
-const currentVersionId = ref('')
+const fileTree = ref({ ppt: [], word: [], game: [] })
+const currentFileId = ref('')
+const currentAssets = ref([])
 const activeTab = ref('ppt')
 const resolvedSessionId = ref('')
 
@@ -125,28 +129,39 @@ const filesByKind = computed(() => {
   return map
 })
 
+const activeTreeNodes = computed(() => {
+  return fileTree.value[activeTab.value] || []
+})
+
 const activePptFile = computed(() => {
   const pptFiles = filesByKind.value.ppt || []
-  if (!currentVersionId.value) return pptFiles[0]
-  const v = versions.value.find(v => v.id === currentVersionId.value)
-  if (!v || !v.ppt_file_id) return pptFiles[0]
-  return pptFiles.find(f => f.id === v.ppt_file_id) || pptFiles[0]
+  if (currentFileId.value && activeTab.value === 'ppt') {
+    return pptFiles.find(f => f.id === currentFileId.value) || pptFiles[0]
+  }
+  return pptFiles[0]
 })
 
 const activeWordFile = computed(() => {
   const wordFiles = filesByKind.value.word || []
-  if (!currentVersionId.value) return wordFiles[0]
-  const v = versions.value.find(v => v.id === currentVersionId.value)
-  if (!v || !v.word_file_id) return wordFiles[0]
-  return wordFiles.find(f => f.id === v.word_file_id) || wordFiles[0]
+  if (currentFileId.value && activeTab.value === 'word') {
+    return wordFiles.find(f => f.id === currentFileId.value) || wordFiles[0]
+  }
+  return wordFiles[0]
+})
+
+const activeGameFile = computed(() => {
+  const gameFiles = filesByKind.value.game || []
+  if (currentFileId.value && activeTab.value === 'game') {
+    return gameFiles.find(f => f.id === currentFileId.value) || gameFiles[0]
+  }
+  return gameFiles[0]
 })
 
 const downloadableFiles = computed(() => {
   const result = []
   if (activePptFile.value) result.push(activePptFile.value)
   if (activeWordFile.value) result.push(activeWordFile.value)
-  const gameFile = (filesByKind.value.game || [])[0]
-  if (gameFile) result.push(gameFile)
+  if (activeGameFile.value) result.push(activeGameFile.value)
   return result
 })
 
@@ -156,24 +171,6 @@ const previewableTabs = computed(() => {
   if (filesByKind.value.word) tabs.push({ name: 'word', label: 'Word 预览' })
   if (filesByKind.value.game) tabs.push({ name: 'game', label: '小游戏预览' })
   return tabs
-})
-
-const augmentedVersions = computed(() => {
-  return versions.value.map(v => {
-    let target = '全局'
-    if (v.parent_version_id) {
-      const parent = versions.value.find(p => p.id === v.parent_version_id)
-      if (parent) {
-        if (v.word_file_id && v.word_file_id !== parent.word_file_id) target = 'Word'
-        else if (v.ppt_file_id && v.ppt_file_id !== parent.ppt_file_id) target = 'PPT'
-      }
-    }
-    return { ...v, target_kind_label: target }
-  })
-})
-
-const sortedVersions = computed(() => {
-  return [...augmentedVersions.value].sort((a, b) => b.version_num - a.version_num)
 })
 
 const pptOutlineSlides = computed(() => {
@@ -296,7 +293,7 @@ const loadPreviewAssets = async () => {
 
   const pptFile = activePptFile.value
   const wordFile = activeWordFile.value
-  const gameFile = (filesByKind.value.game || [])[0]
+  const gameFile = activeGameFile.value
 
   if (pptFile) tasks.push(loadPptPreview(pptFile.id, signal))
   if (wordFile) tasks.push(loadWordPreview(wordFile.id, signal))
@@ -331,21 +328,11 @@ const loadCourseware = async (coursewareId, options = {}) => {
     const detail = await coursewareApi.get(coursewareId)
     courseware.value = detail.data || {}
     coursewareFiles.value = courseware.value.files || []
+    chooseFirstTab()
     if (courseware.value.session_id) {
       resolvedSessionId.value = courseware.value.session_id
-      try {
-        const vResp = await coursewareApi.getVersions(resolvedSessionId.value)
-        versions.value = vResp.data || []
-        if (!currentVersionId.value && versions.value.length > 0) {
-          currentVersionId.value = sortedVersions.value[0].id
-        } else if (currentVersionId.value && !versions.value.find(v => v.id === currentVersionId.value)) {
-          currentVersionId.value = sortedVersions.value[0].id
-        }
-      } catch (ve) {
-        // fetch versions failed — non-critical
-      }
+      await fetchFileTrees(resolvedSessionId.value)
     }
-    chooseFirstTab()
     await loadPreviewAssets()
   } catch (error) {
     clearGeneratedResult()
@@ -421,14 +408,13 @@ const submitEdit = async (modification) => {
     await coursewareApi.edit({
       session_id: currentSessionId.value,
       courseware_id: courseware.value.id,
-      target_version_id: currentVersionId.value,
+      target_file_id: currentFileId.value || undefined,
       target_kind: activeTab.value,
       modification,
     })
 
     ElMessage.success('局部补丁已应用，正在重载预览...')
     controlPanelRef.value?.clearEditPrompt?.()
-    currentVersionId.value = ''
     await loadCourseware(courseware.value.id, { silent: true })
   } catch (error) {
     ElMessage.error(error.response?.data?.detail || '对话修改失败，请重试。')
@@ -461,6 +447,7 @@ const downloadFirstOfKind = (kind) => {
   let file = null
   if (kind === 'ppt') file = activePptFile.value
   else if (kind === 'word') file = activeWordFile.value
+  else if (kind === 'game') file = activeGameFile.value
   else file = (filesByKind.value[kind] || [])[0]
   if (file) downloadByFileId(file.id)
 }
@@ -477,11 +464,58 @@ const togglePreviewExpanded = () => {
   previewExpanded.value = !previewExpanded.value
 }
 
-const onVersionChange = (versionId) => {
-  currentVersionId.value = versionId
-  if (activeTab.value === 'ppt' || activeTab.value === 'word') {
-    loadPreviewAssets()
+const fetchFileTrees = async (sessionId) => {
+  const kinds = ['ppt', 'word', 'game']
+  const results = await Promise.allSettled(
+    kinds.map(k => coursewareApi.getFileTree(sessionId, k))
+  )
+  for (let i = 0; i < kinds.length; i++) {
+    fileTree.value[kinds[i]] = results[i].status === 'fulfilled' ? (results[i].value.data || []) : []
   }
+  // Auto-select the latest node for the active tab
+  const activeNodes = fileTree.value[activeTab.value] || []
+  if (activeNodes.length > 0) {
+    const latest = activeNodes[activeNodes.length - 1]
+    currentFileId.value = latest.id
+    await fetchAssets(latest.id)
+  }
+}
+
+const fetchAssets = async (fileId) => {
+  if (!fileId) { currentAssets.value = []; return }
+  try {
+    const resp = await coursewareApi.getFileAssets(fileId)
+    currentAssets.value = resp.data || []
+  } catch {
+    currentAssets.value = []
+  }
+}
+
+const onFileSelect = async (fileId) => {
+  currentFileId.value = fileId
+  await fetchAssets(fileId)
+  loadPreviewAssets()
+}
+
+const onFileBranch = (fileId) => {
+  // Pre-select this node so the edit targets it
+  currentFileId.value = fileId
+  controlPanelRef.value?.focusEditPrompt?.()
+}
+
+const onTabChange = async (tab) => {
+  activeTab.value = tab
+  // Auto-select the latest node for the new tab
+  const nodes = fileTree.value[tab] || []
+  if (nodes.length > 0) {
+    const latest = nodes[nodes.length - 1]
+    currentFileId.value = latest.id
+    await fetchAssets(latest.id)
+  } else {
+    currentFileId.value = ''
+    currentAssets.value = []
+  }
+  loadPreviewAssets()
 }
 
 // ── Lifecycle ──

@@ -187,49 +187,26 @@ ADD COLUMN IF NOT EXISTS metadata_json JSONB;
 ALTER TABLE outputed_files
 ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
 
--- 4.6 课件版本表（支持对话修改版本树）
-CREATE TABLE IF NOT EXISTS courseware_versions (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid ()
-);
+-- 4.6 产出文件版本树字段（parent_file_id, primary_file_id, user_prompt, seq）
+ALTER TABLE outputed_files
+ADD COLUMN IF NOT EXISTS parent_file_id UUID REFERENCES outputed_files(id) ON DELETE SET NULL;
 
-ALTER TABLE courseware_versions
-ADD COLUMN IF NOT EXISTS session_id UUID NOT NULL REFERENCES chat_sessions (id) ON DELETE CASCADE;
+ALTER TABLE outputed_files
+ADD COLUMN IF NOT EXISTS primary_file_id UUID REFERENCES outputed_files(id) ON DELETE CASCADE;
 
-ALTER TABLE courseware_versions
-ADD COLUMN IF NOT EXISTS courseware_id UUID REFERENCES courseware_results (id) ON DELETE SET NULL;
-
-ALTER TABLE courseware_versions
-ADD COLUMN IF NOT EXISTS parent_version_id UUID REFERENCES courseware_versions (id) ON DELETE SET NULL;
-
-ALTER TABLE courseware_versions
-ADD COLUMN IF NOT EXISTS version_num INTEGER NOT NULL DEFAULT 1;
-
-ALTER TABLE courseware_versions
-ADD COLUMN IF NOT EXISTS js_file_path VARCHAR(1000);
-
-ALTER TABLE courseware_versions
-ADD COLUMN IF NOT EXISTS pptx_file_path VARCHAR(1000);
-
-ALTER TABLE courseware_versions
-ADD COLUMN IF NOT EXISTS word_file_path VARCHAR(1000);
-
-ALTER TABLE courseware_versions
-ADD COLUMN IF NOT EXISTS target_kind VARCHAR(20) NOT NULL DEFAULT 'all';
-
-ALTER TABLE courseware_versions
+ALTER TABLE outputed_files
 ADD COLUMN IF NOT EXISTS user_prompt TEXT;
 
-ALTER TABLE courseware_versions
-ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
+ALTER TABLE outputed_files
+ADD COLUMN IF NOT EXISTS seq INTEGER NOT NULL DEFAULT 0;
 
-ALTER TABLE courseware_versions
-ADD COLUMN IF NOT EXISTS ppt_file_id UUID REFERENCES outputed_files (id) ON DELETE SET NULL;
-
-ALTER TABLE courseware_versions
-ADD COLUMN IF NOT EXISTS word_file_id UUID REFERENCES outputed_files (id) ON DELETE SET NULL;
-
-ALTER TABLE courseware_versions
-ADD COLUMN IF NOT EXISTS js_file_id UUID REFERENCES outputed_files (id) ON DELETE SET NULL;
+-- 4.7 文件序号计数器表
+CREATE TABLE IF NOT EXISTS file_seq_counters (
+    session_id UUID NOT NULL,
+    kind VARCHAR(20) NOT NULL,
+    next_seq INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (session_id, kind)
+);
 
 -- 5. 知识库文档表
 CREATE TABLE IF NOT EXISTS knowledge_documents (
@@ -507,7 +484,18 @@ CREATE INDEX IF NOT EXISTS idx_outputed_files_user ON outputed_files (user_id);
 
 CREATE INDEX IF NOT EXISTS idx_knowledge_docs_user ON knowledge_documents (user_id);
 
-CREATE INDEX IF NOT EXISTS idx_courseware_versions_session ON courseware_versions (session_id, created_at DESC);
+-- 版本树索引
+CREATE INDEX IF NOT EXISTS idx_outputed_files_parent ON outputed_files(parent_file_id);
+CREATE INDEX IF NOT EXISTS idx_outputed_files_primary ON outputed_files(primary_file_id);
+CREATE INDEX IF NOT EXISTS idx_outputed_files_session_kind ON outputed_files(session_id, kind, created_at);
+
+-- 脚本唯一约束：同一主产物最多绑一个 script
+CREATE UNIQUE INDEX IF NOT EXISTS uq_outputed_files_primary_script
+  ON outputed_files(primary_file_id) WHERE primary_file_id IS NOT NULL AND kind = 'script';
+
+-- 主产物 seq 在同 session+kind 内唯一
+CREATE UNIQUE INDEX IF NOT EXISTS uq_outputed_files_seq
+  ON outputed_files(session_id, kind, seq) WHERE primary_file_id IS NULL AND seq > 0;
 
 CREATE INDEX IF NOT EXISTS idx_personal_libraries_user_id ON personal_libraries (user_id);
 

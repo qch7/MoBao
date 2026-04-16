@@ -12,24 +12,14 @@
         </div>
 
         <div class="preview-controls">
-          <div v-if="sortedVersions.length > 0" class="version-selector">
-            <el-select
-              v-model="selectedVersionId"
-              size="small"
-              class="ink-select version-select"
-              popper-class="ink-select-dropdown"
-              style="width: 260px"
-              @change="$emit('version-change', selectedVersionId)"
-              placeholder="选择版本快照"
-            >
-              <el-option
-                v-for="v in sortedVersions"
-                :key="v.id"
-                :value="v.id"
-                :label="'v' + v.version_num + ' [' + v.target_kind_label + '] - ' + v.user_prompt"
-              ></el-option>
-            </el-select>
-          </div>
+          <FileVersionTree
+            v-if="fileTreeNodes.length > 0"
+            :nodes="fileTreeNodes"
+            :current-file-id="currentFileId"
+            compact
+            @select="$emit('file-select', $event)"
+            @branch="$emit('file-branch', $event)"
+          />
 
           <button class="expand-btn" @click="$emit('toggle-expand')">
             {{ previewExpanded ? '收起' : '展开' }}
@@ -128,6 +118,13 @@
           </div>
         </div>
       </div>
+
+      <!-- Asset Panel (below preview content) -->
+      <FileAssetPanel
+        v-if="fileAssets.length > 0"
+        :assets="fileAssets"
+        @download="(id, name) => $emit('download-asset', id)"
+      />
     </template>
   </div>
 </template>
@@ -137,6 +134,8 @@ import { ref, watch } from 'vue'
 import VueOfficeDocx from '@vue-office/docx'
 import '@vue-office/docx/lib/index.css'
 import VueOfficePptx from '@vue-office/pptx'
+import FileVersionTree from './FileVersionTree.vue'
+import FileAssetPanel from './FileAssetPanel.vue'
 
 const props = defineProps({
   courseware: { type: Object, default: () => ({}) },
@@ -146,9 +145,10 @@ const props = defineProps({
   previewExpanded: { type: Boolean, default: false },
   statusText: { type: String, default: '等待生成' },
   previewableTabs: { type: Array, default: () => [] },
-  sortedVersions: { type: Array, default: () => [] },
+  fileTreeNodes: { type: Array, default: () => [] },
   activeTab: { type: String, default: 'ppt' },
-  currentVersionId: { type: String, default: '' },
+  currentFileId: { type: String, default: '' },
+  fileAssets: { type: Array, default: () => [] },
   pptPdfUrl: { type: String, default: '' },
   pptData: { type: null, default: null },
   wordData: { type: null, default: null },
@@ -159,13 +159,11 @@ const props = defineProps({
   lessonPlanFallbackText: { type: String, default: '' },
 })
 
-const emit = defineEmits(['toggle-expand', 'version-change', 'tab-change', 'download-kind', 'ppt-error', 'word-error'])
+const emit = defineEmits(['toggle-expand', 'file-select', 'file-branch', 'tab-change', 'download-kind', 'download-asset', 'ppt-error', 'word-error'])
 
 const currentTab = ref(props.activeTab)
-const selectedVersionId = ref(props.currentVersionId)
 
 watch(() => props.activeTab, (val) => { currentTab.value = val })
-watch(() => props.currentVersionId, (val) => { selectedVersionId.value = val })
 
 const formatSlideContent = (content) => {
   if (!Array.isArray(content) || content.length === 0) return '暂无内容摘要。'
@@ -277,13 +275,6 @@ const onWordError = (e) => { emit('word-error', e) }
   border-color: var(--cinnabar, #C53D43);
   color: var(--cinnabar, #C53D43);
   background: rgba(197,61,67,0.04);
-}
-
-/* ── Version Select 文本溢出处理 ── */
-.version-select :deep(.el-select__selected-item) {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* ── Tabs ── */

@@ -12,6 +12,7 @@ from app.agents.agents.ReviewerAgent.reviewer import review_js_code
 from app.agents.core.llm_factory import create_agent_llm
 from app.agents.services.patch_utils import apply_blocks
 from app.config import BASE_DIR, settings
+from app.entity import GenerationManifest
 
 logger = logging.getLogger(__name__)
 
@@ -28,10 +29,10 @@ class EditorPptGeneratorService:
         original_js_path: str,
         user_prompt: str,
         llm_configs: Optional[dict] = None
-    ) -> Tuple[str, str]:
+    ) -> GenerationManifest:
         """
         Edit an existing pptxgenjs script based on user prompt,
-        return a tuple of (new_pptx_path, new_js_path)
+        return a GenerationManifest with the new PPTX as primary and JS as asset.
         """
         original_js = Path(original_js_path)
         if not original_js.exists():
@@ -88,14 +89,18 @@ class EditorPptGeneratorService:
                 
         final_output_dir = Path(settings.OUTPUT_DIR) / session_id
         final_output_dir.mkdir(parents=True, exist_ok=True)
-        
+
         final_js = final_output_dir / new_js_filename
         final_pptx = final_output_dir / new_pptx_filename
-        
+
         shutil.move(str(new_js_path), str(final_js))
         shutil.move(str(pptx_path), str(final_pptx))
-        
-        return str(final_pptx), str(final_js)
+
+        return GenerationManifest(
+            primary=str(final_pptx),
+            kind="ppt",
+            assets={"script": [str(final_js)]},
+        )
 
     async def _generate_patch_and_apply(self, original_code: str, user_prompt: str, llm_configs: Optional[dict]) -> str:
         llm = create_agent_llm({"llm_configs": llm_configs or {}}, "editor")

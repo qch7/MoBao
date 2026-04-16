@@ -223,11 +223,6 @@ class DBChatSession(Base):
         cascade="all, delete-orphan",
         order_by="DBSessionRAGChunk.created_at",
     )
-    courseware_versions: Mapped[list["DBCoursewareVersion"]] = relationship(
-        back_populates="session",
-        cascade="all, delete-orphan",
-        order_by="DBCoursewareVersion.created_at",
-    )
     long_term_rag_chunks: Mapped[list["DBLongTermRAGChunk"]] = relationship(
         back_populates="source_session",
         cascade="all, delete-orphan",
@@ -320,6 +315,19 @@ class DBOutputedFile(Base):
     file_path: Mapped[str] = mapped_column(String(1000), nullable=False)
     file_size: Mapped[int] = mapped_column(Integer, default=0)
     metadata_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # ── 版本树 + 副产物绑定 ──
+    parent_file_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("outputed_files.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    primary_file_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("outputed_files.id", ondelete="CASCADE"),
+        nullable=True,
+    )
+    user_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    seq: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow
     )
@@ -327,6 +335,20 @@ class DBOutputedFile(Base):
     # 关系
     user: Mapped["DBUser | None"] = relationship(back_populates="outputed_files")
     courseware: Mapped["DBCoursewareResult | None"] = relationship(back_populates="output_files")
+    parent_file: Mapped["DBOutputedFile | None"] = relationship(
+        remote_side=[id],
+        foreign_keys=[parent_file_id],
+    )
+    primary_file: Mapped["DBOutputedFile | None"] = relationship(
+        remote_side=[id],
+        foreign_keys=[primary_file_id],
+    )
+
+    __table_args__ = (
+        Index("idx_outputed_files_parent", "parent_file_id"),
+        Index("idx_outputed_files_primary", "primary_file_id"),
+        Index("idx_outputed_files_session_kind", "session_id", "kind", "created_at"),
+    )
 
 
 # ─── 4. 课件生成结果 ──────────────────────────────────────
@@ -359,64 +381,19 @@ class DBCoursewareResult(Base):
     )
 
 
-# ─── 4.6 课件版本表 ──────────────────────────────────────
+# ─── 4.6 序号计数器（版本树 seq 分配） ───────────────────────
 
-class DBCoursewareVersion(Base):
-    __tablename__ = "courseware_versions"
+class DBFileSeqCounter(Base):
+    __tablename__ = "file_seq_counters"
 
-    id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), primary_key=True, default=_new_uuid
-    )
     session_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("chat_sessions.id", ondelete="CASCADE"),
-        nullable=False,
+        UUID(as_uuid=True), primary_key=True
     )
-    courseware_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("courseware_results.id", ondelete="SET NULL"),
-        nullable=True,
+    kind: Mapped[str] = mapped_column(
+        String(20), primary_key=True
     )
-    parent_version_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("courseware_versions.id", ondelete="SET NULL"),
-        nullable=True,
-    )
-    version_num: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
-    js_file_path: Mapped[str | None] = mapped_column(String(1000), nullable=True)
-    pptx_file_path: Mapped[str | None] = mapped_column(String(1000), nullable=True)
-    word_file_path: Mapped[str | None] = mapped_column(String(1000), nullable=True)
-    # 直接关联的文件 ID（消除运行时 file_path 反查）
-    ppt_file_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("outputed_files.id", ondelete="SET NULL"),
-        nullable=True,
-    )
-    word_file_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("outputed_files.id", ondelete="SET NULL"),
-        nullable=True,
-    )
-    js_file_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("outputed_files.id", ondelete="SET NULL"),
-        nullable=True,
-    )
-    user_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=_utcnow
-    )
-
-    # 关系
-    session: Mapped["DBChatSession"] = relationship(back_populates="courseware_versions")
-    courseware: Mapped["DBCoursewareResult | None"] = relationship()
-    parent_version: Mapped["DBCoursewareVersion | None"] = relationship(
-        remote_side=[id], backref="child_versions"
-    )
-
-    # 索引
-    __table_args__ = (
-        Index("idx_courseware_versions_session", "session_id", "created_at"),
+    next_seq: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1
     )
 
 
