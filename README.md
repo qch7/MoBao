@@ -84,9 +84,42 @@
 ### LangGraph 对话工作流
 
 ```
-START → [Supervisor] ──→ [Interviewer] ──→ END
-                    └──→ [Architect]  ──→ END
-                    └──→ END (→ 前端触发课件生成)
+START → [Supervisor]
+          ├──→ [Architect] ──→ END
+          ├──→ END (→ 前端触发课件生成)
+          │
+          └──→ [Interviewer]
+                    │
+                    v
+              +---------------------------+
+              |     Reason / Decide       |
+              +---------------------------+
+                    │
+                    v
+              +---------------------------+
+              |         Tool Call         |
+              +---------------------------+
+                │      │      │      │
+                │      │      │      └──→ summarize_document
+                │      │      └─────────→ inspect_pdf_page_image
+                │      └────────────────→ search_pdf_pages
+                └───────────────────────→ search_uploaded_files / web_search
+                    │
+                    v
+              +---------------------------+
+              |    Observe Tool Results   |
+              +---------------------------+
+                    │
+                    v
+              +---------------------------+
+              | Ask / Clarify / Summarize |
+              +---------------------------+
+                    │
+          信息不足 ───┘
+                    │
+                    └────────────────────→ 回到 [Reason / Decide]
+
+          信息充分 ──────────────────────→ END
 ```
 
 - **Supervisor**：分析用户意图，路由到 Interviewer（继续对话）或 Architect（生成蓝图）
