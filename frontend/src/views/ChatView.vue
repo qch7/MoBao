@@ -62,7 +62,7 @@
     <!-- Live2D 数字人组件 -->
     <Live2DCharacter
       ref="live2dRef"
-      model-path="/public/models/Doro/Doro.model3.json"
+      model-path="/models/Haru/Haru.model3.json"
       position="bottom-right"
       tts-api-url="/api/tts"
       :width="200"
