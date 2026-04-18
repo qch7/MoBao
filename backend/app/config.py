@@ -59,6 +59,11 @@ class Settings(BaseSettings):
     AUDIO_MODEL: str = ""
     AUDIO_PROVIDER: str = ""
 
+    # 百度语音识别（供 video_summarizer_baidu 使用）
+    BAIDU_SPEECH_API_KEY: Optional[str] = None
+    BAIDU_SPEECH_SECRET_KEY: Optional[str] = None
+    BAIDU_SPEECH_CUID: str = "edu-agent"
+
     # RAG 配置
     CHUNK_SIZE: int = 512
     CHUNK_OVERLAP: int = 50

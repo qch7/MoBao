@@ -1,178 +1,115 @@
 """
-将 SkillRegistry 中的技能适配为 LangChain StructuredTool，
+将 SkillRegistry 中的每个技能适配为独立的 LangChain StructuredTool，
 供 ChatAgent 的工具调用循环使用。
+
+每个 skill → 一个 StructuredTool：
+  - name / description 来自 SKILL.md frontmatter
+  - args_schema 来自 SKILL.md input_schema（通过 loader.build_args_model 动态生成）
+  - 闭包里注入 session_id / file_ids / llm_configs（带 `_` 前缀，不暴露给 LLM）
+  - skill.execute() 返回的 dict 通过 _format_tool_output 统一格式化为 LLM 可读字符串
 """
 
 from __future__ import annotations
 
+import json
 import logging
-import uuid
+from typing import Any, Dict, Optional
 
 from langchain_core.tools import StructuredTool
-from sqlalchemy import select
 
-from app.database import AsyncSessionLocal
-from app.entity.db import DBUploadedFile
-from app.entity.schemas import FileType
+from app.agents.skills.loader import build_args_model
 from app.agents.skills.registry import skill_registry
 
 logger = logging.getLogger(__name__)
 
-# 文件类型 → 技能名称映射
-_FILE_TYPE_SKILL_MAP: dict[str, str] = {
-    FileType.PDF: "pdf_summarizer",
-    FileType.WORD: "word_summarizer",
-    FileType.TEXT: "text_summarizer",
-}
 
-
-def _score_file_match(file: DBUploadedFile, query: str) -> int:
-    """文件匹配评分，与 retrieval.py 保持一致。"""
-    if not query:
-        return 1
-    query_lower = query.lower()
-    score = 0
-    if query_lower in (file.filename or "").lower():
-        score += 5
-    if query_lower in (file.description or "").lower():
-        score += 3
-    if query_lower in (file.extracted_content or "").lower():
-        score += 8
-    return score
-
-
-def _detect_file_type(filename: str) -> str:
-    """根据文件扩展名检测文件类型，返回 FileType 值。"""
-    import os
-    ext = os.path.splitext(filename)[1].lower()
-    ext_map = {
-        ".pdf": FileType.PDF,
-        ".doc": FileType.WORD,
-        ".docx": FileType.WORD,
-        ".txt": FileType.TEXT,
-        ".md": FileType.TEXT,
-        ".markdown": FileType.TEXT,
-        ".html": FileType.TEXT,
-        ".htm": FileType.TEXT,
-        ".css": FileType.TEXT,
-        ".js": FileType.TEXT,
-        ".ts": FileType.TEXT,
-        ".jsx": FileType.TEXT,
-        ".tsx": FileType.TEXT,
-        ".csv": FileType.TEXT,
-        ".json": FileType.TEXT,
-        ".xml": FileType.TEXT,
-        ".yaml": FileType.TEXT,
-        ".yml": FileType.TEXT,
-        ".ini": FileType.TEXT,
-        ".conf": FileType.TEXT,
-        ".log": FileType.TEXT,
-        ".sql": FileType.TEXT,
-        ".py": FileType.TEXT,
-        ".java": FileType.TEXT,
-        ".c": FileType.TEXT,
-        ".cpp": FileType.TEXT,
-        ".h": FileType.TEXT,
-    }
-    return ext_map.get(ext, FileType.OTHER)
-
-
-def build_summarize_document_tool(
+def build_skill_tools(
     session_id: str,
     file_ids: list[str],
-    llm_configs: dict | None = None,
-) -> StructuredTool:
-    """构建 summarize_document 工具供 interviewer 使用。"""
-
-    async def summarize_document(
-        query: str = "",
-        keyword: str = "",
-    ) -> str:
-        """总结已上传的文档内容。"""
-        logger.info(
-            "summarize_document called | session_id=%s | query=%s | keyword=%s | file_ids=%s",
-            session_id, query, keyword, file_ids,
-        )
-
-        # 1. 从数据库查询会话文件
-        async with AsyncSessionLocal() as db:
-            try:
-                parsed_session_id = uuid.UUID(str(session_id))
-            except Exception:
-                return "当前会话 ID 无效，无法检索上传文件。"
-
-            stmt = select(DBUploadedFile).where(
-                DBUploadedFile.session_id == parsed_session_id
-            )
-            if file_ids:
-                parsed_ids = []
-                for fid in file_ids:
-                    try:
-                        parsed_ids.append(uuid.UUID(str(fid)))
-                    except Exception:
-                        continue
-                if parsed_ids:
-                    stmt = stmt.where(DBUploadedFile.id.in_(parsed_ids))
-            result = await db.execute(stmt)
-            files = result.scalars().all()
-
-        if not files:
-            return "当前会话还没有已上传的文件，无法生成摘要。"
-
-        # 2. 用 query 匹配最相关的文件
-        if query:
-            ranked = sorted(
-                files,
-                key=lambda f: _score_file_match(f, query),
-                reverse=True,
-            )
-            target = ranked[0]
-        else:
-            # 没有 query 时取最新上传的（或第一个有内容的）
-            with_content = [f for f in files if (f.extracted_content or "").strip()]
-            target = with_content[0] if with_content else files[0]
-
-        text = (target.extracted_content or "").strip()
-        if not text:
-            return f"文件「{target.filename}」的内容尚未解析完成，无法生成摘要。"
-
-        # 3. 根据文件类型选择对应技能
-        file_type = target.file_type or _detect_file_type(target.filename)
-        skill_name = _FILE_TYPE_SKILL_MAP.get(file_type)
-        if not skill_name:
-            # 对于不在映射中的类型，回退到 text_summarizer
-            skill_name = "text_summarizer"
-
+    llm_configs: Optional[Dict[str, Any]] = None,
+) -> list[StructuredTool]:
+    """把全部已注册 skill 构造成 StructuredTool 列表。"""
+    tools: list[StructuredTool] = []
+    for skill in skill_registry.list_all():
         try:
-            skill = skill_registry.get(skill_name)
-        except KeyError:
-            return f"暂不支持「{file_type}」类型文件的摘要生成。"
+            tools.append(_make_tool(skill, session_id, file_ids, llm_configs))
+        except Exception as exc:
+            logger.error(
+                "Skill 工具适配失败 | skill=%s | err=%s", skill.name, exc, exc_info=True
+            )
+    return tools
 
-        # 4. 解析 LLM 配置
-        cfg = (llm_configs or {}).get("interviewer") or (llm_configs or {}).get("default")
 
-        # 5. 执行技能
-        logger.info(
-            "summarize_document dispatching | file=%s | type=%s | skill=%s | keyword=%s",
-            target.filename, file_type, skill_name, keyword,
+def _make_tool(skill, session_id, file_ids, llm_configs) -> StructuredTool:
+    args_model = build_args_model(skill.name, skill.input_schema)
+
+    async def _invoke(**kwargs) -> str:
+        kwargs["_session_id"] = session_id
+        kwargs["_file_ids"] = file_ids or []
+        kwargs["_llm_config"] = (
+            (llm_configs or {}).get("interviewer")
+            or (llm_configs or {}).get("default")
         )
-        result = await skill.execute(
-            state={},
-            text=text,
-            keyword=keyword,
-            llm_config=cfg,
-        )
-        summary = result.get("summary", "摘要生成失败。")
-        return f"[文件: {target.filename}]\n{summary}"
+        try:
+            result = await skill.execute(state={}, **kwargs)
+        except Exception as exc:
+            logger.error(
+                "Skill 执行异常 | skill=%s | err=%s", skill.name, exc, exc_info=True
+            )
+            return _format_tool_output(skill.name, {"error": "execution_failed", "message": str(exc)})
+        if not isinstance(result, dict):
+            logger.warning(
+                "Skill %s 返回了非 dict（违反契约 C）: %r", skill.name, type(result)
+            )
+            return str(result)
+        return _format_tool_output(skill.name, result)
 
     return StructuredTool.from_function(
-        coroutine=summarize_document,
-        name="summarize_document",
-        description=(
-            "总结已上传的文档内容（PDF、Word、纯文本等）。\n"
-            "参数说明：\n"
-            "- query: (可选) 要总结的文件名或描述，用于定位具体文件\n"
-            "- keyword: (可选) 关键词，如提供则生成围绕该关键词的聚焦摘要\n\n"
-            "使用场景：当老师要求'总结这个文档'、'这个PDF讲了什么'、'帮我概括附件内容'、'围绕XX关键词总结'时使用。"
-        ),
+        coroutine=_invoke,
+        name=skill.name,
+        description=skill.description,
+        args_schema=args_model,
     )
+
+
+# ---------- 结果格式化（契约 E） ----------
+
+_SUMMARIZER_NAMES = {"pdf_summarizer", "word_summarizer", "text_summarizer"}
+
+
+def _format_tool_output(skill_name: str, result: Dict[str, Any]) -> str:
+    """把 skill.execute() 的 dict 结果格式化成 LLM 可读的单一字符串。"""
+    # 错误返回：结构化 JSON 原文
+    if "error" in result:
+        return json.dumps(result, ensure_ascii=False)
+
+    if skill_name in _SUMMARIZER_NAMES:
+        summary = result.get("summary", "") or ""
+        filename = result.get("filename", "") or ""
+        return f"[文件: {filename}]\n{summary}" if filename else summary
+
+    if skill_name in {"video_summarizer", "video_summarizer_baidu"}:
+        title = result.get("title", "") or ""
+        summary = result.get("summary", "") or ""
+        artifacts = result.get("artifacts") or {}
+        lines: list[str] = []
+        lines.append(f"[视频: {title}]" if title else "[视频]")
+        if summary:
+            lines.append(summary)
+        link_lines: list[str] = []
+        label_map = {"video": "视频", "audio": "音频", "subtitle": "字幕"}
+        for key, label in label_map.items():
+            info = artifacts.get(key)
+            if not info:
+                continue
+            url = info.get("url") if isinstance(info, dict) else None
+            if url:
+                link_lines.append(f"- {label}: {url}")
+        if link_lines:
+            lines.append("")
+            lines.append("素材链接：")
+            lines.extend(link_lines)
+        return "\n".join(lines)
+
+    # 未识别的 skill：回退为字符串
+    return str(result)

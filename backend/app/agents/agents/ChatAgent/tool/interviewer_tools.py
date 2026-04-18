@@ -9,7 +9,7 @@ from langchain_openai import ChatOpenAI
 from app.agents.tools.pdf_page_tools import pdf_page_toolset
 from app.agents.core.prompt_loader import load_prompt_section
 from app.agents.tools.retrieval import agent_retrieval_toolset
-from app.agents.skills.tool_adapter import build_summarize_document_tool
+from app.agents.skills.tool_adapter import build_skill_tools
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +90,7 @@ def _build_interviewer_tools(
             llm_configs=llm_configs,
         )
 
-    return [
+    builtin_tools = [
         StructuredTool.from_function(
             coroutine=search_uploaded_files,
             name="search_uploaded_files",
@@ -129,12 +129,14 @@ def _build_interviewer_tools(
                 "只能使用 search_pdf_pages 的真实返回路径，不能自己编造。"
             ),
         ),
-        build_summarize_document_tool(
-            session_id=session_id,
-            file_ids=file_ids,
-            llm_configs=llm_configs,
-        ),
     ]
+    # SKILL.md 驱动的 skill 自动暴露为独立工具（pdf/word/text/video summarizer 等）
+    skill_tools = build_skill_tools(
+        session_id=session_id,
+        file_ids=file_ids,
+        llm_configs=llm_configs,
+    )
+    return builtin_tools + skill_tools
 
 
 async def collect_interviewer_tool_context(

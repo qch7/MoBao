@@ -1,7 +1,9 @@
+import asyncio
 import io
 import os
 import uuid
 import logging
+from datetime import timedelta
 from typing import Optional
 from minio import Minio
 from minio.error import S3Error
@@ -160,6 +162,38 @@ class MinioService:
         except Exception as e:
             logger.error(f"Error deleting file from MinIO: {e}")
             raise
+
+    async def upload_file_from_path(
+        self,
+        local_path: str,
+        bucket: str,
+        object_name: str,
+        content_type: Optional[str] = None,
+        presign_days: int = 7,
+    ) -> dict:
+        """从本地路径上传文件到 MinIO，返回 {bucket, object, url}。
+
+        minio SDK 是同步的，在 async 函数中必须用 asyncio.to_thread 包装，
+        避免阻塞事件循环。
+        """
+        if not self.available:
+            raise RuntimeError("MinIO service not available")
+
+        await asyncio.to_thread(
+            self.client.fput_object,
+            bucket,
+            object_name,
+            local_path,
+            content_type or "application/octet-stream",
+        )
+        url = await asyncio.to_thread(
+            self.client.presigned_get_object,
+            bucket,
+            object_name,
+            timedelta(days=presign_days),
+        )
+        logger.info("Uploaded local file to MinIO: %s/%s", bucket, object_name)
+        return {"bucket": bucket, "object": object_name, "url": url}
 
 
 minio_service = MinioService()

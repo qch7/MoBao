@@ -6,10 +6,12 @@ import logging
 from typing import Any, Dict
 
 from app.agents.skills.base import SkillBase
+from app.agents.skills._file_resolver import resolve_target_file_text
 from app.agents.skills.llm_utils import (
     extract_relevant_text,
     summarize_with_llm,
 )
+from app.entity.schemas import FileType
 
 logger = logging.getLogger(__name__)
 
@@ -17,33 +19,31 @@ logger = logging.getLogger(__name__)
 class PDFSummarizerSkill(SkillBase):
     """总结 PDF 文档内容，支持全文摘要和关键词聚焦摘要。"""
 
-    @property
-    def name(self) -> str:
-        return "pdf_summarizer"
-
-    @property
-    def description(self) -> str:
-        return "总结 PDF 文档的主要内容，支持全文摘要和关键词聚焦摘要"
-
     async def execute(self, state: Dict[str, Any], **kwargs) -> Dict[str, Any]:
-        """
-        参数 (通过 kwargs 传入):
-            text: str — 已提取的 PDF 文本（来自 extracted_content）
-            keyword: str | None — 可选关键词，聚焦摘要
-            llm_config: dict | None — LLM 配置
-        """
-        text = kwargs.get("text", "")
-        keyword = kwargs.get("keyword", "")
-        llm_config = kwargs.get("llm_config")
+        text = kwargs.get("text", "") or ""
+        filename = kwargs.get("filename", "") or ""
+        keyword = kwargs.get("keyword", "") or ""
+        llm_config = kwargs.get("llm_config") or kwargs.get("_llm_config")
 
         if not text.strip():
-            return {"summary": "PDF 文档内容为空，无法生成摘要。"}
+            text, filename = await resolve_target_file_text(
+                query=kwargs.get("query", "") or "",
+                session_id=kwargs.get("_session_id"),
+                file_ids=kwargs.get("_file_ids"),
+                expected_type=FileType.PDF,
+            )
+
+        if not text.strip():
+            return {"summary": "PDF 文档内容为空，无法生成摘要。", "filename": filename}
 
         try:
             if keyword:
                 relevant = extract_relevant_text(text, [keyword])
                 if not relevant:
-                    return {"summary": f"未在文档中找到与{keyword}相关的内容。"}
+                    return {
+                        "summary": f"未在文档中找到与{keyword}相关的内容。",
+                        "filename": filename,
+                    }
                 summary = await summarize_with_llm(
                     relevant,
                     f"请围绕关键词{keyword}对这份 PDF 文档进行摘要",
@@ -55,7 +55,7 @@ class PDFSummarizerSkill(SkillBase):
                     "请总结这份 PDF 文档的主要内容",
                     llm_config,
                 )
-            return {"summary": summary}
+            return {"summary": summary, "filename": filename}
         except Exception as exc:
             logger.error("PDF 摘要生成失败: %s", exc, exc_info=True)
-            return {"summary": f"PDF 摘要生成失败：{exc}"}
+            return {"summary": f"PDF 摘要生成失败：{exc}", "filename": filename}

@@ -50,7 +50,7 @@ finish：停止并等待用户下一轮输入
 4. 只有当 `search_pdf_pages` 已经返回真实 `image_path`，且你确实需要进一步读图时，才调用 `inspect_pdf_page_image`。
 5. `inspect_pdf_page_image` 的 `image_path` 必须来自上一轮 `search_pdf_pages` 的真实返回，不能自己编造占位符。
 6. 如果老师明确要求联网搜索，或问题确实需要外部资料，调用 `web_search`。
-7. 如果老师要求"总结文档"、"概括文件内容"、"这个PDF/Word讲了什么"、"围绕XX关键词总结"等，调用 `summarize_document`。可通过 `query` 指定文件名，`keyword` 指定关键词聚焦。
+7. 如果老师要求"总结文档"、"概括文件内容"、"这个PDF/Word讲了什么"、"围绕XX关键词总结"等，根据文件类型调用对应的 skill：PDF → `pdf_summarizer`，Word → `word_summarizer`，纯文本/代码/未知类型 → `text_summarizer`。可通过 `query` 指定文件名，`keyword` 指定关键词聚焦。若老师给出视频链接并要求总结视频内容，调用 `video_summarizer`，`video_url` 必填。
 8. 如果现有上下文已经足够，不要滥用工具。
 9. 完成工具调用后，只输出一段简短中文研究摘要；如果不需要工具，也直接输出"不需要额外检索"。
 
