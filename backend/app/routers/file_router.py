@@ -133,10 +133,7 @@ async def upload_file(
                 logger.info("PPT 文件已转换为 PPTX: %s -> %s", file.filename, tmp_path)
                 with open(tmp_path, "rb") as f:
                     content = f.read()
-                # 更新文件类型为 PPT
-                from app.entity import FileType
-                file_type = FileType.PPT
-                use_file_type = file_type
+                use_file_type = FileType.PPT
             except Exception as e:
                 logger.error("PPT 转 PPTX 失败: %s", e)
                 raise HTTPException(status_code=500, detail=f"PPT 文件转换失败: {str(e)}")
@@ -202,7 +199,10 @@ async def upload_file(
             "extracted_preview": extracted_content[:500] + "..." if len(extracted_content) > 500 else extracted_content,
             "message": "文件上传并解析成功",
         }
+    except HTTPException:
+        raise
     except Exception as e:
+        logger.exception("文件上传失败: %s", e)
         raise HTTPException(status_code=500, detail=f"文件上传失败: {str(e)}")
 
 

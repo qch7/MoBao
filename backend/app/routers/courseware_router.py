@@ -346,12 +346,21 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
 
     intent = TeachingIntent(**session.teaching_intent)
 
-    # 创建课件结果记录
-    db_result = DBCoursewareResult(
-        session_id=session.id,
-        status=CoursewareStatus.GENERATING.value,
+    # 复用同一 session 下已有的课件记录，避免多次生成产生多个 courseware 导致文件分散
+    existing_cw = await db.execute(
+        select(DBCoursewareResult)
+        .where(DBCoursewareResult.session_id == session.id)
+        .order_by(DBCoursewareResult.created_at.desc())
     )
-    db.add(db_result)
+    db_result = existing_cw.scalars().first()
+    if db_result:
+        db_result.status = CoursewareStatus.GENERATING.value
+    else:
+        db_result = DBCoursewareResult(
+            session_id=session.id,
+            status=CoursewareStatus.GENERATING.value,
+        )
+        db.add(db_result)
     await db.flush()
 
     # 用于收集结构化元数据，后续附加到文件记录中
@@ -450,10 +459,10 @@ async def get_courseware(courseware_id: str, user: DBUser = Depends(get_current_
     session = session_result.scalar_one_or_none()
     intent = (session.teaching_intent or {}) if session else {}
 
-    # 只查已注册的文件（不再扫描目录，避免跨 courseware 污染）
+    # 按 session 聚合所有产出文件，避免多次生成时遗漏早期文件
     files_result = await db.execute(
         select(DBOutputedFile)
-        .where(DBOutputedFile.courseware_id == db_result.id)
+        .where(DBOutputedFile.session_id == db_result.session_id)
         .order_by(DBOutputedFile.created_at.desc())
     )
     files = list(files_result.scalars().all())
@@ -513,9 +522,10 @@ async def get_courseware_by_session(session_id: str, user: DBUser = Depends(get_
         await db.commit()
         files = []
     else:
+        # 按 session 聚合所有 courseware 的文件，避免遗漏历史生成的文件
         files_result = await db.execute(
             select(DBOutputedFile)
-            .where(DBOutputedFile.courseware_id == db_result.id)
+            .where(DBOutputedFile.session_id == _uuid.UUID(session_id))
             .order_by(DBOutputedFile.created_at.desc())
         )
         files = list(files_result.scalars().all())
