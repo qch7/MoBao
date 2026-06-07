@@ -80,7 +80,7 @@
 
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
-import { profileApi } from '../api'
+import { knowledgeApi, profileApi, workspaceApi } from '../api'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import TeacherCardList from '../components/profile/TeacherCardList.vue'
@@ -106,6 +106,16 @@ const profile = reactive({
 const cards = ref([])
 const stats = reactive({
   coursewares: 0, dialogues: 0, documents: 0,
+  sessions: 0,
+  uploaded: 0,
+  outputs: 0,
+  libraries: 0,
+  chunks: 0,
+  systemDocuments: 0,
+  personalDocuments: 0,
+  typeDistribution: [],
+  coursewareStatus: [],
+  activity7d: [],
 })
 const saving = ref(false)
 
@@ -140,15 +150,35 @@ async function loadProfile() {
 }
 
 async function loadStats() {
-  try {
-    const [, knowledgeRes] = await Promise.allSettled([
-      profileApi.getMe(),
-      import('../api').then(m => m.knowledgeApi.getStats()),
-    ])
-    if (knowledgeRes.status === 'fulfilled') {
-      stats.documents = knowledgeRes.value?.data?.total_documents ?? 0
-    }
-  } catch { /* 统计数据非关键 */ }
+  const [workspaceRes, knowledgeRes] = await Promise.allSettled([
+    workspaceApi.getStats(),
+    knowledgeApi.getStats(),
+  ])
+
+  if (workspaceRes.status === 'fulfilled') {
+    const workspaceStats = workspaceRes.value?.data || {}
+    stats.coursewares = workspaceStats.total_coursewares ?? workspaceStats.total_primary_outputs ?? workspaceStats.total_produced ?? 0
+    stats.dialogues = workspaceStats.total_messages ?? workspaceStats.total_sessions ?? 0
+    stats.sessions = workspaceStats.total_sessions ?? 0
+    stats.uploaded = workspaceStats.total_uploaded ?? 0
+    stats.outputs = workspaceStats.total_primary_outputs ?? workspaceStats.total_produced ?? 0
+    stats.typeDistribution = workspaceStats.type_distribution ?? []
+    stats.coursewareStatus = workspaceStats.courseware_status ?? []
+    stats.activity7d = workspaceStats.activity_7d ?? []
+  }
+
+  if (knowledgeRes.status === 'fulfilled') {
+    const knowledgeStats = knowledgeRes.value?.data || {}
+    const systemDocuments = knowledgeStats.system?.total_documents ?? 0
+    const personalDocuments = knowledgeStats.personal?.total_documents ?? 0
+    const systemChunks = knowledgeStats.system?.total_chunks ?? 0
+    const personalChunks = knowledgeStats.personal?.total_chunks ?? 0
+    stats.documents = systemDocuments + personalDocuments
+    stats.systemDocuments = systemDocuments
+    stats.personalDocuments = personalDocuments
+    stats.libraries = knowledgeStats.personal?.total_libraries ?? 0
+    stats.chunks = systemChunks + personalChunks
+  }
 }
 
 // ─── 个人信息 ───────────────────────────────────

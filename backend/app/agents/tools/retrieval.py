@@ -99,7 +99,10 @@ class AgentRetrievalToolset:
         snippets: list[str] = []
         for file in selected:
             content = (file.extracted_content or "").strip()
-            if query and query.lower() in content.lower():
+            # 视频/图片的 extracted_content 是 keyframe 描述或视觉解析，整体信息量就那么多，截掉就废了
+            if file.file_type in ("video", "image"):
+                snippet = content
+            elif query and query.lower() in content.lower():
                 idx = content.lower().find(query.lower())
                 start = max(idx - 180, 0)
                 end = min(idx + 420, len(content))

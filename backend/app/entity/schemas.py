@@ -84,18 +84,18 @@ class ChatSessionUpdateRequest(BaseModel):
 
 class TeachingIntent(BaseModel):
     """结构化教学意图"""
-    subject: str = ""                    # 学科
-    topic: str = ""                      # 主题
-    grade_level: str = ""                # 年级/学段
-    duration: str = ""                   # 课时时长
+    subject: str | None = None                    # 学科
+    topic: str | None = None                      # 主题
+    grade_level: str | None = None                # 年级/学段
+    duration: str | None = None                   # 课时时长
     teaching_goals: List[str] = Field(default_factory=list)       # 教学目标
     knowledge_points: List[str] = Field(default_factory=list)     # 知识点清单
     key_points: List[str] = Field(default_factory=list)           # 重点
     difficult_points: List[str] = Field(default_factory=list)     # 难点
     teaching_methods: List[str] = Field(default_factory=list)     # 教学方法
     interaction_design: List[str] = Field(default_factory=list)   # 互动设计思路
-    style_preference: str = ""           # 风格偏好
-    additional_notes: str = ""           # 其他备注
+    style_preference: str | None = None           # 风格偏好
+    additional_notes: str | None = None           # 其他备注
     is_complete: bool = False            # 是否信息完整
 
 
