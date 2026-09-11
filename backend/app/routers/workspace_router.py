@@ -4,6 +4,7 @@ import io
 import uuid
 import zipfile
 from collections import Counter
+from datetime import datetime, time, timedelta, timezone
 from typing import Optional
 from urllib.parse import quote
 
@@ -13,7 +14,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc, func, case, union_all, literal, or_, text
 
 from app.agents.services import dialog_service
-from app.entity.db import DBChatSession, DBUploadedFile, DBUser, DBOutputedFile
+from app.entity.db import (
+    DBChatSession,
+    DBChatMessage,
+    DBCoursewareResult,
+    DBUploadedFile,
+    DBUser,
+    DBOutputedFile,
+)
 from app.services.auth_service import get_current_user
 from app.database import get_db
 
@@ -40,11 +48,34 @@ async def get_workspace_stats(
         select(func.count()).select_from(DBOutputedFile)
         .where(DBOutputedFile.user_id == user.id)
     )
+    primary_output_count = await db.scalar(
+        select(func.count()).select_from(DBOutputedFile)
+        .where(
+            DBOutputedFile.user_id == user.id,
+            DBOutputedFile.primary_file_id.is_(None),
+        )
+    )
+    courseware_count = await db.scalar(
+        select(func.count()).select_from(DBCoursewareResult)
+        .join(DBChatSession, DBCoursewareResult.session_id == DBChatSession.id)
+        .where(DBChatSession.user_id == user.id)
+    )
+    message_count = await db.scalar(
+        select(func.count()).select_from(DBChatMessage)
+        .join(DBChatSession, DBChatMessage.session_id == DBChatSession.id)
+        .where(
+            DBChatSession.user_id == user.id,
+            DBChatMessage.role == "user",
+        )
+    )
 
     # 文件类型分布（产出文件按 kind 分组）
     type_result = await db.execute(
         select(DBOutputedFile.kind, func.count().label("count"))
-        .where(DBOutputedFile.user_id == user.id)
+        .where(
+            DBOutputedFile.user_id == user.id,
+            DBOutputedFile.primary_file_id.is_(None),
+        )
         .group_by(DBOutputedFile.kind)
         .order_by(desc("count"))
     )
@@ -53,11 +84,95 @@ async def get_workspace_stats(
         for row in type_result.all()
     ]
 
+    status_result = await db.execute(
+        select(DBCoursewareResult.status, func.count().label("count"))
+        .join(DBChatSession, DBCoursewareResult.session_id == DBChatSession.id)
+        .where(DBChatSession.user_id == user.id)
+        .group_by(DBCoursewareResult.status)
+        .order_by(desc("count"))
+    )
+    courseware_status = [
+        {"status": row.status or "unknown", "count": row.count}
+        for row in status_result.all()
+    ]
+
+    today = datetime.now(timezone.utc).date()
+    days = [today - timedelta(days=offset) for offset in range(6, -1, -1)]
+    activity_by_day = {
+        day.isoformat(): {
+            "date": day.isoformat(),
+            "label": f"{day.month}/{day.day}",
+            "messages": 0,
+            "coursewares": 0,
+            "uploads": 0,
+            "outputs": 0,
+        }
+        for day in days
+    }
+    start_at = datetime.combine(days[0], time.min, tzinfo=timezone.utc)
+
+    def add_to_day(created_at, key: str):
+        if not created_at:
+            return
+        if created_at.tzinfo:
+            day_key = created_at.astimezone(timezone.utc).date().isoformat()
+        else:
+            day_key = created_at.date().isoformat()
+        if day_key in activity_by_day:
+            activity_by_day[day_key][key] += 1
+
+    recent_messages = await db.execute(
+        select(DBChatMessage.created_at)
+        .join(DBChatSession, DBChatMessage.session_id == DBChatSession.id)
+        .where(
+            DBChatSession.user_id == user.id,
+            DBChatMessage.role == "user",
+            DBChatMessage.created_at >= start_at,
+        )
+    )
+    for created_at in recent_messages.scalars():
+        add_to_day(created_at, "messages")
+
+    recent_coursewares = await db.execute(
+        select(DBCoursewareResult.created_at)
+        .join(DBChatSession, DBCoursewareResult.session_id == DBChatSession.id)
+        .where(
+            DBChatSession.user_id == user.id,
+            DBCoursewareResult.created_at >= start_at,
+        )
+    )
+    for created_at in recent_coursewares.scalars():
+        add_to_day(created_at, "coursewares")
+
+    recent_uploads = await db.execute(
+        select(DBUploadedFile.created_at).where(
+            DBUploadedFile.user_id == user.id,
+            DBUploadedFile.created_at >= start_at,
+        )
+    )
+    for created_at in recent_uploads.scalars():
+        add_to_day(created_at, "uploads")
+
+    recent_outputs = await db.execute(
+        select(DBOutputedFile.created_at).where(
+            DBOutputedFile.user_id == user.id,
+            DBOutputedFile.primary_file_id.is_(None),
+            DBOutputedFile.created_at >= start_at,
+        )
+    )
+    for created_at in recent_outputs.scalars():
+        add_to_day(created_at, "outputs")
+
     return {
         "total_sessions": session_count or 0,
+        "total_messages": message_count or 0,
         "total_uploaded": uploaded_count or 0,
         "total_produced": produced_count or 0,
+        "total_primary_outputs": primary_output_count or 0,
+        "total_coursewares": courseware_count or 0,
         "type_distribution": type_distribution,
+        "courseware_status": courseware_status,
+        "activity_7d": list(activity_by_day.values()),
     }
 
 
