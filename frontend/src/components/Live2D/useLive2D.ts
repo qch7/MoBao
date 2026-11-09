@@ -1,6 +1,7 @@
 // src/components/Live2D/useLive2D.ts
 import { ref, onMounted, onUnmounted, nextTick, type Ref } from 'vue'
 import * as live2d from 'live2d-render'
+import { storage, STORAGE_KEYS } from '@/utils/storage'
 
 export interface Live2DConfig {
   modelPath: string
@@ -288,11 +289,16 @@ const fetchEdgeTtsAudio = async (text: string, options?: SpeakOptions): Promise<
 
   log('请求 edge-tts (POST):', config.edgeTtsApiUrl, requestBody)
 
+  // 后端 TTS 接口需要登录
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  const token = storage.get(STORAGE_KEYS.TOKEN)
+  if (token) {
+    headers.Authorization = `Bearer ${token}`
+  }
+
   const response = await fetch(config.edgeTtsApiUrl, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
+    headers,
     body: JSON.stringify(requestBody),
   })
 

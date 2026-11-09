@@ -239,7 +239,9 @@ cd backend
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-默认管理员账号：`admin` / `toor`
+管理员账号：不再内置默认密码。在 `.env` 中设置 `ADMIN_PASSWORD`（可选 `ADMIN_USERNAME`，默认 `admin`）后启动，才会创建管理员；旧版本自动创建的 `admin/toor` 会在启动时被锁定，设置 `ADMIN_PASSWORD` 后重启即可恢复使用。
+
+PPT 默认使用 python-pptx 生成。Codex + pptxgenjs 引擎默认关闭（`CODEX_ENABLED=false`），开启后生成的脚本会在 Node.js 权限模型沙箱中执行（需要 Node.js ≥ 20，推荐 ≥ 25）。
 
 ### 5. 前端配置
 

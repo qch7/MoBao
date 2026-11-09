@@ -58,6 +58,9 @@ async def process_chat(db: AsyncSession, request: ChatRequest, user_id: Optional
     """处理对话请求"""
     # 获取或创建会话
     session = await get_or_create_session(db, request.session_id, user_id=user_id)
+    # 只接受当前用户自己上传的附件
+    from app.services.upload_utils import filter_owned_file_ids
+    request.file_ids = await filter_owned_file_ids(db, user_id, request.file_ids)
 
     # 添加用户消息到数据库
     user_msg = DBChatMessage(

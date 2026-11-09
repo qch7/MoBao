@@ -11,6 +11,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from app.agents.agents.ReviewerAgent.reviewer import review_js_code
 from app.agents.core.llm_factory import create_agent_llm
 from app.agents.services.patch_utils import apply_blocks
+from app.agents.services.node_sandbox import build_minimal_env, run_generated_script
 from app.config import BASE_DIR, settings
 from app.entity import GenerationManifest
 
@@ -140,44 +141,14 @@ class EditorPptGeneratorService:
          return apply_blocks(current_code, str(res.content))
          
     async def _run_node(self, js_path: Path, workdir: Path) -> None:
-        node_bin = shutil.which("node")
-        if not node_bin:
-            raise FileNotFoundError("node CLI was not found in PATH")
-
-        command = [node_bin, str(js_path)]
-        timeout = self._timeout + 60
-
-        def _sync_run() -> tuple[int, str]:
-            process = subprocess.Popen(
-                command,
-                cwd=str(workdir),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                shell=False,
-            )
-            output_lines: list[str] = []
-            if process.stdout is not None:
-                for line in iter(process.stdout.readline, ""):
-                    line = line.rstrip("\n\r")
-                    if line:
-                        logger.info("[Node Editor] %s", line)
-                    output_lines.append(line)
-
-            try:
-                returncode = process.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-                return -1, "\n".join(output_lines) + f"\n[TIMEOUT] Node.js timeout after {timeout}s"
-            return returncode, "\n".join(output_lines)
-
-        returncode, stdout_text = await asyncio.to_thread(_sync_run)
-        if returncode != 0:
-            logger.error("Node.js failed (exit=%s).", returncode)
-            raise RuntimeError(f"Node.js execution failed:\n[Output]\n{stdout_text}")
+        """在沙箱中执行生成的 Node.js 脚本（见 node_sandbox）。"""
+        await run_generated_script(
+            js_path=js_path,
+            workdir=workdir,
+            runtime_root=self._workspace_output_root.parent,
+            timeout=self._timeout + 60,
+            log_prefix="Node Editor",
+        )
 
     def _prepare_session_workspace(self, session_id: str) -> Path:
         session_workspace = self._workspace_output_root / session_id

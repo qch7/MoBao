@@ -180,8 +180,8 @@ const handleSubmit = async () => {
     ElMessage.warning('请填写密码')
     return
   }
-  if (mode.value === 'register' && form.password.length < 6) {
-    ElMessage.warning('密码长度至少 6 位')
+  if (mode.value === 'register' && form.password.length < 8) {
+    ElMessage.warning('密码长度至少 8 位')
     return
   }
 

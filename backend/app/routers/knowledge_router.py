@@ -1,4 +1,5 @@
 """知识库管理 API（pgvector 版 + MinIO 存储）"""
+import asyncio
 import os
 import uuid
 import tempfile
@@ -21,6 +22,7 @@ from app.agents.services.rag_service import rag_service
 from app.agents.services.file_parser_service import file_parser_service
 from app.services.auth_service import get_current_user
 from app.config import settings
+from app.services.upload_utils import read_upload_limited, safe_ext
 from app.database import get_db
 
 router = APIRouter(prefix="/api/knowledge", tags=["知识库管理"])
@@ -47,9 +49,9 @@ async def upload_system_document(
     try:
         from app.services.minio_service import minio_service
 
-        content = await file.read()
+        content = await read_upload_limited(file)
         doc_id = str(uuid.uuid4())
-        ext = os.path.splitext(file.filename)[1]
+        ext = safe_ext(file.filename)
 
         tmp_path = os.path.join(tempfile.gettempdir(), f"{doc_id}{ext}")
         with open(tmp_path, "wb") as f:
@@ -59,7 +61,8 @@ async def upload_system_document(
         text_content = await file_parser_service.parse_file(tmp_path, file_type)
 
         object_name = f"system/{doc_id}{ext}"
-        minio_service.upload_file(
+        await asyncio.to_thread(
+            minio_service.upload_file,
             bucket=minio_service.knowledge_bucket,
             object_name=object_name,
             content=content,
@@ -95,6 +98,8 @@ async def upload_system_document(
             "text_preview": text_content[:300] + "..." if len(text_content) > 300 else text_content,
             "message": f"系统知识库文档上传成功，已分割为{chunk_count}个文本块",
         }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"上传失败: {str(e)}")
 
@@ -145,7 +150,7 @@ async def delete_system_document(
 
     if db_doc.file_path:
         try:
-            minio_service.delete_file(minio_service.knowledge_bucket, db_doc.file_path)
+            await asyncio.to_thread(minio_service.delete_file, minio_service.knowledge_bucket, db_doc.file_path)
         except Exception as e:
             import logging
             logging.getLogger(__name__).warning(f"MinIO 文件删除失败: {e}")
@@ -292,9 +297,9 @@ async def upload_personal_document(
     try:
         from app.services.minio_service import minio_service
 
-        content = await file.read()
+        content = await read_upload_limited(file)
         doc_id = str(uuid.uuid4())
-        ext = os.path.splitext(file.filename)[1]
+        ext = safe_ext(file.filename)
 
         tmp_path = os.path.join(tempfile.gettempdir(), f"{doc_id}{ext}")
         with open(tmp_path, "wb") as f:
@@ -304,7 +309,8 @@ async def upload_personal_document(
         text_content = await file_parser_service.parse_file(tmp_path, file_type)
 
         object_name = f"personal/{user.id}/{library_id}/{doc_id}{ext}"
-        minio_service.upload_file(
+        await asyncio.to_thread(
+            minio_service.upload_file,
             bucket=minio_service.knowledge_bucket,
             object_name=object_name,
             content=content,
@@ -347,6 +353,8 @@ async def upload_personal_document(
             "text_preview": text_content[:300] + "..." if len(text_content) > 300 else text_content,
             "message": f"文档上传成功，已分割为{chunk_count}个文本块",
         }
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"上传失败: {str(e)}")
 
@@ -411,7 +419,7 @@ async def delete_personal_document(
 
     if db_doc.file_path:
         try:
-            minio_service.delete_file(minio_service.knowledge_bucket, db_doc.file_path)
+            await asyncio.to_thread(minio_service.delete_file, minio_service.knowledge_bucket, db_doc.file_path)
         except Exception as e:
             import logging
             logging.getLogger(__name__).warning(f"MinIO 文件删除失败: {e}")

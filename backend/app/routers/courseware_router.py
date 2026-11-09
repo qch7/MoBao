@@ -171,8 +171,15 @@ async def _collect_context(
     for msg in db_messages:
         if msg.attachments:
             for file_id in msg.attachments:
+                try:
+                    parsed_file_id = _uuid.UUID(str(file_id))
+                except (ValueError, TypeError):
+                    continue
                 file_result = await db.execute(
-                    select(DBUploadedFile).where(DBUploadedFile.id == file_id)
+                    select(DBUploadedFile).where(
+                        DBUploadedFile.id == parsed_file_id,
+                        DBUploadedFile.user_id == session.user_id,
+                    )
                 )
                 uploaded = file_result.scalar_one_or_none()
                 if uploaded and uploaded.extracted_content:

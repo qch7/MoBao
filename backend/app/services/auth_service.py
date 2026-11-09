@@ -21,8 +21,18 @@ def hash_password(password: str) -> str:
     return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
 
 
+# 被锁定账号的 hashed_password 取值：不是合法的 bcrypt 哈希，任何密码都无法通过校验
+LOCKED_PASSWORD_HASH = "!locked:default-admin-password"
+
+
 def verify_password(plain: str, hashed: str) -> bool:
-    return bcrypt.checkpw(plain.encode('utf-8'), hashed.encode('utf-8'))
+    # 非 bcrypt 哈希（如被锁定的账号）一律视为校验失败，而不是抛异常导致 500
+    if not hashed or not hashed.startswith("$2"):
+        return False
+    try:
+        return bcrypt.checkpw(plain.encode('utf-8'), hashed.encode('utf-8'))
+    except ValueError:
+        return False
 
 
 def create_access_token(user_id: str, username: str) -> str:

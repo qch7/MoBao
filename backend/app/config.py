@@ -98,9 +98,18 @@ class Settings(BaseSettings):
     CORS_ORIGINS: list = ["http://localhost:5173", "http://localhost:3000"]
 
     # JWT 认证配置
-    JWT_SECRET_KEY: str = "ink-scholar-secret-key-change-in-production"
+    # 未配置时自动生成随机密钥并保存到 data/.jwt_secret（见文件末尾 _ensure_jwt_secret）
+    JWT_SECRET_KEY: Optional[str] = None
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRE_DAYS: int = 7
+
+    # 初始管理员：只有配置了 ADMIN_PASSWORD 才会在启动时创建，不再内置默认密码
+    ADMIN_USERNAME: str = "admin"
+    ADMIN_PASSWORD: Optional[str] = None
+
+    # 请求限制
+    MAX_UPLOAD_MB: int = 50          # 单个上传文件大小上限
+    TTS_MAX_CHARS: int = 1000        # 单次语音合成的最大字数
 
     # MinIO 配置
     MINIO_ENDPOINT: str = "localhost:9010"
@@ -112,9 +121,13 @@ class Settings(BaseSettings):
     MINIO_BUCKET_KNOWLEDGE: str = "knowledge"
 
     # Codex CLI 配置（用于 PPT 生成）
+    # Codex 的 prompt 包含用户可控内容（教学意图、上传文档、RAG、搜索结果），存在提示注入风险，
+    # 默认关闭；关闭时 PPT 自动回退到 python-pptx。开启前请确认运行环境是隔离的。
+    CODEX_ENABLED: bool = False
     CODEX_WORKSPACE: str = "./pptxgenjs"        # Codex 工作目录（含 pptxgenjs_helpers）
     CODEX_TIMEOUT: int = 1200                    # Codex 执行超时（秒）= 20 分钟
-    CODEX_SANDBOX: str = "danger-full-access"       # Codex sandbox 模式
+    CODEX_SANDBOX: str = "workspace-write"       # read-only / workspace-write；不要用 danger-full-access
+    CODEX_NETWORK_ACCESS: bool = False           # workspace-write 下是否允许 Codex 执行的命令联网
     CODEX_MODEL: str = "gpt-5.3-codex"
 
     # --- langsmith 工作流追踪配置 ---
@@ -128,8 +141,8 @@ class Settings(BaseSettings):
     REDIS_PASSWORD: Optional[str] = None
     REDIS_DB: int = 0
 
-    # Prompt 调试配置
-    PROMPT_DEBUG_ENABLED: bool = True
+    # Prompt 调试配置（会把完整 prompt 打到日志，含用户数据，默认关闭）
+    PROMPT_DEBUG_ENABLED: bool = False
     PROMPT_DEBUG_MAX_CHARS: int = 12000
     
     # 会话与记忆配置
@@ -143,6 +156,36 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+# 旧版本写死在仓库里的默认密钥，视同未配置
+_LEGACY_JWT_SECRETS = {"ink-scholar-secret-key-change-in-production", "your-secret-key-here"}
+
+
+def _ensure_jwt_secret() -> None:
+    """JWT 密钥未配置（或仍是公开的默认值）时，生成随机密钥并持久化，重启后保持不变。"""
+    if settings.JWT_SECRET_KEY and settings.JWT_SECRET_KEY not in _LEGACY_JWT_SECRETS:
+        return
+
+    secret_file = BASE_DIR / "data" / ".jwt_secret"
+    if secret_file.is_file():
+        stored = secret_file.read_text(encoding="utf-8").strip()
+        if stored:
+            settings.JWT_SECRET_KEY = stored
+            return
+
+    import secrets
+
+    secret_file.parent.mkdir(parents=True, exist_ok=True)
+    new_secret = secrets.token_urlsafe(48)
+    secret_file.write_text(new_secret, encoding="utf-8")
+    try:
+        os.chmod(secret_file, 0o600)
+    except OSError:
+        pass
+    settings.JWT_SECRET_KEY = new_secret
+
+
+_ensure_jwt_secret()
 
 # 确保必要的目录存在
 for dir_path in [settings.UPLOAD_DIR, settings.OUTPUT_DIR, settings.KNOWLEDGE_DIR]:

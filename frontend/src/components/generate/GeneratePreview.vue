@@ -105,9 +105,9 @@
           <div v-else-if="gameHtml" class="game-wrap">
             <iframe
               class="game-frame"
-              :srcdoc="gameHtml"
+              :srcdoc="sandboxedGameHtml"
               title="小游戏预览"
-              sandbox="allow-scripts allow-same-origin"
+              sandbox="allow-scripts allow-popups allow-modals"
             ></iframe>
             <button class="game-open-btn" @click="$emit('download-kind', 'game')">
               ↗ 在新窗口打开
@@ -130,7 +130,7 @@
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import VueOfficeDocx from '@vue-office/docx'
 import '@vue-office/docx/lib/index.css'
 import VueOfficePptx from '@vue-office/pptx'
@@ -160,6 +160,12 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['toggle-expand', 'file-select', 'file-branch', 'tab-change', 'download-kind', 'download-asset', 'ppt-error', 'word-error'])
+
+// 小游戏 HTML 由 LLM 生成，iframe 不再给 allow-same-origin（否则游戏脚本能读到本站的登录令牌）。
+// 没有同源权限时访问 localStorage 会抛 SecurityError，这里注入一个内存版替身，保证游戏里的存档逻辑不报错。
+const GAME_STORAGE_SHIM = `<script>(function(){function mk(){var d={};return{getItem:function(k){return Object.prototype.hasOwnProperty.call(d,k)?d[k]:null},setItem:function(k,v){d[k]=String(v)},removeItem:function(k){delete d[k]},clear:function(){d={}},key:function(i){return Object.keys(d)[i]||null},get length(){return Object.keys(d).length}}}['localStorage','sessionStorage'].forEach(function(n){try{window[n].length}catch(e){try{Object.defineProperty(window,n,{value:mk(),configurable:true})}catch(_){}}})})();<\/script>`
+
+const sandboxedGameHtml = computed(() => (props.gameHtml ? GAME_STORAGE_SHIM + props.gameHtml : ''))
 
 const currentTab = ref(props.activeTab)
 

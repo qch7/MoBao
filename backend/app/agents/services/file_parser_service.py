@@ -1,4 +1,5 @@
 """Multimodal file parsing service: PDF/Word/PPT/Text/Image/Video."""
+import asyncio
 import os
 import logging
 from typing import Any, Optional
@@ -158,20 +159,24 @@ class FileParserService:
         llm_config: Optional[dict[str, Any]] = None,
         llm_configs: Optional[dict[str, dict[str, Any]]] = None,
     ) -> str:
-        parsers = {
+        # 文档解析是同步的 CPU/IO 密集操作，放到线程池执行，避免阻塞事件循环
+        sync_parsers = {
             FileType.PDF: self._parse_pdf,
             FileType.WORD: self._parse_word,
             FileType.PPT: self._parse_ppt,
             FileType.TEXT: self._parse_text,
+        }
+        async_parsers = {
             FileType.IMAGE: self._parse_image,
             FileType.VIDEO: self._parse_video,
         }
-        parser = parsers.get(file_type)
-        if parser:
-            return await parser(file_path, llm_config=llm_config, llm_configs=llm_configs)
+        if file_type in sync_parsers:
+            return await asyncio.to_thread(sync_parsers[file_type], file_path)
+        if file_type in async_parsers:
+            return await async_parsers[file_type](file_path, llm_config=llm_config, llm_configs=llm_configs)
         return f"[Unsupported file type: {file_type}]"
 
-    async def _parse_text(self, file_path: str, **_: Any) -> str:
+    def _parse_text(self, file_path: str, **_: Any) -> str:
         try:
             for encoding in ["utf-8", "gbk", "gb2312", "latin-1"]:
                 try:
@@ -184,7 +189,7 @@ class FileParserService:
             logger.error("Text parsing failed: %s", e)
             return f"[Text parsing failed: {e}]"
 
-    async def _parse_pdf(self, file_path: str, **_: Any) -> str:
+    def _parse_pdf(self, file_path: str, **_: Any) -> str:
         try:
             import pdfplumber
 
@@ -212,7 +217,7 @@ class FileParserService:
                 logger.error("PDF fallback parsing failed: %s", e2)
                 return f"[PDF parsing failed: {e}]"
 
-    async def _parse_word(self, file_path: str, **_: Any) -> str:
+    def _parse_word(self, file_path: str, **_: Any) -> str:
         try:
             from docx import Document
 
@@ -237,7 +242,7 @@ class FileParserService:
             logger.error("Word parsing failed: %s", e)
             return f"[Word parsing failed: {e}]"
 
-    async def _parse_ppt(self, file_path: str, **_: Any) -> str:
+    def _parse_ppt(self, file_path: str, **_: Any) -> str:
         try:
             from pptx import Presentation
 
@@ -358,7 +363,7 @@ class FileParserService:
                     "-loglevel",
                     "quiet",
                 ]
-                subprocess.run(cmd, timeout=60)
+                await asyncio.to_thread(subprocess.run, cmd, timeout=60)
 
                 frames = sorted(
                     [

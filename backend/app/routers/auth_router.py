@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.database import get_db
 from app.entity.db import DBUser
 from app.entity.schemas import RegisterRequest, LoginRequest, TokenResponse, UserInfo
@@ -18,6 +19,17 @@ router = APIRouter(prefix="/api/auth", tags=["认证"])
 @router.post("/register", response_model=TokenResponse)
 async def register(req: RegisterRequest, db: AsyncSession = Depends(get_db)):
     """注册新用户"""
+    username = (req.username or "").strip()
+    if not 3 <= len(username) <= 32:
+        raise HTTPException(status_code=400, detail="用户名长度需为 3-32 个字符")
+    if username.lower() == settings.ADMIN_USERNAME.lower():
+        raise HTTPException(status_code=400, detail="该用户名为保留用户名")
+    if len(req.password) < 8:
+        raise HTTPException(status_code=400, detail="密码长度至少 8 位")
+    if len(req.password.encode("utf-8")) > 72:
+        raise HTTPException(status_code=400, detail="密码过长（最多 72 字节）")
+    req.username = username
+
     # 检查用户名是否已存在
     existing = await db.execute(
         select(DBUser).where(DBUser.username == req.username)

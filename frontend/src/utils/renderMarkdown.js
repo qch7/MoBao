@@ -7,7 +7,23 @@
  */
 import { marked } from 'marked'
 import katex from 'katex'
+import DOMPurify from 'dompurify'
 import 'katex/dist/katex.min.css'
+
+// 渲染结果会通过 v-html 插入页面，而内容来自 LLM（可被用户上传的文档、知识库等间接控制），
+// 必须净化，防止 <img onerror>、javascript: 链接等脚本注入读取登录令牌。
+const SANITIZE_OPTIONS = {
+    USE_PROFILES: { html: true, mathMl: true, svg: true },
+    FORBID_TAGS: ['style', 'form', 'input', 'button', 'textarea', 'select'],
+}
+
+// 链接统一在新窗口打开，并断开 opener
+DOMPurify.addHook('afterSanitizeAttributes', (node) => {
+    if (node.tagName === 'A' && node.getAttribute('href')) {
+        node.setAttribute('target', '_blank')
+        node.setAttribute('rel', 'noopener noreferrer')
+    }
+})
 
 // marked 配置
 marked.setOptions({
@@ -64,7 +80,7 @@ export function renderMarkdown(text) {
                 displayMode,
                 throwOnError: false,    // 公式有误时降级显示原始文本
                 strict: false,
-                trust: true,
+                trust: false,           // 禁止 \href / \includegraphics / \htmlData 等可注入内容的命令
             })
             html = html.replace(key, rendered)
         } catch {
@@ -80,5 +96,5 @@ export function renderMarkdown(text) {
         }
     }
 
-    return html
+    return DOMPurify.sanitize(html, SANITIZE_OPTIONS)
 }

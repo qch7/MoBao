@@ -144,6 +144,9 @@ async def process_graph_chat(
     )
     
     session = await get_or_create_session(db, request.session_id, user_id=user_id)
+    # 只接受当前用户自己上传的附件
+    from app.services.upload_utils import filter_owned_file_ids
+    request.file_ids = await filter_owned_file_ids(db, user_id, request.file_ids)
     session_id = str(session.id)
     user_id_str = str(user_id) if user_id else "anonymous"
     is_new_session = request.session_id is None
@@ -532,6 +535,9 @@ async def process_graph_chat_stream(
     )
 
     session = await get_or_create_session(db, request.session_id, user_id=user_id)
+    # 只接受当前用户自己上传的附件
+    from app.services.upload_utils import filter_owned_file_ids
+    request.file_ids = await filter_owned_file_ids(db, user_id, request.file_ids)
     session_id = str(session.id)
     user_id_str = str(user_id) if user_id else "anonymous"
     is_new_session = request.session_id is None

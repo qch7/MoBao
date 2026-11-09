@@ -1,4 +1,5 @@
 """文件上传/下载 API（MinIO 持久化版）"""
+import asyncio
 import os
 import uuid
 import tempfile
@@ -20,6 +21,7 @@ from app.agents.services.file_parser_service import file_parser_service
 from app.services.auth_service import get_current_user
 from app.agents.services.llm_service import get_active_llm_configs_for_user
 from app.config import settings
+from app.services.upload_utils import read_upload_limited, safe_ext
 from app.database import get_db
 from app.entity import FileType
 
@@ -108,17 +110,26 @@ async def upload_file(
     try:
         from app.services.minio_service import minio_service
 
-        # 如果没有提供 session_id，则创建一个新会话
+        # 如果没有提供 session_id，则创建一个新会话；提供了则必须是当前用户自己的会话
         if not session_id:
             new_session = DBChatSession(user_id=user.id, title="新课件对话")
             db.add(new_session)
             await db.flush()
             session_id = str(new_session.id)
+        else:
+            owned = await db.execute(
+                select(DBChatSession.id).where(
+                    DBChatSession.id == _parse_uuid(session_id, field_name="session_id"),
+                    DBChatSession.user_id == user.id,
+                )
+            )
+            if owned.scalar_one_or_none() is None:
+                raise HTTPException(status_code=404, detail="会话不存在")
 
-        # 读取文件内容
-        content = await file.read()
+        # 读取文件内容（限制大小）
+        content = await read_upload_limited(file)
         file_id = str(uuid.uuid4())
-        ext = os.path.splitext(file.filename)[1]
+        ext = safe_ext(file.filename)
 
         # 先保存到本地临时文件，供解析器使用
         tmp_path = os.path.join(tempfile.gettempdir(), f"{file_id}{ext}")
@@ -128,7 +139,7 @@ async def upload_file(
         # 如果是 .ppt 文件，先转换为 .pptx
         if ext.lower() == ".ppt":
             try:
-                tmp_path = _convert_ppt_to_pptx(tmp_path)
+                tmp_path = await asyncio.to_thread(_convert_ppt_to_pptx, tmp_path)
                 ext = ".pptx"
                 logger.info("PPT 文件已转换为 PPTX: %s -> %s", file.filename, tmp_path)
                 with open(tmp_path, "rb") as f:
@@ -164,7 +175,8 @@ async def upload_file(
         # 上传到 MinIO
         object_name = f"{user.id}/{file_id}{ext}"
         content_type = "application/vnd.openxmlformats-officedocument.presentationml.presentation" if ext == ".pptx" else (file.content_type or "application/octet-stream")
-        minio_service.upload_file(
+        await asyncio.to_thread(
+            minio_service.upload_file,
             bucket=minio_service.files_bucket,
             object_name=object_name,
             content=content,
@@ -285,7 +297,7 @@ async def download_file(file_id: str, user: DBUser = Depends(get_current_user), 
         raise HTTPException(status_code=404, detail="文件不存在")
 
     try:
-        data = minio_service.download_file(minio_service.files_bucket, db_file.file_path)
+        data = await asyncio.to_thread(minio_service.download_file, minio_service.files_bucket, db_file.file_path)
     except Exception:
         raise HTTPException(status_code=500, detail="文件下载失败")
 

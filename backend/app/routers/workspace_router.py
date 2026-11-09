@@ -1,4 +1,5 @@
 """工作台 API（会话列表/文件浏览/统计聚合）"""
+import asyncio
 import os
 import io
 import uuid
@@ -357,7 +358,7 @@ async def batch_download_files(
                 if not f:
                     continue
                 try:
-                    data = minio_service.download_file(minio_service.files_bucket, f.file_path)
+                    data = await asyncio.to_thread(minio_service.download_file, minio_service.files_bucket, f.file_path)
                     zf.writestr(f.filename, data)
                 except Exception:
                     continue

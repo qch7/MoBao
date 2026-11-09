@@ -92,20 +92,51 @@ async def seed_admin_user() -> None:
 
     from app.database import AsyncSessionLocal
     from app.entity.db import DBUser
-    from app.services.auth_service import hash_password
+    from app.services.auth_service import LOCKED_PASSWORD_HASH, hash_password, verify_password
+
+    username = settings.ADMIN_USERNAME
+    password = settings.ADMIN_PASSWORD
 
     async with AsyncSessionLocal() as session:
-        result = await session.execute(select(DBUser).where(DBUser.username == "admin"))
-        if not result.scalar_one_or_none():
-            admin = DBUser(
-                username="admin",
-                display_name="管理员",
-                hashed_password=hash_password("toor"),
-                is_admin=True,
+        result = await session.execute(select(DBUser).where(DBUser.username == username))
+        admin = result.scalar_one_or_none()
+
+        if admin is None:
+            if not password:
+                app_logger.warning(
+                    "未配置 ADMIN_PASSWORD，跳过创建管理员账号（系统知识库上传需要管理员）"
+                )
+                return
+            session.add(
+                DBUser(
+                    username=username,
+                    display_name="管理员",
+                    hashed_password=hash_password(password),
+                    is_admin=True,
+                )
             )
-            session.add(admin)
             await session.commit()
-            app_logger.info("已创建默认管理员用户 admin")
+            app_logger.info("已创建管理员用户 %s", username)
+            return
+
+        # 旧版本自动创建的 admin/toor：默认密码公开在仓库里，必须替换
+        is_locked = admin.hashed_password == LOCKED_PASSWORD_HASH
+        uses_default = verify_password("toor", admin.hashed_password)
+        if admin.is_admin and (is_locked or uses_default):
+            if password:
+                admin.hashed_password = hash_password(password)
+                await session.commit()
+                app_logger.warning("管理员 %s 的密码已更新为 ADMIN_PASSWORD", username)
+            elif uses_default:
+                admin.hashed_password = LOCKED_PASSWORD_HASH
+                await session.commit()
+                app_logger.error(
+                    "管理员 %s 仍在使用公开的默认密码 toor，已锁定该账号；"
+                    "请在 .env 中设置 ADMIN_PASSWORD 后重启以启用",
+                    username,
+                )
+            else:
+                app_logger.warning("管理员 %s 处于锁定状态，设置 ADMIN_PASSWORD 后重启即可启用", username)
         else:
             app_logger.info("管理员用户已存在，跳过创建")
 
@@ -147,14 +178,32 @@ async def log_requests(request: Request, call_next):
     return response
 
 
+# 生成物（小游戏 HTML、SVG 等）由 LLM 产出，若在本站源下直接打开，其中的脚本就能读取登录令牌。
+# 对 /outputs 和 /api 下返回的 HTML/SVG 加 CSP sandbox，使其运行在独立的不透明源中。
+_ACTIVE_CONTENT_TYPES = ("text/html", "image/svg+xml", "application/xhtml+xml")
+
+
+async def security_headers(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path.startswith("/outputs/") or path.startswith("/api/"):
+        content_type = response.headers.get("content-type", "").lower()
+        if content_type.startswith(_ACTIVE_CONTENT_TYPES):
+            response.headers["Content-Security-Policy"] = "sandbox allow-scripts allow-popups allow-modals"
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    return response
+
+
 def register_middleware(app: FastAPI) -> None:
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],   # 允许所有源（仅开发测试）
+        # 只允许 .env 中 CORS_ORIGINS 列出的前端源（开发时前端经 Vite 代理同源访问，不受影响）
+        allow_origins=settings.CORS_ORIGINS,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    app.middleware("http")(security_headers)
     app.middleware("http")(log_requests)
 
 

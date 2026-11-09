@@ -11,12 +11,35 @@ from typing import Optional
 from app.agents.agents.ReviewerAgent.reviewer import review_js_code
 from app.agents.core.prompt_loader import load_prompt_section
 from app.agents.services.filename_utils import sanitize_filename
+from app.agents.services.node_sandbox import build_minimal_env, run_generated_script
 from app.config import BASE_DIR, settings
 from app.entity import TeachingIntent, GenerationManifest
 
 logger = logging.getLogger(__name__)
 
 MAX_REVIEW_ROUNDS = 2
+
+# Codex CLI 运行所需（登录态、代理、临时目录）的环境变量；后端自己的密钥不在其中
+_CODEX_ENV_ALLOWLIST = (
+    "HOME",
+    "USERPROFILE",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "USERNAME",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "TEMP",
+    "TMP",
+    "TERM",
+    "CODEX_HOME",
+    "OPENAI_API_KEY",
+    "OPENAI_BASE_URL",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+    "SSL_CERT_FILE",
+)
 
 
 class CodexPptGeneratorService:
@@ -28,6 +51,12 @@ class CodexPptGeneratorService:
         self._timeout = settings.CODEX_TIMEOUT
         self._sandbox = settings.CODEX_SANDBOX
         self._model = settings.CODEX_MODEL
+        if settings.CODEX_ENABLED and self._sandbox == "danger-full-access":
+            logger.warning(
+                "CODEX_SANDBOX=danger-full-access：Codex 可在宿主机执行任意命令，"
+                "且 prompt 中包含用户可控内容，仅可在隔离环境中使用"
+            )
+
     async def generate(
         self,
         intent: TeachingIntent,
@@ -39,6 +68,10 @@ class CodexPptGeneratorService:
         enable_ai_image: bool = False,
     ) -> GenerationManifest:
         """Run the full Codex -> review -> Node.js -> move-artifacts flow."""
+        if not settings.CODEX_ENABLED:
+            # 调用方会捕获异常并回退到 python-pptx
+            raise RuntimeError("Codex PPT 引擎未启用（CODEX_ENABLED=false）")
+
         topic_str = intent.topic or "lesson"
         safe_topic = sanitize_filename(topic_str, max_len=30)
         unique_id = uuid.uuid4().hex[:8]
@@ -218,6 +251,10 @@ class CodexPptGeneratorService:
         str_node_bin = str(node_bin)
         str_codex_bin = str(codex_bin)
 
+        sandbox_args = ["--sandbox", self._sandbox]
+        if self._sandbox == "workspace-write" and settings.CODEX_NETWORK_ACCESS:
+            sandbox_args += ["-c", "sandbox_workspace_write.network_access=true"]
+
         if codex_js_path.exists():
             command = [
                 str_node_bin,
@@ -227,8 +264,7 @@ class CodexPptGeneratorService:
                 "--model", self._model,
                 "--cd",
                 str(workdir),
-                "--sandbox",
-                self._sandbox,
+                *sandbox_args,
                 "-",
             ]
         else:
@@ -238,47 +274,39 @@ class CodexPptGeneratorService:
                 "--skip-git-repo-check",
                 "--cd",
                 str(workdir),
-                "--sandbox",
-                self._sandbox,
+                *sandbox_args,
                 "-",
             ]
 
         timeout = self._timeout
 
         def _sync_run() -> tuple[int, str]:
-            process = subprocess.Popen(
-                command,
-                cwd=str(workdir),
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                env={**os.environ, "PYTHONIOENCODING": "utf-8"},
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                shell=False,
-            )
-
-            output_lines: list[str] = []
+            # 用 subprocess.run(timeout=...)：超时会真正终止 Codex，而不是卡在 readline 上
             try:
-                if process.stdin is not None:
-                    process.stdin.write(prompt)
-                    process.stdin.close()
+                completed = subprocess.run(
+                    command,
+                    cwd=str(workdir),
+                    input=prompt,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    env=build_minimal_env(extra_allow=_CODEX_ENV_ALLOWLIST),
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=timeout,
+                    shell=False,
+                )
+                output = completed.stdout or ""
+                returncode = completed.returncode
+            except subprocess.TimeoutExpired as exc:
+                partial = exc.output if isinstance(exc.output, str) else ""
+                output = (partial or "") + f"\n[TIMEOUT] Codex timeout after {timeout}s"
+                returncode = -1
 
-                if process.stdout is not None:
-                    for line in iter(process.stdout.readline, ""):
-                        line = line.rstrip("\n\r")
-                        if line:
-                            logger.info("[Codex] %s", line)
-                        output_lines.append(line)
-
-                returncode = process.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-                return -1, "\n".join(output_lines) + f"\n[TIMEOUT] Codex timeout after {timeout}s"
-
-            return returncode, "\n".join(output_lines)
+            for line in output.splitlines():
+                if line.strip():
+                    logger.info("[Codex] %s", line)
+            return returncode, output
 
         returncode, stdout_text = await asyncio.to_thread(_sync_run)
         if returncode != 0:
@@ -286,47 +314,14 @@ class CodexPptGeneratorService:
             raise RuntimeError(f"Codex CLI execution failed:\n[Output]\n{stdout_text}")
 
     async def _run_node(self, js_path: Path, workdir: Path) -> None:
-        """Execute the generated Node.js script inside the session workspace."""
-        node_bin = shutil.which("node")
-        if not node_bin:
-            raise FileNotFoundError("node CLI was not found in PATH")
-
-        command = [node_bin, str(js_path)]
-        timeout = self._timeout + 60
-
-        def _sync_run() -> tuple[int, str]:
-            process = subprocess.Popen(
-                command,
-                cwd=str(workdir),
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                shell=False,
-            )
-
-            output_lines: list[str] = []
-            if process.stdout is not None:
-                for line in iter(process.stdout.readline, ""):
-                    line = line.rstrip("\n\r")
-                    if line:
-                        logger.info("[Node] %s", line)
-                    output_lines.append(line)
-
-            try:
-                returncode = process.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
-                return -1, "\n".join(output_lines) + f"\n[TIMEOUT] Node.js timeout after {timeout}s"
-
-            return returncode, "\n".join(output_lines)
-
-        returncode, stdout_text = await asyncio.to_thread(_sync_run)
-        if returncode != 0:
-            logger.error("Node.js failed (exit=%s).", returncode)
-            raise RuntimeError(f"Node.js execution failed:\n[Output]\n{stdout_text}")
+        """在沙箱中执行生成的 Node.js 脚本（见 node_sandbox）。"""
+        await run_generated_script(
+            js_path=js_path,
+            workdir=workdir,
+            runtime_root=self._workspace,
+            timeout=self._timeout + 60,
+            log_prefix="Node",
+        )
 
     def _prepare_session_workspace(self, session_id: str) -> Path:
         session_workspace = self._workspace_output_root / session_id
