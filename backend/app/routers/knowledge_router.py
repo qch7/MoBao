@@ -23,6 +23,7 @@ from app.agents.services.file_parser_service import file_parser_service
 from app.services.auth_service import get_current_user
 from app.config import settings
 from app.services.upload_utils import read_upload_limited, safe_ext
+from app.services.minio_service import StorageUnavailableError, storage_unavailable_message
 from app.database import get_db
 
 router = APIRouter(prefix="/api/knowledge", tags=["知识库管理"])
@@ -48,6 +49,9 @@ async def upload_system_document(
 
     try:
         from app.services.minio_service import minio_service
+        # 存储不可用时尽早返回，免得用户等文件解析完才看到错误
+        if not await asyncio.to_thread(lambda: minio_service.available):
+            raise StorageUnavailableError(storage_unavailable_message())
 
         content = await read_upload_limited(file)
         doc_id = str(uuid.uuid4())
@@ -100,6 +104,8 @@ async def upload_system_document(
         }
     except HTTPException:
         raise
+    except StorageUnavailableError as e:
+        raise HTTPException(status_code=503, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"上传失败: {str(e)}")
 
@@ -296,6 +302,9 @@ async def upload_personal_document(
 
     try:
         from app.services.minio_service import minio_service
+        # 存储不可用时尽早返回，免得用户等文件解析完才看到错误
+        if not await asyncio.to_thread(lambda: minio_service.available):
+            raise StorageUnavailableError(storage_unavailable_message())
 
         content = await read_upload_limited(file)
         doc_id = str(uuid.uuid4())
@@ -355,6 +364,8 @@ async def upload_personal_document(
         }
     except HTTPException:
         raise
+    except StorageUnavailableError as e:
+        raise HTTPException(status_code=503, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"上传失败: {str(e)}")
 

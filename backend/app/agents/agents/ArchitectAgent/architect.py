@@ -2,13 +2,15 @@ import json
 import logging
 from typing import List
 
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.output_parsers import PydanticOutputParser
 from langchain_core.prompts import ChatPromptTemplate
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
+from app.agents.core.json_utils import LLMJSONError, parse_llm_json
 from app.agents.core.llm_factory import create_agent_llm
 from app.agents.core.prompt_loader import load_prompt_section
+from app.config import settings
 from app.agents.core.state import SystemState
 from app.agents.debug.prompt_debug import render_agent_prompt
 from app.agents.memory.memory_formatter import format_memory_context
@@ -32,6 +34,25 @@ class ArchitectOutput(BaseModel):
     requirements: str = Field(description="全局特殊要求或备注")
 
 
+def _parse_blueprint(raw_output: str) -> ArchitectOutput:
+    """解析蓝图：容忍代码块包裹、字符串内未转义引号等常见格式问题。"""
+    try:
+        return ArchitectOutput.model_validate(parse_llm_json(raw_output))
+    except ValidationError as exc:
+        raise LLMJSONError(f"蓝图字段不符合要求：{exc.errors()[:3]}") from exc
+
+
+def _architect_llm(state: SystemState):
+    """蓝图很长：放宽输出上限；模型支持时开启 JSON 模式，从源头保证输出是合法 JSON。"""
+    from app.agents.services.llm_service import supports_json_mode
+
+    llm = create_agent_llm(state, "architect")
+    bind_kwargs = {"max_tokens": settings.LLM_MAX_TOKENS}
+    if supports_json_mode(getattr(llm, "model_name", "")):
+        bind_kwargs["response_format"] = {"type": "json_object"}
+    return llm.bind(**bind_kwargs)
+
+
 async def architect_node(state: SystemState) -> dict:
     """
     大纲/指令集设计 Agent：融合意图与素材，输出 Blueprint，供下游生成器使用
@@ -44,7 +65,7 @@ async def architect_node(state: SystemState) -> dict:
     memory_context_str = format_memory_context(memory_context)
 
     parser = PydanticOutputParser(pydantic_object=ArchitectOutput)
-    llm = create_agent_llm(state, "architect")
+    llm = _architect_llm(state)
 
     prompt = ChatPromptTemplate.from_messages(
         [
@@ -73,7 +94,25 @@ async def architect_node(state: SystemState) -> dict:
         )
         raw_output = raw_response.content if hasattr(raw_response, "content") else str(raw_response)
         logger.info("Architect raw output received | preview=%s", raw_output[:400])
-        response_model = parser.parse(raw_output)
+        try:
+            response_model = _parse_blueprint(raw_output)
+        except LLMJSONError as parse_err:
+            # 本地修复也不行时，把错误反馈给模型重写一次
+            logger.warning("Architect 输出无法解析，要求模型修正后重试: %s", parse_err)
+            retry_response = await llm.ainvoke(
+                formatted_messages
+                + [
+                    AIMessage(content=raw_output),
+                    HumanMessage(
+                        content=(
+                            f"上面的输出不是合法的蓝图 JSON（{parse_err}）。请重新输出完整、合法的 JSON，"
+                            "不要包含任何其他文字；字符串内部如需引号请使用中文引号「」。"
+                        )
+                    ),
+                ]
+            )
+            raw_output = retry_response.content if hasattr(retry_response, "content") else str(retry_response)
+            response_model = _parse_blueprint(raw_output)
 
         blueprint_data = response_model.model_dump()
 

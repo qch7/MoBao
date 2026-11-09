@@ -91,13 +91,16 @@ export const fileApi = {
     getContent: (id) => api.get(`/files/${id}/content`),
 }
 
+// 课件生成可能走 Codex 引擎（后端 CODEX_TIMEOUT 默认 20 分钟，另加审查/构建），超时要留足
+const GENERATION_TIMEOUT_MS = 45 * 60 * 1000
+
 // 课件相关API
 export const coursewareApi = {
-    generate: (data) => api.post('/courseware/generate', data, { timeout: 300000 }),
+    generate: (data) => api.post('/courseware/generate', data, { timeout: GENERATION_TIMEOUT_MS }),
     get: (id) => api.get(`/courseware/${id}`),
     getBySessionId: (sessionId) => api.get(`/courseware/session/${sessionId}`),
-    modify: (data) => api.post('/courseware/modify', data, { timeout: 300000 }),
-    edit: (data) => api.post('/courseware/edit', data, { timeout: 300000 }),
+    modify: (data) => api.post('/courseware/modify', data, { timeout: GENERATION_TIMEOUT_MS }),
+    edit: (data) => api.post('/courseware/edit', data, { timeout: GENERATION_TIMEOUT_MS }),
     // 版本树 & 副产物
     getFileTree: (sessionId, kind) => api.get(`/courseware/session/${sessionId}/files/tree`, { params: { kind } }),
     getFileAssets: (fileId) => api.get(`/courseware/files/${fileId}/assets`),

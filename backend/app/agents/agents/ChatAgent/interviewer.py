@@ -10,6 +10,7 @@ from langchain_core.callbacks.manager import adispatch_custom_event
 from langchain_core.runnables import RunnableConfig
 from openai import AsyncOpenAI
 
+from app.agents.core.json_utils import LLMJSONError, parse_llm_json
 from app.agents.core.llm_factory import create_agent_llm
 from app.agents.core.prompt_loader import load_prompt_section
 from app.agents.core.state import SystemState
@@ -257,7 +258,11 @@ async def interviewer_node(state: SystemState, config: RunnableConfig | None = N
                 except:
                     pass
             
-            return None
+            # 最后再尝试修复（字符串内未转义的引号等）
+            try:
+                return parse_llm_json(text)
+            except LLMJSONError:
+                return None
 
         def extract_reply_from_text(text: str) -> str:
             reply_match = re.search(r'"reply_to_user"\s*:\s*"((?:[^"\\]|\\.)*)', text)

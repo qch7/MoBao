@@ -8,6 +8,7 @@ from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from openai import AsyncOpenAI
 
+from app.agents.core.json_utils import LLMJSONError, parse_llm_json
 from app.agents.core.llm_factory import create_agent_llm
 from app.agents.core.prompt_loader import load_prompt_section
 from app.agents.core.state import SystemState
@@ -199,7 +200,11 @@ async def supervisor_node(state: SystemState) -> dict:
             except:
                 pass
         
-        return None
+        # 最后再尝试修复（字符串内未转义的引号等）
+        try:
+            return parse_llm_json(text)
+        except LLMJSONError:
+            return None
 
     result = extract_json_from_output(full_content)
     

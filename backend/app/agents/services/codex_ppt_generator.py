@@ -19,6 +19,10 @@ logger = logging.getLogger(__name__)
 
 MAX_REVIEW_ROUNDS = 2
 
+
+class CodexTimeoutError(RuntimeError):
+    """Codex 在 CODEX_TIMEOUT 内没有结束。"""
+
 # Codex CLI 运行所需（登录态、代理、临时目录）的环境变量；后端自己的密钥不在其中
 _CODEX_ENV_ALLOWLIST = (
     "HOME",
@@ -94,15 +98,22 @@ class CodexPptGeneratorService:
         )
 
         logger.info("Calling Codex CLI to generate PPT script: %s", js_filename)
-        await self._run_codex(prompt, session_workspace)
+        codex_timed_out = False
+        try:
+            await self._run_codex(prompt, session_workspace)
+        except CodexTimeoutError:
+            # Codex 经常在脚本和 PPT 写完后继续"打磨"直到超时；已经写出本次脚本就接着用，不浪费
+            if self._find_run_script(session_workspace, js_filename, unique_id) is None:
+                raise
+            codex_timed_out = True
+            logger.warning("Codex 超时，但本次脚本已生成，跳过审查修复轮次，直接构建 PPT")
 
-        js_path = session_workspace / js_filename
-        if not js_path.exists():
-            js_path = self._find_generated_js(session_workspace, unique_id)
-            if js_path is None:
-                raise FileNotFoundError(f"Codex did not generate expected JS file: {js_filename}")
+        js_path = self._find_run_script(session_workspace, js_filename, unique_id)
+        if js_path is None:
+            raise FileNotFoundError(f"Codex did not generate expected JS file: {js_filename}")
 
-        for review_round in range(MAX_REVIEW_ROUNDS):
+        review_rounds = 0 if codex_timed_out else MAX_REVIEW_ROUNDS
+        for review_round in range(review_rounds):
             js_code = js_path.read_text(encoding="utf-8")
             logger.info(
                 "[Review round %d/%d] Reviewing generated JS...",
@@ -133,19 +144,23 @@ class CodexPptGeneratorService:
                 suggestions=review.suggestions,
                 js_filename=js_filename,
             )
-            await self._run_codex(fix_prompt, session_workspace)
+            try:
+                await self._run_codex(fix_prompt, session_workspace)
+            except CodexTimeoutError:
+                logger.warning("Codex 修复轮次超时，使用当前脚本继续构建")
+                js_path = self._find_run_script(session_workspace, js_filename, unique_id) or js_path
+                break
 
-            js_path = session_workspace / js_filename
-            if not js_path.exists():
-                js_path = self._find_generated_js(session_workspace, unique_id)
-                if js_path is None:
-                    logger.warning("JS file was not found after review fix round, stop reviewing")
-                    break
+            js_path = self._find_run_script(session_workspace, js_filename, unique_id)
+            if js_path is None:
+                logger.warning("JS file was not found after review fix round, stop reviewing")
+                break
         else:
-            logger.warning(
-                "JS still did not pass after %d review rounds, continuing to Node.js build",
-                MAX_REVIEW_ROUNDS,
-            )
+            if review_rounds:
+                logger.warning(
+                    "JS still did not pass after %d review rounds, continuing to Node.js build",
+                    MAX_REVIEW_ROUNDS,
+                )
 
         logger.info("Running Node.js to build PPTX: %s", js_path.name)
         await self._run_node(js_path, session_workspace)
@@ -234,6 +249,7 @@ class CodexPptGeneratorService:
             reference_summary=reference_summary or "none",
         )
         prompt += load_prompt_section("generators.codex_ppt.output_requirements").format(
+            js_filename=js_filename,
             pptx_filename=pptx_filename,
         )
         return prompt.replace("\r\n", "  ").replace("\n", "  ")
@@ -255,28 +271,22 @@ class CodexPptGeneratorService:
         if self._sandbox == "workspace-write" and settings.CODEX_NETWORK_ACCESS:
             sandbox_args += ["-c", "sandbox_workspace_write.network_access=true"]
 
+        # CODEX_MODEL 为空时不传 --model，使用 Codex 账号的默认模型
+        # （ChatGPT 登录的账号不支持部分 API 模型，例如 gpt-5.3-codex）
+        model_args = ["--model", self._model] if self._model else []
+        exec_args = [
+            "exec",
+            "--skip-git-repo-check",
+            *model_args,
+            "--cd",
+            str(workdir),
+            *sandbox_args,
+            "-",
+        ]
         if codex_js_path.exists():
-            command = [
-                str_node_bin,
-                str(codex_js_path),
-                "exec",
-                "--skip-git-repo-check",
-                "--model", self._model,
-                "--cd",
-                str(workdir),
-                *sandbox_args,
-                "-",
-            ]
+            command = [str_node_bin, str(codex_js_path), *exec_args]
         else:
-            command = [
-                str_codex_bin,
-                "exec",
-                "--skip-git-repo-check",
-                "--cd",
-                str(workdir),
-                *sandbox_args,
-                "-",
-            ]
+            command = [str_codex_bin, *exec_args]
 
         timeout = self._timeout
 
@@ -311,7 +321,10 @@ class CodexPptGeneratorService:
         returncode, stdout_text = await asyncio.to_thread(_sync_run)
         if returncode != 0:
             logger.error("Codex CLI failed (exit=%s).", returncode)
-            raise RuntimeError(f"Codex CLI execution failed:\n[Output]\n{stdout_text}")
+            tail = stdout_text[-4000:]
+            if returncode == -1 and "[TIMEOUT]" in stdout_text:
+                raise CodexTimeoutError(f"Codex CLI timeout after {timeout}s:\n[Output]\n{tail}")
+            raise RuntimeError(f"Codex CLI execution failed:\n[Output]\n{tail}")
 
     async def _run_node(self, js_path: Path, workdir: Path) -> None:
         """在沙箱中执行生成的 Node.js 脚本（见 node_sandbox）。"""
@@ -326,7 +339,19 @@ class CodexPptGeneratorService:
     def _prepare_session_workspace(self, session_id: str) -> Path:
         session_workspace = self._workspace_output_root / session_id
         session_workspace.mkdir(parents=True, exist_ok=True)
+        # 清掉上次失败遗留的文件，避免把旧脚本/旧 PPT 当成本次产物
+        for leftover in session_workspace.iterdir():
+            if leftover.is_file():
+                leftover.unlink()
         return session_workspace
+
+    @staticmethod
+    def _find_run_script(workdir: Path, js_filename: str, unique_id: str) -> Optional[Path]:
+        """只认本次运行的脚本：约定的文件名，或文件名里带本次 unique_id 的 .js。"""
+        expected = workdir / js_filename
+        if expected.exists():
+            return expected
+        return next(iter(sorted(workdir.glob(f"*{unique_id}*.js"))), None)
 
     def _helper_import_path_for(self, session_workspace: Path) -> str:
         helper_dir = self._workspace / "pptxgenjs_helpers"

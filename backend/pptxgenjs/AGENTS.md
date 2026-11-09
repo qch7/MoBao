@@ -5,7 +5,21 @@ You are working inside the `backend/pptxgenjs` runtime used to generate teaching
 ## Available dependencies
 
 - `pptxgenjs`: Node.js library for generating `.pptx` files
-- `pptxgenjs_helpers/`: helper modules for layout checks, SVG conversion, image sizing, and similar utilities
+- `pptxgenjs_helpers/`: helper modules. Import each module directly; only these work in the execution sandbox:
+  - `layout`: `warnIfSlideHasOverlaps`, `warnIfSlideElementsOutOfBounds`, `alignSlideElements`, `distributeSlideElements`, `getSlideDimensions`
+  - `svg`: `svgToDataUri`, `sanitizeSvg`, `toDataUri` (draw diagrams as SVG, then `slide.addImage({ data })`)
+  - `image`: `getImageDimensions`, `imageSizingContain`, `imageSizingCrop`
+  - `latex`: `latexToSvgDataUri("a^2+b^2=c^2")` for math formulas (renders to an SVG image)
+  - `code`: `codeToRuns(source, language)` for syntax-highlighted code text runs
+  - `util`
+
+## Execution sandbox
+
+The generated script is run with the Node.js permission model:
+
+- It can read only this runtime (`node_modules`, `pptxgenjs_helpers`) and its own working directory, and write only to its working directory.
+- Child processes, worker threads, native addons and (on Node.js >= 25) network access are blocked; `process.env` contains no secrets.
+- Therefore do NOT require `pptxgenjs_helpers/index`, `text` or `layout_builders` (they need the native `skia-canvas` addon), and do not fetch remote images at run time. Embed images as data URIs or files in the working directory.
 
 ## Working directory expectations
 
@@ -28,6 +42,7 @@ You are working inside the `backend/pptxgenjs` runtime used to generate teaching
 const PptxGenJS = require("pptxgenjs");
 const { imageSizingContain } = require("../../pptxgenjs_helpers/image");
 const { svgToDataUri } = require("../../pptxgenjs_helpers/svg");
+const { latexToSvgDataUri } = require("../../pptxgenjs_helpers/latex");
 const {
   warnIfSlideHasOverlaps,
   warnIfSlideElementsOutOfBounds,

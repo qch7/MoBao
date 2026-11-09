@@ -368,7 +368,9 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
             status=CoursewareStatus.GENERATING.value,
         )
         db.add(db_result)
-    await db.flush()
+    # 立即提交"生成中"状态并释放该课件行的锁：生成可能持续数十分钟（Codex），
+    # 不能一直占着事务，否则同一会话的再次生成/重试会被行锁卡住
+    await db.commit()
 
     # 用于收集结构化元数据，后续附加到文件记录中
     metadata_map: dict[str, dict] = {}
@@ -376,80 +378,88 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
     try:
         # 收集上下文（附件摘要 + RAG）
         reference_summary, rag_context = await _collect_context(db, session, intent)
+        await db.commit()
+    except Exception as e:
+        await db.rollback()
+        logger.error(f"课件生成失败（收集上下文）: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"课件生成失败: {str(e)}")
 
-        all_registered: list[DBOutputedFile] = []
-
-        # 生成PPT（优先 Codex，fallback python-pptx）
-        if request.generate_ppt:
-            try:
-                ppt_manifest = await codex_ppt_generator_service.generate(
-                    intent=intent,
-                    session_id=str(session.id),
-                    reference_summary=reference_summary,
-                    rag_context=rag_context,
-                    blueprint=session.blueprint,
-                    enable_web_search=request.enable_web_search,
-                    enable_ai_image=request.enable_ai_image,
-                )
-            except Exception as codex_err:
-                logger.warning(f"Codex PPT 生成失败，回退到 python-pptx: {codex_err}")
-                ppt_manifest = await ppt_generator_service.generate(
-                    intent, str(session.id), reference_summary, rag_context
-                )
-            ppt_records = await _register_generation_outputs(
-                db, ppt_manifest,
-                user_id=user.id,
-                session_id=session.id,
-                courseware_id=db_result.id,
-                user_prompt="原始生成",
-            )
-            all_registered.extend(ppt_records.values())
-
-        # 生成Word教案
-        if request.generate_word:
-            word_manifest = await word_generator_service.generate(
+    async def _generate_ppt():
+        # 优先 Codex，失败回退 python-pptx
+        try:
+            return await codex_ppt_generator_service.generate(
                 intent=intent,
                 session_id=str(session.id),
                 reference_summary=reference_summary,
                 rag_context=rag_context,
+                blueprint=session.blueprint,
+                enable_web_search=request.enable_web_search,
+                enable_ai_image=request.enable_ai_image,
             )
-            word_records = await _register_generation_outputs(
-                db, word_manifest,
-                user_id=user.id,
-                session_id=session.id,
-                courseware_id=db_result.id,
-                user_prompt="原始生成",
+        except Exception as codex_err:
+            logger.warning(f"Codex PPT 生成失败，回退到 python-pptx: {codex_err}")
+            return await ppt_generator_service.generate(
+                intent, str(session.id), reference_summary, rag_context
             )
-            all_registered.extend(word_records.values())
 
-        # 生成互动游戏
-        if request.generate_game:
-            game_manifest = await game_generator_service.generate(
-                intent, str(session.id), request.game_type
-            )
-            game_records = await _register_generation_outputs(
-                db, game_manifest,
-                user_id=user.id,
-                session_id=session.id,
-                courseware_id=db_result.id,
-                user_prompt="原始生成",
-            )
-            all_registered.extend(game_records.values())
+    async def _generate_word():
+        return await word_generator_service.generate(
+            intent=intent,
+            session_id=str(session.id),
+            reference_summary=reference_summary,
+            rag_context=rag_context,
+        )
 
-        db_result.status = CoursewareStatus.COMPLETED.value
-        await db.flush()
+    async def _generate_game():
+        return await game_generator_service.generate(intent, str(session.id), request.game_type)
 
-        return {
-            "id": str(db_result.id),
-            "status": db_result.status,
-            "files": [_serialize_output_file(f) for f in all_registered],
-            "message": "课件生成成功！",
-        }
+    tasks = [
+        ("ppt", "PPT 课件", request.generate_ppt, _generate_ppt),
+        ("word", "Word 教案", request.generate_word, _generate_word),
+        ("game", "互动游戏", request.generate_game, _generate_game),
+    ]
 
-    except Exception as e:
-        await db.rollback()
-        logger.error(f"课件生成失败: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"课件生成失败: {str(e)}")
+    # 各产物独立生成：某一项失败不影响其他已生成的产物被保存
+    all_registered: list[DBOutputedFile] = []
+    failed: dict[str, str] = {}
+    requested = [t for t in tasks if t[2]]
+    for kind, label, _, run in requested:
+        try:
+            manifest = await run()
+            async with db.begin_nested():
+                records = await _register_generation_outputs(
+                    db, manifest,
+                    user_id=user.id,
+                    session_id=session.id,
+                    courseware_id=db_result.id,
+                    user_prompt="原始生成",
+                )
+            # 每个产物登记后立刻提交，后续步骤失败或请求中断也不会丢掉已完成的产物
+            await db.commit()
+            all_registered.extend(records.values())
+        except Exception as e:
+            logger.error(f"{label}生成失败: {e}", exc_info=True)
+            failed[kind] = f"{label}生成失败: {str(e)[:300]}"
+
+    if requested and len(failed) == len(requested):
+        db_result.status = CoursewareStatus.FAILED.value
+        await db.commit()
+        raise HTTPException(status_code=500, detail="课件生成失败: " + "；".join(failed.values()))
+
+    db_result.status = CoursewareStatus.COMPLETED.value
+    await db.flush()
+
+    message = "课件生成成功！"
+    if failed:
+        message = "部分产物生成失败：" + "；".join(failed.values())
+
+    return {
+        "id": str(db_result.id),
+        "status": db_result.status,
+        "files": [_serialize_output_file(f) for f in all_registered],
+        "failed": failed,
+        "message": message,
+    }
 
 
 @router.get("/{courseware_id}")

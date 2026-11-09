@@ -22,6 +22,7 @@ from app.services.auth_service import get_current_user
 from app.agents.services.llm_service import get_active_llm_configs_for_user
 from app.config import settings
 from app.services.upload_utils import read_upload_limited, safe_ext
+from app.services.minio_service import StorageUnavailableError, storage_unavailable_message
 from app.database import get_db
 from app.entity import FileType
 
@@ -109,6 +110,9 @@ async def upload_file(
     """上传参考资料文件"""
     try:
         from app.services.minio_service import minio_service
+        # 存储不可用时尽早返回，免得用户等文件解析完才看到错误
+        if not await asyncio.to_thread(lambda: minio_service.available):
+            raise StorageUnavailableError(storage_unavailable_message())
 
         # 如果没有提供 session_id，则创建一个新会话；提供了则必须是当前用户自己的会话
         if not session_id:
@@ -213,6 +217,8 @@ async def upload_file(
         }
     except HTTPException:
         raise
+    except StorageUnavailableError as e:
+        raise HTTPException(status_code=503, detail=str(e))
     except Exception as e:
         logger.exception("文件上传失败: %s", e)
         raise HTTPException(status_code=500, detail=f"文件上传失败: {str(e)}")
@@ -298,6 +304,8 @@ async def download_file(file_id: str, user: DBUser = Depends(get_current_user), 
 
     try:
         data = await asyncio.to_thread(minio_service.download_file, minio_service.files_bucket, db_file.file_path)
+    except StorageUnavailableError as e:
+        raise HTTPException(status_code=503, detail=str(e))
     except Exception:
         raise HTTPException(status_code=500, detail="文件下载失败")
 

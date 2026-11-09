@@ -392,9 +392,20 @@ const startGenerate = async () => {
     }
 
     await loadCourseware(generatedId)
-    ElMessage.success('课件生成完成，预览已更新。')
+    const failed = response.data?.failed || {}
+    if (Object.keys(failed).length) {
+      // 部分产物失败：已成功的产物照常展示，失败项提示可单独重试
+      ElMessage({
+        type: 'warning',
+        duration: 8000,
+        showClose: true,
+        message: `${response.data.message}。可只勾选失败的产物再生成一次。`,
+      })
+    } else {
+      ElMessage.success('课件生成完成，预览已更新。')
+    }
   } catch (error) {
-    ElMessage.error('课件生成失败，请检查后端服务后重试。')
+    ElMessage.error(error.response?.data?.detail || '课件生成失败，请检查后端服务后重试。')
   } finally {
     generating.value = false
   }

@@ -30,7 +30,8 @@ class Settings(BaseSettings):
     LLM_API_KEY: str = ""
     LLM_BASE_URL: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     LLM_MODEL: str = "qwen-plus"
-    LLM_MAX_TOKENS: int = 4096
+    LLM_MAX_TOKENS: int = 8192            # 单次输出上限；教案等长 JSON 在 4096 下经常被截断
+    LLM_MAX_TOKENS_RETRY_CAP: int = 32768  # JSON 输出被截断时自动加倍重试的上限
     LLM_TEMPERATURE: float = 0.7
 
     # Embedding 模型配置
@@ -128,7 +129,7 @@ class Settings(BaseSettings):
     CODEX_TIMEOUT: int = 1200                    # Codex 执行超时（秒）= 20 分钟
     CODEX_SANDBOX: str = "workspace-write"       # read-only / workspace-write；不要用 danger-full-access
     CODEX_NETWORK_ACCESS: bool = False           # workspace-write 下是否允许 Codex 执行的命令联网
-    CODEX_MODEL: str = "gpt-5.3-codex"
+    CODEX_MODEL: str = ""                        # 为空则使用 Codex 账号的默认模型
 
     # --- langsmith 工作流追踪配置 ---
     LANGSMITH_ENABLED: bool = False

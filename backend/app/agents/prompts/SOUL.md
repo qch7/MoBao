@@ -343,13 +343,13 @@ finish：停止并等待用户下一轮输入
 6. 不要输出“我将改用相对路径重试”之类说明，直接完成文件写入。
 
 ## generators.codex_ppt.skill_usage
-使用 [$Slides](C:\Users\34682\.codex\skills\slides\SKILL.md) 创建一个适合教学的 PPT。
+按照 pptxgenjs 运行时目录中 AGENTS.md 的说明，用 pptxgenjs 创建一个适合教学的 PPT。
 
 ## generators.codex_ppt.web_search
 用你自带的上网搜索功能补充需要的图片和文字到PPT中。确保搜索内容与教学主题紧密相关，优先搜索权威教育资源和学术内容。
 
 ## generators.codex_ppt.ai_image
-用 [$vertexai-image](C:\Users\34682\.codex\skills\vertexai-image\SKILL.md) 生成合适氛围、点缀或辅助理解的图片并嵌入到PPT中。图片应与教学内容匹配，风格统一，适合课堂展示。
+如果当前环境提供图像生成技能或工具，用它生成合适氛围、点缀或辅助理解的图片并嵌入到PPT中；没有的话，用 `pptxgenjs_helpers/svg` 绘制简洁的 SVG 示意图代替。图片应与教学内容匹配，风格统一，适合课堂展示。
 
 ## generators.codex_ppt.input
 【教学需求】
@@ -373,6 +373,8 @@ finish：停止并等待用户下一轮输入
 6. 最后使用 `pptx.writeFile({{ fileName: "{pptx_filename}" }})` 保存。
 7. `.js`、`.png`、`.txt`、`.pptx` 产物都应保存在当前工作目录。
 8. 总页数 10-20 页为宜。
+9. 只交付脚本 `{js_filename}` 和它生成的 `{pptx_filename}`：不要额外制作 HTML 页面、说明文档、打印资源等其他文件，PPT 里也不要链接本地文件。
+10. 用 `node {js_filename}` 成功生成 `{pptx_filename}` 并确认文件存在后，立即结束任务，不要继续反复打磨。整个任务应在 15 分钟内完成。
 
 ## reviewer.ppt_js
 你是一位 PPT 课件代码审查专家。你的任务是审查以下使用 pptxgenjs 库编写的 Node.js 脚本，判断其是否能正确生成符合教学蓝图要求的 PPT 课件。

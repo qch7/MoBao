@@ -141,6 +141,23 @@ async def seed_admin_user() -> None:
             app_logger.info("管理员用户已存在，跳过创建")
 
 
+# 这些供应商的 OpenAI 兼容接口没有 /embeddings
+_PROVIDERS_WITHOUT_EMBEDDING = {"deepseek", "kimi"}
+
+
+def warn_missing_embedding_config() -> None:
+    """Embedding 默认复用 LLM 的地址；若该供应商没有 embedding 接口，启动时明确提示。"""
+    if settings.EMBEDDING_BASE_URL:
+        return
+    if (settings.LLM_PROVIDER or "").lower() in _PROVIDERS_WITHOUT_EMBEDDING:
+        app_logger.warning(
+            "LLM 供应商 %s 不提供 embedding 接口，知识库检索、会话 RAG 和长期记忆检索将不可用。"
+            "请在 .env 中单独配置 EMBEDDING_API_KEY / EMBEDDING_BASE_URL / EMBEDDING_MODEL"
+            "（例如通义千问 text-embedding-v3，或硅基流动 BAAI/bge-m3）",
+            settings.LLM_PROVIDER,
+        )
+
+
 @asynccontextmanager
 async def app_lifespan(application: FastAPI):
     from app.services.redis_service import redis_manager
@@ -154,7 +171,9 @@ async def app_lifespan(application: FastAPI):
         app_logger.info("Redis 连接已建立")
     except Exception as e:
         app_logger.warning(f"Redis 连接失败，将使用降级模式: {e}")
-    
+
+    warn_missing_embedding_config()
+
     yield
     
     await redis_manager.disconnect()

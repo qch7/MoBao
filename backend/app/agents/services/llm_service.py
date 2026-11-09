@@ -1,18 +1,28 @@
 """大语言模型服务 - 封装 OpenAI 兼容接口调用"""
 import json
 import logging
-from typing import List, Dict, Optional, AsyncGenerator
-from openai import AsyncOpenAI
+from typing import List, Dict, Optional, AsyncGenerator, Tuple
+from openai import AsyncOpenAI, NotFoundError
+from app.agents.core.json_utils import LLMJSONError, parse_llm_json
 from app.config import settings
 
 logger = logging.getLogger(__name__)
 
 
+# 已知支持 response_format=json_object 的模型前缀
+_JSON_MODE_PREFIXES = ("deepseek", "gpt-4", "gpt-3.5", "qwen-max", "qwen-plus", "qwen3", "glm-4.7")
+
+
+def supports_json_mode(model: Optional[str]) -> bool:
+    """模型是否支持 OpenAI 兼容的 response_format=json_object。"""
+    model_lower = (model or "").lower()
+    return any(model_lower.startswith(prefix) for prefix in _JSON_MODE_PREFIXES)
+
+
 class LLMService:
     """大语言模型服务，支持所有 OpenAI 兼容 API（DeepSeek / 通义千问 / GLM 等）"""
 
-    # 已知支持 response_format=json_object 的模型前缀
-    _JSON_MODE_SUPPORTED = ("deepseek", "gpt-4", "gpt-3.5", "qwen-max", "qwen-plus", "qwen3", "glm-4.7")
+    _JSON_MODE_SUPPORTED = _JSON_MODE_PREFIXES
 
     def __init__(self, api_key: str = None, base_url: str = None, model: str = None, provider: str = None):
         """初始化 LLM 服务
@@ -35,6 +45,7 @@ class LLMService:
             base_url=actual_url,
         )
         self.model = model or settings.LLM_MODEL
+        self._embedding_unavailable: Optional[str] = None
         logger.info(
             f"LLM服务初始化完成 | 供应商: {self.provider} | 模型: {self.model} | "
             f"Base URL: {actual_url} | API Key: {actual_key[:8]}***"
@@ -42,8 +53,7 @@ class LLMService:
 
     def _supports_json_mode(self) -> bool:
         """检查当前模型是否支持 response_format=json_object"""
-        model_lower = self.model.lower()
-        return any(model_lower.startswith(prefix) for prefix in self._JSON_MODE_SUPPORTED)
+        return supports_json_mode(self.model)
 
     async def chat(
         self,
@@ -53,6 +63,17 @@ class LLMService:
         response_format: Optional[Dict] = None,
     ) -> str:
         """发送对话请求，返回完整响应"""
+        content, _ = await self._complete(messages, temperature, max_tokens, response_format)
+        return content
+
+    async def _complete(
+        self,
+        messages: List[Dict[str, str]],
+        temperature: float = None,
+        max_tokens: int = None,
+        response_format: Optional[Dict] = None,
+    ) -> Tuple[str, Optional[str]]:
+        """发送对话请求，返回 (内容, finish_reason)。finish_reason == "length" 表示输出被截断。"""
         try:
             has_image_payload = False
             for message in messages:
@@ -84,15 +105,17 @@ class LLMService:
                 kwargs["response_format"] = response_format
 
             response = await self.client.chat.completions.create(**kwargs)
-            content = response.choices[0].message.content
+            choice = response.choices[0]
+            content = choice.message.content or ""
             logger.info(
-                "LLM chat response | provider=%s | model=%s | result_length=%s | preview=%s",
+                "LLM chat response | provider=%s | model=%s | finish_reason=%s | result_length=%s | preview=%s",
                 self.provider,
                 self.model,
-                len(content or ""),
-                (content or "")[:200],
+                choice.finish_reason,
+                len(content),
+                content[:200],
             )
-            return content
+            return content, choice.finish_reason
         except Exception as e:
             logger.error(f"LLM调用失败 [{self.provider}/{self.model}]: {e}")
             raise
@@ -123,7 +146,11 @@ class LLMService:
         messages: List[Dict[str, str]],
         temperature: float = 0.3,
     ) -> dict:
-        """让大模型返回 JSON 格式的结构化数据"""
+        """让大模型返回 JSON 格式的结构化数据。
+
+        - 输出被截断（finish_reason=length）时，加大 max_tokens 重试；
+        - 返回内容不是合法 JSON 时，先本地修复（未转义引号等），仍失败则把错误告诉模型重试一次。
+        """
         # 对于不支持 json_object 模式的模型，在 prompt 中强化 JSON 输出要求
         if not self._supports_json_mode():
             messages = [
@@ -132,23 +159,49 @@ class LLMService:
                 for msg in messages
             ]
 
-        result = await self.chat(
-            messages=messages,
-            temperature=temperature,
-            response_format={"type": "json_object"},
-        )
-        try:
-            return json.loads(result)
-        except json.JSONDecodeError:
-            # 尝试从回答中提取 JSON
-            start = result.find("{")
-            end = result.rfind("}") + 1
-            if start != -1 and end > start:
-                return json.loads(result[start:end])
-            raise ValueError(f"无法解析LLM返回的JSON: {result[:200]}")
+        max_tokens = settings.LLM_MAX_TOKENS
+        conversation = list(messages)
+        repaired_once = False
+        while True:
+            result, finish_reason = await self._complete(
+                messages=conversation,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                response_format={"type": "json_object"},
+            )
+            if finish_reason == "length":
+                next_tokens = min(max_tokens * 2, settings.LLM_MAX_TOKENS_RETRY_CAP)
+                if next_tokens > max_tokens:
+                    logger.warning(
+                        "LLM JSON 输出被截断（max_tokens=%s），提高到 %s 后重试", max_tokens, next_tokens
+                    )
+                    max_tokens = next_tokens
+                    continue
+                raise LLMJSONError(
+                    f"模型输出超过 {max_tokens} tokens 被截断，可调大 LLM_MAX_TOKENS_RETRY_CAP"
+                )
+            try:
+                return parse_llm_json(result)
+            except LLMJSONError as exc:
+                if repaired_once:
+                    raise
+                repaired_once = True
+                logger.warning("LLM 返回的 JSON 无法解析，要求模型修正后重试: %s", exc)
+                conversation = list(messages) + [
+                    {"role": "assistant", "content": result},
+                    {
+                        "role": "user",
+                        "content": (
+                            f"上面的输出不是合法 JSON（{exc}）。请重新输出完整、合法的 JSON，"
+                            "不要包含任何其他文字；字符串内部如需引号请使用中文引号「」或写成 \\\"。"
+                        ),
+                    },
+                ]
 
     async def get_embedding(self, text: str) -> List[float]:
         """获取文本的向量嵌入"""
+        if self._embedding_unavailable:
+            raise RuntimeError(self._embedding_unavailable)
         try:
             client = AsyncOpenAI(
                 api_key=settings.EMBEDDING_API_KEY or settings.LLM_API_KEY,
@@ -159,6 +212,16 @@ class LLMService:
                 input=text,
             )
             return response.data[0].embedding
+        except NotFoundError as e:
+            # 供应商没有 embedding 接口（如 DeepSeek），后续调用直接跳过，避免每次请求都报错
+            base_url = settings.EMBEDDING_BASE_URL or settings.LLM_BASE_URL
+            self._embedding_unavailable = (
+                f"Embedding 接口不可用（{base_url} 返回 404）。DeepSeek 等不提供 embedding 的供应商，"
+                "请单独配置 EMBEDDING_API_KEY / EMBEDDING_BASE_URL / EMBEDDING_MODEL；"
+                "在此之前知识库检索、会话 RAG 和长期记忆检索将被跳过"
+            )
+            logger.error(self._embedding_unavailable)
+            raise RuntimeError(self._embedding_unavailable) from e
         except Exception as e:
             logger.error(f"Embedding调用失败: {e}")
             raise

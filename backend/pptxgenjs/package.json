@@ -5,6 +5,8 @@
   "type": "commonjs",
   "description": "pptxgenjs runtime for Codex-generated PPT scripts",
   "dependencies": {
-    "pptxgenjs": "^3.12.0"
+    "mathjax-full": "^3.2.1",
+    "pptxgenjs": "^3.12.0",
+    "prismjs": "^1.30.0"
   }
 }
