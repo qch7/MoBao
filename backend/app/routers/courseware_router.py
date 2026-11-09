@@ -16,9 +16,8 @@ from sqlalchemy import select
 from app.entity import GenerateRequest, ModifyRequest, CoursewareStatus, TeachingIntent, GenerationManifest
 from app.entity.db import DBChatSession, DBCoursewareResult, DBUploadedFile, DBChatMessage, DBUser, DBOutputedFile, DBFileSeqCounter
 from sqlalchemy import text
-from app.agents.services.agent_ppt_generator import agent_ppt_generator_service
 from app.agents.services.llm_service import get_active_llm_configs_for_user
-from app.agents.services.ppt_generator import ppt_generator_service
+from app.agents.services.ppt_engines import generate_ppt, get_user_ppt_engine, resolve_engine
 from app.agents.services.word_generator import word_generator_service
 from app.agents.services.game_generator import game_generator_service
 from app.agents.services.rag_service import rag_service
@@ -380,6 +379,7 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
         # 收集上下文（附件摘要 + RAG）
         reference_summary, rag_context = await _collect_context(db, session, intent)
         llm_configs = await get_active_llm_configs_for_user(user.id, db)
+        ppt_engine = resolve_engine(await get_user_ppt_engine(db, user.id))
         await db.commit()
     except Exception as e:
         await db.rollback()
@@ -387,23 +387,18 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
         raise HTTPException(status_code=500, detail=f"课件生成失败: {str(e)}")
 
     async def _generate_ppt():
-        # 优先自研 Agent 引擎，失败回退 python-pptx
-        try:
-            return await agent_ppt_generator_service.generate(
-                intent=intent,
-                session_id=str(session.id),
-                reference_summary=reference_summary,
-                rag_context=rag_context,
-                blueprint=session.blueprint,
-                enable_web_search=request.enable_web_search,
-                enable_ai_image=request.enable_ai_image,
-                llm_configs=llm_configs,
-            )
-        except Exception as agent_err:
-            logger.warning(f"Agent PPT 生成失败，回退到 python-pptx: {agent_err}")
-            return await ppt_generator_service.generate(
-                intent, str(session.id), reference_summary, rag_context
-            )
+        # 使用用户在「模型配置」中选择的引擎（未选择时用服务器默认），失败回退 python-pptx
+        return await generate_ppt(
+            ppt_engine,
+            intent=intent,
+            session_id=str(session.id),
+            reference_summary=reference_summary,
+            rag_context=rag_context,
+            blueprint=session.blueprint,
+            enable_web_search=request.enable_web_search,
+            enable_ai_image=request.enable_ai_image,
+            llm_configs=llm_configs,
+        )
 
     async def _generate_word():
         return await word_generator_service.generate(
@@ -925,22 +920,15 @@ async def modify_courseware(request: ModifyRequest, user: DBUser = Depends(get_c
 
         if "ppt" in existing_kinds:
             ppt_parent_id = await _resolve_parent(request.target_ppt_file_id, "ppt")
-            try:
-                ppt_manifest = await agent_ppt_generator_service.generate(
-                    intent=intent,
-                    session_id=str(db_result.session_id),
-                    reference_summary=reference_summary,
-                    rag_context=rag_context,
-                    blueprint=session.blueprint,
-                    llm_configs=await get_active_llm_configs_for_user(user.id, db),
-                )
-            except Exception as agent_err:
-                logger.warning(f"Agent PPT 修改生成失败，回退: {agent_err}")
-                ppt_manifest = await ppt_generator_service.generate(
-                    intent, str(db_result.session_id),
-                    reference_summary=reference_summary,
-                    rag_context=rag_context,
-                )
+            ppt_manifest = await generate_ppt(
+                resolve_engine(await get_user_ppt_engine(db, user.id)),
+                intent=intent,
+                session_id=str(db_result.session_id),
+                reference_summary=reference_summary,
+                rag_context=rag_context,
+                blueprint=session.blueprint,
+                llm_configs=await get_active_llm_configs_for_user(user.id, db),
+            )
             ppt_records = await _register_generation_outputs(
                 db, ppt_manifest,
                 user_id=user.id,

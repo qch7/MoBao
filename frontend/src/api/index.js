@@ -91,7 +91,7 @@ export const fileApi = {
     getContent: (id) => api.get(`/files/${id}/content`),
 }
 
-// 课件生成：Agent PPT 引擎（后端 PPT_AGENT_TIMEOUT 默认 15 分钟）+ 教案 + 游戏串行生成，超时要留足
+// 课件生成：PPT（Agent 引擎默认最长 15 分钟，Codex 引擎最长 20 分钟）+ 教案 + 游戏串行生成，超时要留足
 const GENERATION_TIMEOUT_MS = 45 * 60 * 1000
 
 // 课件相关API
@@ -190,6 +190,9 @@ export const profileApi = {
     updateApiKey: (id, data) => api.put(`/profile/api-keys/${id}`, data),
     deleteApiKey: (id) => api.delete(`/profile/api-keys/${id}`),
     activateApiKey: (id) => api.put(`/profile/api-keys/${id}/activate`),
+    // PPT 生成引擎（engine 为 null 表示跟随系统默认）
+    getPptEngine: () => api.get('/profile/ppt-engine'),
+    setPptEngine: (engine) => api.put('/profile/ppt-engine', { engine }),
     uploadAvatar: (formData) => api.post('/profile/avatar', formData, {
         headers: { 'Content-Type': 'multipart/form-data' }
     }),

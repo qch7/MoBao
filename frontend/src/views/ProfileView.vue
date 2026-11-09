@@ -58,6 +58,7 @@
 
       <!-- ==================== Tab 3: 模型配置 ==================== -->
       <div v-show="activeTab === 'apikeys'" id="panel-apikeys" role="tabpanel" aria-labelledby="tab-apikeys">
+        <PptEngineSettings />
         <ApiKeyManager />
       </div><!-- end tab: apikeys -->
 
@@ -89,6 +90,7 @@ import ProfileInfo from '../components/profile/ProfileInfo.vue'
 import DataOverview from '../components/profile/DataOverview.vue'
 import AccountSecurity from '../components/profile/AccountSecurity.vue'
 import ApiKeyManager from '../components/profile/ApiKeyManager.vue'
+import PptEngineSettings from '../components/profile/PptEngineSettings.vue'
 
 // ─── Tab 导航 ─────────────────────────────────────
 const activeTab = ref('personal')

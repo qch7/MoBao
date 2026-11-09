@@ -6,6 +6,13 @@ export const llmConfigTypes = [
   { id: 'supervisor', name: '主管 Agent', desc: '负责流程决策、处理流转与路由分发。' },
   { id: 'architect', name: '架构师 Agent', desc: '负责结构化大纲生成与整体内容规划。' },
   {
+    id: 'ppt_agent',
+    name: 'PPT Agent',
+    desc: '自研 Agent PPT 引擎使用的文本模型，需支持工具调用（function calling）；未配置时使用默认配置。',
+    allowed_model_types: ['text'],
+    default_model_type: 'text',
+  },
+  {
     id: 'multimodal_parser',
     name: '多模态解析',
     desc: '负责图片、视频等资料的解析理解，上传文件时优先使用这套多模态配置。',

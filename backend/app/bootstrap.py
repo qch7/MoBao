@@ -158,22 +158,15 @@ def warn_missing_embedding_config() -> None:
         )
 
 
-def warn_deprecated_settings() -> None:
-    """提示 .env 里已不再生效的旧配置项。"""
-    env_file = BASE_DIR / ".env"
-    if not env_file.is_file():
-        return
-    try:
-        from dotenv import dotenv_values
+def log_ppt_engines() -> None:
+    """启动时列出各 PPT 引擎在本机是否可用，便于排查。"""
+    from app.agents.services.ppt_engines import list_engines
 
-        legacy = sorted(k for k in dotenv_values(env_file) if k.upper().startswith("CODEX_"))
-    except Exception:
-        return
-    if legacy:
-        app_logger.warning(
-            "以下配置已废弃并被忽略（PPT 改由自研 Agent 引擎生成，见 PPT_ENGINE / PPT_AGENT_*）：%s",
-            ", ".join(legacy),
-        )
+    for engine in list_engines():
+        if engine["available"]:
+            app_logger.info("PPT 引擎 %s 可用%s", engine["id"], "（系统默认）" if engine["is_default"] else "")
+        else:
+            app_logger.info("PPT 引擎 %s 不可用：%s", engine["id"], engine["reason"])
 
 
 @asynccontextmanager
@@ -191,7 +184,7 @@ async def app_lifespan(application: FastAPI):
         app_logger.warning(f"Redis 连接失败，将使用降级模式: {e}")
 
     warn_missing_embedding_config()
-    warn_deprecated_settings()
+    log_ppt_engines()
 
     yield
     

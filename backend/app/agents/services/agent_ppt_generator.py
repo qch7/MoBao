@@ -520,8 +520,7 @@ class AgentPptGeneratorService:
         self._output_root = self._runtime / "output"
 
     def _check_runtime(self) -> None:
-        if settings.PPT_ENGINE.lower() != "agent":
-            raise AgentPptError(f"PPT_ENGINE={settings.PPT_ENGINE}，未启用 Agent 引擎")
+        # 是否使用本引擎由 ppt_engines 按用户配置决定，这里只检查运行时
         if not (self._runtime / "node_modules" / "pptxgenjs").is_dir():
             raise AgentPptError(f"PPT 运行时依赖未安装，请在 {self._runtime} 下执行 npm ci")
 

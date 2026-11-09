@@ -121,17 +121,29 @@ class Settings(BaseSettings):
     MINIO_BUCKET_FILES: str = "uploads"
     MINIO_BUCKET_KNOWLEDGE: str = "knowledge"
 
-    # PPT 生成引擎
+    # PPT 生成引擎（用户可在前端「模型配置」中选择，未选择时使用 PPT_ENGINE；所选引擎不可用或失败时回退到 python-pptx）
     # agent：自研 Agent 引擎——大模型通过工具逐页编写 pptxgenjs 页面模块，在 Node 权限沙箱中构建，
-    #        根据构建报告（报错 / 重叠 / 越界 / 文字溢出）自行修正；失败时回退到 python-pptx
-    # python-pptx：直接用固定模板生成
+    #        根据构建报告（报错 / 重叠 / 越界 / 文字溢出）自行修正
+    # codex：Codex CLI 编写完整 pptxgenjs 脚本（需安装并登录 Codex CLI，且 CODEX_ENABLED=true）
+    # python-pptx：直接用固定模板生成，速度最快
     PPT_ENGINE: str = "agent"
     PPT_RUNTIME_DIR: str = "./pptxgenjs"         # pptxgenjs 运行时（node_modules + pptxgenjs_helpers）
+    PPT_SCRIPT_TIMEOUT: int = 120                # 单次构建 / 执行脚本的超时（秒）
+
+    # Agent 引擎
     PPT_AGENT_MODEL: Optional[str] = None        # 为空时使用用户的 ppt_agent / default 模型配置或 LLM_MODEL；模型需支持工具调用
     PPT_AGENT_MAX_STEPS: int = 60                # Agent 最多与模型交互的轮数
     PPT_AGENT_MAX_TOKENS: int = 16384            # Agent 单次输出上限（一次写多页代码）；模型不接受时自动降到 LLM_MAX_TOKENS
     PPT_AGENT_TIMEOUT: int = 900                 # 单次 PPT 生成的总时长上限（秒）
-    PPT_SCRIPT_TIMEOUT: int = 120                # 单次构建 / 执行脚本的超时（秒）
+
+    # Codex 引擎
+    # Codex 的 prompt 包含用户可控内容（教学意图、上传文档、RAG、搜索结果），存在提示注入风险，
+    # 服务器默认不开放；开启前请确认运行环境是隔离的。
+    CODEX_ENABLED: bool = False
+    CODEX_TIMEOUT: int = 1200                    # Codex 执行超时（秒）= 20 分钟
+    CODEX_SANDBOX: str = "workspace-write"       # read-only / workspace-write；不要用 danger-full-access
+    CODEX_NETWORK_ACCESS: bool = False           # workspace-write 下是否允许 Codex 执行的命令联网
+    CODEX_MODEL: str = ""                        # 为空则使用 Codex 账号的默认模型
 
     # --- langsmith 工作流追踪配置 ---
     LANGSMITH_ENABLED: bool = False
@@ -156,8 +168,6 @@ class Settings(BaseSettings):
     class Config:
         env_file = str(BASE_DIR / ".env")
         env_file_encoding = "utf-8"
-        # 忽略已废弃的配置项（如旧版的 CODEX_*），避免升级后因 .env 里的旧变量启动失败
-        extra = "ignore"
 
 
 settings = Settings()

@@ -372,6 +372,13 @@ ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
 ALTER TABLE user_api_keys
 ADD COLUMN IF NOT EXISTS model_type VARCHAR(50) NOT NULL DEFAULT 'text';
 
+-- 8.5 用户偏好设置（PPT 生成引擎等）
+CREATE TABLE IF NOT EXISTS user_preferences (
+    user_id UUID PRIMARY KEY REFERENCES users (id) ON DELETE CASCADE,
+    ppt_engine VARCHAR(32),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
 -- 9. 个人知识库表
 CREATE TABLE IF NOT EXISTS personal_libraries (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid ()

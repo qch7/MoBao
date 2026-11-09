@@ -331,6 +331,101 @@ finish：停止并等待用户下一轮输入
 2. 内容详实、可操作性强
 3. 体现以学生为中心的教学理念
 
+## generators.codex_ppt.file_operation_constraints
+系统命令的超时时间可以设置长一点
+文件操作约束：
+0. 一次性写入命令会触发 Windows 命令长度限制。改成先创建一个空的目标文件再分段小补丁方式处理现有文件，避免长路径和长命令问题。
+1. 只允许使用相对路径，不要使用绝对 Windows 路径。
+2. 当前工作目录可能是 `output/<session_id>/`，目标脚本只能写入当前工作目录下的 `{js_filename}`。
+3. 生成的 `.png`、`.txt`、`.pptx` 中间产物也只能写入当前工作目录，不要写到其他目录。
+4. 如需引用 helpers，使用从当前工作目录访问 `pptxgenjs_helpers` 的相对路径，例如 `../../pptxgenjs_helpers/...`。
+5. 若必须编辑现有文件，只允许针对相对路径 `{js_filename}` 做最小修改，避免重命名、移动和长路径操作。
+6. 不要输出“我将改用相对路径重试”之类说明，直接完成文件写入。
+
+## generators.codex_ppt.skill_usage
+按照 pptxgenjs 运行时目录中 AGENTS.md 的说明，用 pptxgenjs 创建一个适合教学的 PPT。
+
+## generators.codex_ppt.web_search
+用你自带的上网搜索功能补充需要的图片和文字到PPT中。确保搜索内容与教学主题紧密相关，优先搜索权威教育资源和学术内容。
+
+## generators.codex_ppt.ai_image
+如果当前环境提供图像生成技能或工具，用它生成合适氛围、点缀或辅助理解的图片并嵌入到PPT中；没有的话，用 `pptxgenjs_helpers/svg` 绘制简洁的 SVG 示意图代替。图片应与教学内容匹配，风格统一，适合课堂展示。
+
+## generators.codex_ppt.input
+【教学需求】
+{intent_json}
+
+【课件蓝图/大纲】
+{blueprint_json}
+
+【RAG 知识库补充内容】
+{rag_context}
+
+【参考资料摘要】
+{reference_summary}
+
+## generators.codex_ppt.output_requirements
+1. 使用 `const PptxGenJS = require("pptxgenjs")` 和 `pptxgenjs_helpers` 下的辅助模块。
+2. 幻灯片使用 `LAYOUT_WIDE`（13.333 x 7.5 英寸），中文字体用 `Microsoft YaHei`。
+3. 包含封面页、目录页、多个内容页（每页 3-5 个要点）和总结页。
+4. 适当使用 SVG 插图和卡片式布局。
+5. 每页添加页脚（课程名 + 页码），使用 `warnIfSlideHasOverlaps` 和 `warnIfSlideElementsOutOfBounds` 检查布局。
+6. 最后使用 `pptx.writeFile({{ fileName: "{pptx_filename}" }})` 保存。
+7. `.js`、`.png`、`.txt`、`.pptx` 产物都应保存在当前工作目录。
+8. 总页数 10-20 页为宜。
+9. 只交付脚本 `{js_filename}` 和它生成的 `{pptx_filename}`：不要额外制作 HTML 页面、说明文档、打印资源等其他文件，PPT 里也不要链接本地文件。
+10. 用 `node {js_filename}` 成功生成 `{pptx_filename}` 并确认文件存在后，立即结束任务，不要继续反复打磨。整个任务应在 15 分钟内完成。
+
+## reviewer.ppt_js
+你是一位 PPT 课件代码审查专家。你的任务是审查以下使用 pptxgenjs 库编写的 Node.js 脚本，判断其是否能正确生成符合教学蓝图要求的 PPT 课件。
+
+【教学蓝图】
+{blueprint_json}
+
+【教学意图】
+{intent_json}
+
+【待审查的 JS 代码】
+```javascript
+{js_code}
+```
+
+请按以下维度审查：
+1. 蓝图覆盖度：代码生成的幻灯片是否覆盖了蓝图中的所有页面或环节，是否遗漏了重要内容。
+2. pptxgenjs API 正确性：API 调用是否符合 pptxgenjs 文档，是否存在语法错误或不存在的方法调用。
+3. 内容质量：知识点是否准确完整，排版、字号、颜色、位置是否合理，中文字体是否指定。
+4. 运行安全：代码中是否有危险操作，例如删除文件、网络请求、进程操作等。
+5. 目录规则：代码是否把 `.png`、`.txt`、`.pptx` 等产物写到了当前工作目录，helpers 是否通过相对路径导入。
+
+如果代码整体可用且无严重问题，`passed` 设为 true。
+如果存在会导致运行失败、目录规则错误或内容严重缺失的问题，`passed` 设为 false，并在 `suggestions` 中给出具体的修复方向。
+
+{format_instructions}
+
+## reviewer.fix_codex
+文件操作约束：
+0. 一次性写入命令会触发 Windows 命令长度限制。改成先创建一个空的目标文件再分段小补丁方式处理现有文件，避免长路径和长命令问题。
+1. 只使用相对路径，不要使用绝对 Windows 路径。
+2. 只修改当前工作目录下的 `{js_filename}`，当前目录可能为 `output/<session_id>/`，不要创建额外目录或临时补丁目标文件。
+3. 保持所有生成中间产物（`.png`、`.txt`、`.pptx`）都在当前工作目录。
+4. 如需引用 helpers，使用从当前工作目录到 `pptxgenjs_helpers` 的相对路径，而不是绝对路径。
+5. 优先直接重写完整 `{js_filename}`，不要先生成占位文件再调用 `apply_patch`。
+6. 若必须编辑，保持文件路径短且稳定，避免任何可能触发 Windows 长路径报错的操作。
+你之前生成了一个 pptxgenjs Node.js 脚本，但审查发现了以下问题：
+
+【审查发现的问题】
+{issues}
+
+【修改建议】
+{suggestions}
+
+【原始 JS 代码】
+```javascript
+{original_js}
+```
+
+请根据以上审查意见修改代码，生成修正后的完整 `{js_filename}` 文件。只输出修正后的完整 JS 代码，不要解释。
+
 ## generators.agent_ppt.system
 你是「墨宝」的 PPT 设计与开发智能体。任务：根据教学需求和课件蓝图，用 pptxgenjs 制作一份内容准确、版式美观、适合课堂展示的教学课件。你只能通过提供的工具读写页面文件和构建课件，不能执行任意命令。
 

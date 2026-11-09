@@ -179,6 +179,24 @@ class DBUserApiKey(Base):
     )
 
 
+# ─── 0.7 用户偏好设置 ─────────────────────────────────────
+
+class DBUserPreference(Base):
+    """用户级偏好（每个用户一行），目前包括 PPT 生成引擎的选择。"""
+    __tablename__ = "user_preferences"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    # agent / codex / python-pptx；为空表示跟随服务器默认（PPT_ENGINE）
+    ppt_engine: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
+    )
+
+
 # ─── 1. 对话会话 ───────────────────────────────────────────
 
 class DBChatSession(Base):

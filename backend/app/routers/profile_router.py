@@ -1,6 +1,8 @@
 """个人中心 API — 用户资料 & 教师身份卡 CRUD"""
 import logging
-from typing import List
+from typing import List, Optional
+
+from pydantic import BaseModel
 from fastapi import APIRouter, HTTPException, Depends, UploadFile, File
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -487,3 +489,52 @@ async def activate_api_key(
 
     logger.info(f"用户 {user.username} 激活 API Key 配置: {key.provider_name}")
     return _apikey_to_response(key)
+
+
+# ─── PPT 生成引擎 ─────────────────────────────────────────
+
+class PptEngineUpdate(BaseModel):
+    """engine 为 null 表示跟随服务器默认"""
+    engine: Optional[str] = None
+
+
+async def _ppt_engine_state(db: AsyncSession, user: DBUser) -> dict:
+    from app.agents.services.ppt_engines import default_engine, get_user_ppt_engine, list_engines, resolve_engine
+
+    selected = await get_user_ppt_engine(db, user.id)
+    return {
+        "selected": selected,
+        "default": default_engine(),
+        "effective": resolve_engine(selected),
+        "engines": list_engines(),
+    }
+
+
+@router.get("/ppt-engine")
+async def get_ppt_engine(
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """获取 PPT 生成引擎：可选引擎（含本机可用性）、用户选择、实际生效的引擎"""
+    return await _ppt_engine_state(db, user)
+
+
+@router.put("/ppt-engine")
+async def update_ppt_engine(
+    req: PptEngineUpdate,
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """设置 PPT 生成引擎；只能选择当前服务器可用的引擎"""
+    from app.agents.services.ppt_engines import ENGINES, engine_status, set_user_ppt_engine
+
+    engine = (req.engine or "").strip() or None
+    if engine is not None:
+        if engine not in ENGINES:
+            raise HTTPException(status_code=400, detail=f"未知的 PPT 引擎：{engine}")
+        available, reason = engine_status(engine)
+        if not available:
+            raise HTTPException(status_code=400, detail=f"{ENGINES[engine]['name']}当前不可用：{reason}")
+    await set_user_ppt_engine(db, user.id, engine)
+    logger.info(f"用户 {user.username} 设置 PPT 引擎: {engine or '跟随系统默认'}")
+    return await _ppt_engine_state(db, user)
