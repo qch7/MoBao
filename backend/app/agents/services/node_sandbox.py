@@ -1,4 +1,4 @@
-"""在受限环境中执行 LLM / Codex 生成的 Node.js 脚本。
+"""在受限环境中执行大模型（Agent PPT 引擎 / 对话修改）生成的 Node.js 脚本。
 
 生成的 PPT 脚本内容最终受用户输入影响（修改意见、上传文档、RAG 内容都会进入 prompt），
 因此绝不能以后端进程的完整权限直接 `node xxx.js`。这里统一做三件事：
@@ -151,7 +151,8 @@ async def run_generated_script(
     returncode, output = await asyncio.to_thread(_sync_run)
     for line in output.splitlines():
         if line.strip():
-            logger.info("[%s] %s", log_prefix, line)
+            # 构建报告等单行很长，日志只保留开头
+            logger.info("[%s] %s", log_prefix, line if len(line) <= 500 else line[:500] + " …")
 
     if returncode != 0:
         logger.error("%s script failed (exit=%s).", log_prefix, returncode)

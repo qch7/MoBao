@@ -1,17 +1,13 @@
 import logging
-import asyncio
-import os
 import shutil
-import subprocess
 import uuid
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Optional
 
 from langchain_core.prompts import ChatPromptTemplate
-from app.agents.agents.ReviewerAgent.reviewer import review_js_code
 from app.agents.core.llm_factory import create_agent_llm
 from app.agents.services.patch_utils import apply_blocks
-from app.agents.services.node_sandbox import build_minimal_env, run_generated_script
+from app.agents.services.node_sandbox import run_generated_script
 from app.config import BASE_DIR, settings
 from app.entity import GenerationManifest
 
@@ -21,8 +17,8 @@ MAX_REVIEW_ROUNDS = 2
 
 class EditorPptGeneratorService:
     def __init__(self) -> None:
-        self._workspace_output_root = (BASE_DIR / settings.CODEX_WORKSPACE / "output").resolve()
-        self._timeout = settings.CODEX_TIMEOUT
+        self._workspace_output_root = (BASE_DIR / settings.PPT_RUNTIME_DIR / "output").resolve()
+        self._timeout = settings.PPT_SCRIPT_TIMEOUT
 
     async def generate_edit(
         self,

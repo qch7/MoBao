@@ -29,7 +29,7 @@
 | 模块 | 功能 | 说明 |
 |------|------|------|
 | **多智能体对话** | LangGraph 工作流 | Supervisor 路由 → Interviewer 意图引导 → Architect 蓝图设计，多轮对话逐步确认教学要素 |
-| **课件生成** | PPT + Word + 游戏 | 支持 python-pptx 和 Codex + pptxgenjs 双引擎生成，版本化管理与增量编辑 |
+| **课件生成** | PPT + Word + 游戏 | 自研 Agent PPT 引擎（大模型逐页编写 pptxgenjs + 沙箱构建自查 + 内容审查），python-pptx 兜底；版本化管理与增量编辑 |
 | **文件解析** | 多格式参考资料 | 支持 PDF / Word / PPT / 图片上传，自动提取文本内容辅助课件生成 |
 | **知识库 RAG** | 多层向量检索 | 系统知识库 + 个人知识库（支持分享码），会话 RAG + 跨会话长期记忆 |
 | **多模态 RAG** | ColPALI 视觉检索 | 基于 ColPALI 引擎的 PDF 页面级视觉向量检索 |
@@ -70,7 +70,7 @@
 │  └───────────────────────────────────────────────┘  │
 ├────────────────────────────────────────────────────┤
 │  Services: Dialog · GraphDialog · LLM · RAG        │
-│  PPT Generator (python-pptx + Codex/pptxgenjs)     │
+│  Agent PPT Engine (pptxgenjs) · python-pptx 兜底   │
 │  Word Generator · Game Generator · File Parser      │
 │  Memory Service · Auth · MinIO · Redis · TTS        │
 └────────────────────┬───────────────────────────────┘
@@ -127,7 +127,8 @@ START → [Supervisor]
 - **Interviewer 工具能力**：按需调用 `search_uploaded_files`、`web_search`、`search_pdf_pages`、`inspect_pdf_page_image`、文档摘要工具，对附件、网页资料、教材 PDF 页面和页面截图内容进行检索与解析
 - **Interviewer 工具回灌机制**：工具返回结果会被追加回当前节点上下文，供模型继续生成追问、澄清、阶段性总结与教学意图补全，而不是只做一次静态检索
 - **Architect**：将结构化教学意图转化为课件蓝图
-- **Reviewer**：审查生成内容质量
+- **Reviewer**：对照蓝图审查 Agent PPT 引擎构建出的课件内容，审查意见回灌给引擎修改
+- **Agent PPT 引擎**：工具调用循环（写页面 / 局部修改 / 构建 / 结束），页面在 Node.js 权限沙箱中构建，根据报错、越界、文字溢出、重叠报告自行修正
 
 ---
 
@@ -241,7 +242,7 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 管理员账号：不再内置默认密码。在 `.env` 中设置 `ADMIN_PASSWORD`（可选 `ADMIN_USERNAME`，默认 `admin`）后启动，才会创建管理员；旧版本自动创建的 `admin/toor` 会在启动时被锁定，设置 `ADMIN_PASSWORD` 后重启即可恢复使用。
 
-PPT 默认使用 python-pptx 生成。Codex + pptxgenjs 引擎默认关闭（`CODEX_ENABLED=false`），开启后生成的脚本会在 Node.js 权限模型沙箱中执行（需要 Node.js ≥ 20，推荐 ≥ 25）。
+PPT 默认由自研 **Agent PPT 引擎**生成（`PPT_ENGINE=agent`）：大模型通过工具逐页编写 pptxgenjs 页面模块，构建在 Node.js 权限模型沙箱中执行，Agent 根据构建报告（报错、越界、文字溢出、重叠）自行修正，结束前由审查智能体对照蓝图检查内容；失败时自动回退到 python-pptx。使用前需在 `backend/pptxgenjs` 下执行 `npm ci`，需要 Node.js ≥ 20（推荐 ≥ 25）和支持工具调用的模型。
 
 ### 5. 前端配置
 
@@ -312,7 +313,7 @@ mobao/
 │   │   └── main.py                 # FastAPI 入口
 │   ├── data/                       # 运行时数据 (uploads/outputs/knowledge)
 │   ├── migrations/                 # 数据库迁移脚本
-│   ├── pptxgenjs/                  # Codex PPT 生成工作空间 (Node.js)
+│   ├── pptxgenjs/                  # Agent PPT 引擎运行时 (pptxgenjs + 构建框架 deck_runner)
 │   ├── init_db.sql                 # 数据库建表脚本
 │   └── requirements.txt
 │
@@ -472,7 +473,7 @@ mobao/
 | **AI 框架** | LangGraph · LangChain · OpenAI SDK |
 | **向量数据库** | PostgreSQL + pgvector · ColPALI (colpali-engine) |
 | **文档处理** | python-pptx · python-docx · pdfplumber · PyMuPDF · Pillow |
-| **PPT 引擎** | python-pptx (原生) + Codex CLI + pptxgenjs (Node.js) |
+| **PPT 引擎** | 自研 Agent 引擎 + pptxgenjs (Node.js 沙箱) · python-pptx (兜底) |
 | **存储服务** | PostgreSQL 15+ · Redis 5+ · MinIO |
 | **认证** | python-jose (JWT) · bcrypt |
 | **语音** | edge-tts |

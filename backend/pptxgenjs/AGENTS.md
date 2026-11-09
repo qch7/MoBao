@@ -1,56 +1,34 @@
-# PPT Generation Guide
+# pptxgenjs 运行时（Agent PPT 引擎）
 
-You are working inside the `backend/pptxgenjs` runtime used to generate teaching PPT files with `pptxgenjs`.
+这里是墨宝 Agent PPT 引擎的 Node.js 运行时，安装方式：在本目录执行 `npm ci`。
 
-## Available dependencies
+- `node_modules/`：`pptxgenjs`、`mathjax-full`（公式）、`prismjs`（代码高亮）
+- `pptxgenjs_helpers/deck_runner.js`：构建框架（主题、页脚页码、逐页错误隔离、布局检查、写出 .pptx 与 JSON 报告）
+- `pptxgenjs_helpers/{layout,svg,image,latex,code,util}.js`：deck_runner 使用的辅助模块
+- `output/`：生成时的临时工作目录（`output/<会话ID>_<运行ID>/`），生成结束后自动清理
 
-- `pptxgenjs`: Node.js library for generating `.pptx` files
-- `pptxgenjs_helpers/`: helper modules. Import each module directly; only these work in the execution sandbox:
-  - `layout`: `warnIfSlideHasOverlaps`, `warnIfSlideElementsOutOfBounds`, `alignSlideElements`, `distributeSlideElements`, `getSlideDimensions`
-  - `svg`: `svgToDataUri`, `sanitizeSvg`, `toDataUri` (draw diagrams as SVG, then `slide.addImage({ data })`)
-  - `image`: `getImageDimensions`, `imageSizingContain`, `imageSizingCrop`
-  - `latex`: `latexToSvgDataUri("a^2+b^2=c^2")` for math formulas (renders to an SVG image)
-  - `code`: `codeToRuns(source, language)` for syntax-highlighted code text runs
-  - `util`
+## 页面模块约定
 
-## Execution sandbox
-
-The generated script is run with the Node.js permission model:
-
-- It can read only this runtime (`node_modules`, `pptxgenjs_helpers`) and its own working directory, and write only to its working directory.
-- Child processes, worker threads, native addons and (on Node.js >= 25) network access are blocked; `process.env` contains no secrets.
-- Therefore do NOT require `pptxgenjs_helpers/index`, `text` or `layout_builders` (they need the native `skia-canvas` addon), and do not fetch remote images at run time. Embed images as data URIs or files in the working directory.
-
-## Working directory expectations
-
-- The active working directory may be `output/<session-id>/` instead of the runtime root.
-- Create the target `.js` file in the current working directory only.
-- Save the generated `.pptx`, `.png`, and `.txt` artifacts in the current working directory only.
-- When importing helpers from a nested `output/<session-id>/` directory, use relative paths like `../../pptxgenjs_helpers/...`.
-
-## Generation rules
-
-1. Generate one standalone `.js` file that can be executed directly with Node.js.
-2. Save the PPT with `pptx.writeFile({ fileName: "output-file.pptx" })`.
-3. Use `LAYOUT_WIDE` for slide size.
-4. Keep the output compatible with Chinese content and use `Microsoft YaHei` where appropriate.
-5. Do not create extra directories or write files outside the current working directory.
-
-## Helper example
+Agent 在工作目录里编写 `theme.js` 和 `slide_01.js`、`slide_02.js` …，每页导出：
 
 ```javascript
-const PptxGenJS = require("pptxgenjs");
-const { imageSizingContain } = require("../../pptxgenjs_helpers/image");
-const { svgToDataUri } = require("../../pptxgenjs_helpers/svg");
-const { latexToSvgDataUri } = require("../../pptxgenjs_helpers/latex");
-const {
-  warnIfSlideHasOverlaps,
-  warnIfSlideElementsOutOfBounds,
-} = require("../../pptxgenjs_helpers/layout");
+module.exports = {
+  title: "本页标题",
+  notes: "讲稿（可选）",
+  footer: true,            // 封面可设为 false
+  build(slide, ctx) { /* 用 pptxgenjs 绘制 */ },
+};
 ```
 
-## Do not
+`ctx` 提供 `W/H`、`area`（内容区）、`colors/theme`、`addTitle`、`addFormula`、`svg`、`codeRuns`、`ShapeType`、`index/total` 等，
+完整说明见 `backend/app/agents/prompts/SOUL.md` 的 `generators.agent_ppt.system`。
 
-- Do not modify files inside `pptxgenjs_helpers/`
-- Do not write to absolute Windows paths
-- Do not create temp directories outside the current working directory
+- 检查构建：`build.js` 调用 `deck_runner.runFromDir()`，逐个 require 页面文件，单页出错不影响其他页。
+- 最终产物：通过检查的页面被内联成一个独立脚本 `gen_<主题>_<运行ID>.js`（调用 `deck_runner.buildDeck()`），
+  与 .pptx 一起保存，课件"对话修改"功能会在这个脚本上打补丁后重新构建。
+
+## 执行沙箱
+
+所有脚本都通过 `app/agents/services/node_sandbox.py` 在 Node.js 权限模型下运行：只能读取本运行时和自己的工作目录、
+只能写自己的工作目录，禁止子进程、worker、原生插件；Node.js >= 25 时禁止联网；环境变量中没有任何密钥。
+因此不要使用需要原生插件的 `pptxgenjs_helpers/index.js`、`text.js`、`layout_builders.js`（依赖 skia-canvas）。

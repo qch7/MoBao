@@ -43,7 +43,6 @@
         </div>
         <div v-if="mode === 'deep_research'" class="toggle-group">
           <label class="toggle"><span>联网搜索</span><el-switch v-model="enableWebSearch" /></label>
-          <label class="toggle"><span>AI 图片生成</span><el-switch v-model="enableAiImage" /></label>
         </div>
       </div>
 
@@ -151,7 +150,6 @@ defineEmits(['go-back', 'generate', 'submit-edit', 'download'])
 
 const mode = ref('fast')
 const enableWebSearch = ref(false)
-const enableAiImage = ref(false)
 const generatePpt = ref(true)
 const generateWord = ref(true)
 const generateGame = ref(false)
@@ -162,7 +160,6 @@ const selectMode = (selectedMode) => {
   mode.value = selectedMode
   if (selectedMode === 'fast') {
     enableWebSearch.value = false
-    enableAiImage.value = false
   } else {
     enableWebSearch.value = true
   }
@@ -184,7 +181,6 @@ const getGenerateParams = () => ({
   game_type: gameType.value,
   mode: mode.value,
   enable_web_search: enableWebSearch.value,
-  enable_ai_image: enableAiImage.value,
 })
 
 defineExpose({ getGenerateParams, clearEditPrompt })

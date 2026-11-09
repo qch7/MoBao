@@ -16,7 +16,8 @@ from sqlalchemy import select
 from app.entity import GenerateRequest, ModifyRequest, CoursewareStatus, TeachingIntent, GenerationManifest
 from app.entity.db import DBChatSession, DBCoursewareResult, DBUploadedFile, DBChatMessage, DBUser, DBOutputedFile, DBFileSeqCounter
 from sqlalchemy import text
-from app.agents.services.codex_ppt_generator import codex_ppt_generator_service
+from app.agents.services.agent_ppt_generator import agent_ppt_generator_service
+from app.agents.services.llm_service import get_active_llm_configs_for_user
 from app.agents.services.ppt_generator import ppt_generator_service
 from app.agents.services.word_generator import word_generator_service
 from app.agents.services.game_generator import game_generator_service
@@ -368,7 +369,7 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
             status=CoursewareStatus.GENERATING.value,
         )
         db.add(db_result)
-    # 立即提交"生成中"状态并释放该课件行的锁：生成可能持续数十分钟（Codex），
+    # 立即提交"生成中"状态并释放该课件行的锁：Agent 生成 PPT 可能持续十几分钟，
     # 不能一直占着事务，否则同一会话的再次生成/重试会被行锁卡住
     await db.commit()
 
@@ -378,6 +379,7 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
     try:
         # 收集上下文（附件摘要 + RAG）
         reference_summary, rag_context = await _collect_context(db, session, intent)
+        llm_configs = await get_active_llm_configs_for_user(user.id, db)
         await db.commit()
     except Exception as e:
         await db.rollback()
@@ -385,9 +387,9 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
         raise HTTPException(status_code=500, detail=f"课件生成失败: {str(e)}")
 
     async def _generate_ppt():
-        # 优先 Codex，失败回退 python-pptx
+        # 优先自研 Agent 引擎，失败回退 python-pptx
         try:
-            return await codex_ppt_generator_service.generate(
+            return await agent_ppt_generator_service.generate(
                 intent=intent,
                 session_id=str(session.id),
                 reference_summary=reference_summary,
@@ -395,9 +397,10 @@ async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(g
                 blueprint=session.blueprint,
                 enable_web_search=request.enable_web_search,
                 enable_ai_image=request.enable_ai_image,
+                llm_configs=llm_configs,
             )
-        except Exception as codex_err:
-            logger.warning(f"Codex PPT 生成失败，回退到 python-pptx: {codex_err}")
+        except Exception as agent_err:
+            logger.warning(f"Agent PPT 生成失败，回退到 python-pptx: {agent_err}")
             return await ppt_generator_service.generate(
                 intent, str(session.id), reference_summary, rag_context
             )
@@ -923,15 +926,16 @@ async def modify_courseware(request: ModifyRequest, user: DBUser = Depends(get_c
         if "ppt" in existing_kinds:
             ppt_parent_id = await _resolve_parent(request.target_ppt_file_id, "ppt")
             try:
-                ppt_manifest = await codex_ppt_generator_service.generate(
+                ppt_manifest = await agent_ppt_generator_service.generate(
                     intent=intent,
                     session_id=str(db_result.session_id),
                     reference_summary=reference_summary,
                     rag_context=rag_context,
                     blueprint=session.blueprint,
+                    llm_configs=await get_active_llm_configs_for_user(user.id, db),
                 )
-            except Exception as codex_err:
-                logger.warning(f"Codex PPT 修改生成失败，回退: {codex_err}")
+            except Exception as agent_err:
+                logger.warning(f"Agent PPT 修改生成失败，回退: {agent_err}")
                 ppt_manifest = await ppt_generator_service.generate(
                     intent, str(db_result.session_id),
                     reference_summary=reference_summary,

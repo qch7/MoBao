@@ -91,7 +91,7 @@ export const fileApi = {
     getContent: (id) => api.get(`/files/${id}/content`),
 }
 
-// 课件生成可能走 Codex 引擎（后端 CODEX_TIMEOUT 默认 20 分钟，另加审查/构建），超时要留足
+// 课件生成：Agent PPT 引擎（后端 PPT_AGENT_TIMEOUT 默认 15 分钟）+ 教案 + 游戏串行生成，超时要留足
 const GENERATION_TIMEOUT_MS = 45 * 60 * 1000
 
 // 课件相关API
