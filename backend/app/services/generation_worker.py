@@ -2,7 +2,6 @@
 import asyncio
 import logging
 import os
-import signal
 import subprocess
 import sys
 import uuid
@@ -10,24 +9,9 @@ from datetime import datetime
 
 from app.config import BASE_DIR
 from app.services.generation_tasks import recover_tasks
+from app.services.managed_process import stop_process_tree
 
 logger = logging.getLogger(__name__)
-
-
-async def _stop_process(process):
-    if process.poll() is not None:
-        return
-    try:
-        if os.name == "nt":
-            await asyncio.to_thread(
-                subprocess.run, ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                capture_output=True, timeout=15, creationflags=subprocess.CREATE_NO_WINDOW,
-            )
-        else:
-            os.killpg(process.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-    await asyncio.to_thread(process.wait, timeout=20)
 
 
 async def supervise_worker(state=None):
@@ -60,7 +44,7 @@ async def supervise_worker(state=None):
             if state is not None:
                 state.generation_worker = None
             if process:
-                await _stop_process(process)
+                await stop_process_tree(process)
             try:
                 await recover_tasks(worker_id)
             except Exception:

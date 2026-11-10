@@ -1,11 +1,13 @@
 """PostgreSQL 生成队列。进度和产物提交后立即可见，Worker 使用独立数据库会话。"""
 import asyncio
 import logging
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 from sqlalchemy import select, update
+import anyio
 
 from app.config import settings
 from app.database import AsyncSessionLocal
@@ -28,6 +30,10 @@ def utcnow():
 
 class TaskOwnershipLost(RuntimeError):
     """任务已被回收或删除，旧 Worker 必须停止提交。"""
+
+
+class TaskLeaseExpired(RuntimeError):
+    """心跳持续失败，执行者主动放弃租约并等待恢复。"""
 
 
 def serialize_task(task: DBGenerationTask) -> dict:
@@ -199,10 +205,12 @@ async def fail_task(task_id, worker_id, message):
     await save_progress(task_id, worker_id, steps, "生成中断，可重试失败项", status, message)
 
 
-async def recover_tasks(worker_id=None):
+async def recover_tasks(worker_id=None, task_id=None):
     """回收已退出 Worker 的任务，从未完成产物继续执行，最多自动恢复三次。"""
     async with AsyncSessionLocal() as db:
         query = select(DBGenerationTask).where(DBGenerationTask.status == "running")
+        if task_id:
+            query = query.where(DBGenerationTask.id == task_id)
         if worker_id:
             query = query.where(DBGenerationTask.worker_id == worker_id)
         else:
@@ -241,24 +249,28 @@ def _result_status(steps):
     return "partial_success" if successes else "failed"
 
 
-async def _heartbeat(task_id, worker_id, execution):
-    try:
-        while True:
-            await asyncio.sleep(HEARTBEAT_SECONDS)
-            async with AsyncSessionLocal() as db:
-                result = await db.execute(update(DBGenerationTask).where(
-                    DBGenerationTask.id == task_id, DBGenerationTask.worker_id == worker_id,
-                    DBGenerationTask.status == "running",
-                ).values(heartbeat_at=utcnow()))
-                await db.commit()
-                if result.rowcount == 0:
-                    execution.cancel()
-                    return
-    except asyncio.CancelledError:
-        raise
-    except Exception:
-        logger.exception("生成任务心跳失败")
-        execution.cancel()
+async def _heartbeat(task_id, worker_id):
+    last_success = time.monotonic()
+    while True:
+        await asyncio.sleep(HEARTBEAT_SECONDS)
+        remaining = LEASE_SECONDS - (time.monotonic() - last_success)
+        if remaining <= 0:
+            raise TaskLeaseExpired("无法续约，等待任务恢复")
+        try:
+            async with asyncio.timeout(remaining):
+                async with AsyncSessionLocal() as db:
+                    result = await db.execute(update(DBGenerationTask).where(
+                        DBGenerationTask.id == task_id, DBGenerationTask.worker_id == worker_id,
+                        DBGenerationTask.status == "running",
+                    ).values(heartbeat_at=utcnow()))
+                    await db.commit()
+                    if result.rowcount == 0:
+                        raise TaskOwnershipLost("任务已被回收")
+            last_success = time.monotonic()
+        except TaskOwnershipLost:
+            raise
+        except Exception:
+            logger.warning("生成任务心跳暂时失败，租约内重试", exc_info=True)
 
 
 async def _generate_output(kind, request, intent, context):
@@ -358,23 +370,40 @@ async def _execute_task(task):
 
 async def run_task(task):
     execution = asyncio.create_task(_execute_task(task))
-    heartbeat = asyncio.create_task(_heartbeat(task.id, task.worker_id, execution))
+    heartbeat = asyncio.create_task(_heartbeat(task.id, task.worker_id))
+    failure = None
     try:
-        await asyncio.wait_for(execution, timeout=settings.GENERATION_TASK_TIMEOUT)
-    except TaskOwnershipLost:
-        logger.info("生成任务 %s 已回收，停止执行", task.id)
+        done, _ = await asyncio.wait(
+            (execution, heartbeat), timeout=settings.GENERATION_TASK_TIMEOUT,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if not done:
+            raise asyncio.TimeoutError()
+        if execution.done():
+            execution.result()
+        else:
+            heartbeat.result()
     except (Exception, asyncio.CancelledError) as exc:
-        logger.exception("生成任务 %s 执行中断", task.id)
-        message = "生成超时，请重试失败项" if isinstance(exc, asyncio.TimeoutError) else str(exc)[:500]
-        try:
-            await fail_task(task.id, task.worker_id, message or "生成执行被中断，请重试失败项")
-        except TaskOwnershipLost:
-            pass
-        if isinstance(exc, asyncio.CancelledError):
-            raise
+        failure = exc
     finally:
         heartbeat.cancel()
-        await asyncio.gather(heartbeat, return_exceptions=True)
+        execution.cancel()
+        with anyio.CancelScope(shield=True):
+            await asyncio.gather(execution, heartbeat, return_exceptions=True)
+    with anyio.CancelScope(shield=True):
+        if isinstance(failure, TaskOwnershipLost):
+            logger.info("生成任务 %s 已回收，停止执行", task.id)
+        elif isinstance(failure, (TaskLeaseExpired, asyncio.CancelledError)):
+            await recover_tasks(worker_id=task.worker_id, task_id=task.id)
+        elif failure is not None:
+            logger.error("生成任务 %s 执行中断 | %s", task.id, failure)
+            message = "生成超时，请重试失败项" if isinstance(failure, asyncio.TimeoutError) else str(failure)[:500]
+            try:
+                await fail_task(task.id, task.worker_id, message or "生成执行被中断，请重试失败项")
+            except TaskOwnershipLost:
+                pass
+    if isinstance(failure, asyncio.CancelledError):
+        raise failure
 
 
 async def wait_for_result(task_id, user_id):

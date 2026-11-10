@@ -15,12 +15,12 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import os
 import re
 import shutil
 import subprocess
+from app.services.managed_process import run_process
 from functools import lru_cache
 from pathlib import Path
 from typing import Iterable, Optional
@@ -128,27 +128,11 @@ async def run_generated_script(
 
     command = _build_command(js_path, runtime_root, workdir)
 
-    def _sync_run() -> tuple[int, str]:
-        try:
-            completed = subprocess.run(
-                command,
-                cwd=str(workdir),
-                env=build_minimal_env(),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=timeout,
-                shell=False,
-            )
-            return completed.returncode, completed.stdout or ""
-        except subprocess.TimeoutExpired as exc:
-            partial = exc.output if isinstance(exc.output, str) else ""
-            return -1, (partial or "") + f"\n[TIMEOUT] Node.js timeout after {timeout}s"
-
-    returncode, output = await asyncio.to_thread(_sync_run)
+    try:
+        completed = await run_process(command, cwd=workdir, env=build_minimal_env(), timeout=timeout)
+        returncode, output = completed.returncode, completed.stdout or ""
+    except subprocess.TimeoutExpired as exc:
+        returncode, output = -1, (exc.output or "") + f"\n[TIMEOUT] Node.js timeout after {timeout}s"
     for line in output.splitlines():
         if line.strip():
             # 构建报告等单行很长，日志只保留开头

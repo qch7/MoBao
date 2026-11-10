@@ -1,4 +1,3 @@
-import asyncio
 import json
 import logging
 import os
@@ -12,6 +11,7 @@ from app.agents.agents.ReviewerAgent.reviewer import review_js_code
 from app.agents.core.prompt_loader import load_prompt_section
 from app.agents.services.filename_utils import sanitize_filename
 from app.agents.services.node_sandbox import build_minimal_env, run_generated_script
+from app.services.managed_process import run_process
 from app.config import BASE_DIR, settings
 from app.entity import TeachingIntent, GenerationManifest
 
@@ -299,35 +299,18 @@ class CodexPptGeneratorService:
 
         timeout = self._timeout
 
-        def _sync_run() -> tuple[int, str]:
-            # 用 subprocess.run(timeout=...)：超时会真正终止 Codex，而不是卡在 readline 上
-            try:
-                completed = subprocess.run(
-                    command,
-                    cwd=str(workdir),
-                    input=prompt,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT,
-                    env=build_minimal_env(extra_allow=_CODEX_ENV_ALLOWLIST),
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    timeout=timeout,
-                    shell=False,
-                )
-                output = completed.stdout or ""
-                returncode = completed.returncode
-            except subprocess.TimeoutExpired as exc:
-                partial = exc.output if isinstance(exc.output, str) else ""
-                output = (partial or "") + f"\n[TIMEOUT] Codex timeout after {timeout}s"
-                returncode = -1
-
-            for line in output.splitlines():
-                if line.strip():
-                    logger.info("[Codex] %s", line)
-            return returncode, output
-
-        returncode, stdout_text = await asyncio.to_thread(_sync_run)
+        try:
+            completed = await run_process(
+                command, cwd=workdir, input_text=prompt,
+                env=build_minimal_env(extra_allow=_CODEX_ENV_ALLOWLIST), timeout=timeout,
+            )
+            returncode, stdout_text = completed.returncode, completed.stdout or ""
+        except subprocess.TimeoutExpired as exc:
+            returncode = -1
+            stdout_text = (exc.output or "") + f"\n[TIMEOUT] Codex timeout after {timeout}s"
+        for line in stdout_text.splitlines():
+            if line.strip():
+                logger.info("[Codex] %s", line)
         if returncode != 0:
             logger.error("Codex CLI failed (exit=%s).", returncode)
             tail = stdout_text[-4000:]
