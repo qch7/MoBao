@@ -43,7 +43,7 @@
     </div>
 
     <!-- Loading / Empty State -->
-    <div v-if="hydratingCourseware || (generating && !coursewareId)" class="empty-state">
+    <div v-if="hydratingCourseware || (generating && !previewableTabs.length)" class="empty-state">
       <div class="empty-icon loading-icon">
         <span class="ink-brush serif">墨</span>
       </div>
@@ -63,6 +63,9 @@
       <div class="tab-content-area">
         <!-- PPT 预览 -->
         <div v-show="currentTab === 'ppt'" class="preview-shell">
+          <ul v-if="pptQualityWarnings.length" class="quality-warnings" role="status">
+            <li v-for="warning in pptQualityWarnings" :key="warning">{{ warning }}</li>
+          </ul>
           <div v-if="previewLoading.ppt" class="state-inline">
             <span class="state-dot"></span> PPT 正在加载...
           </div>
@@ -141,6 +144,7 @@ const props = defineProps({
   courseware: { type: Object, default: () => ({}) },
   coursewareId: { type: String, default: '' },
   generating: { type: Boolean, default: false },
+  pptQualityWarnings: { type: Array, default: () => [] },
   hydratingCourseware: { type: Boolean, default: false },
   previewExpanded: { type: Boolean, default: false },
   statusText: { type: String, default: '等待生成' },
@@ -183,6 +187,15 @@ const onWordError = (e) => { emit('word-error', e) }
 </script>
 
 <style scoped>
+.quality-warnings {
+  margin: 0 0 12px;
+  padding: 12px 16px 12px 30px;
+  border: 1px solid #e7d1a8;
+  border-radius: 8px;
+  color: #7f5723;
+  background: #fff8eb;
+  font-size: 13px;
+}
 /* ── Panel ── */
 .preview-panel {
   padding: 0;

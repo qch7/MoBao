@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import sys
@@ -10,11 +11,11 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from app.agents.tools import pdf_page_toolset
 from app.config import settings, BASE_DIR
 from app.database import init_db
 from app.routers import (
     auth_router,
+    generation_task_router,
     chat_router,
     courseware_router,
     file_router,
@@ -172,10 +173,10 @@ def log_ppt_engines() -> None:
 @asynccontextmanager
 async def app_lifespan(application: FastAPI):
     from app.services.redis_service import redis_manager
+    from app.services.generation_worker import supervise_worker
     
     await init_db()
     await seed_admin_user()
-    await pdf_page_toolset.preload_model()
     
     try:
         await redis_manager.connect()
@@ -186,10 +187,15 @@ async def app_lifespan(application: FastAPI):
     warn_missing_embedding_config()
     log_ppt_engines()
 
-    yield
-    
-    await redis_manager.disconnect()
-    app_logger.info("Redis 连接已关闭")
+    worker = asyncio.create_task(supervise_worker(application.state)) if settings.GENERATION_WORKER_ENABLED else None
+    try:
+        yield
+    finally:
+        if worker:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
+        await redis_manager.disconnect()
+        app_logger.info("Redis 连接已关闭")
 
 
 async def log_requests(request: Request, call_next):
@@ -239,6 +245,7 @@ def register_middleware(app: FastAPI) -> None:
 
 
 def register_routes(app: FastAPI) -> None:
+    app.include_router(generation_task_router.router)
     app.include_router(auth_router.router)
     app.include_router(profile_router.router)
     app.include_router(chat_router.router)
@@ -264,13 +271,11 @@ def register_system_routes(app: FastAPI) -> None:
         }
 
     @app.get("/api/health")
-    async def health_check():
-        return {
-            "status": "healthy",
-            "provider": settings.LLM_PROVIDER,
-            "model": settings.LLM_MODEL,
-            "base_url": settings.LLM_BASE_URL,
-        }
+    async def health_check(request: Request):
+        from app.services.runtime_status import get_runtime_status
+
+        worker = getattr(request.app.state, "generation_worker", None)
+        return await get_runtime_status(worker)
 
 
 def create_app() -> FastAPI:

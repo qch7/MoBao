@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -188,6 +189,7 @@ class _DeckAgent:
         llm_configs: Optional[dict],
         enable_web_search: bool,
         deadline: float,
+        progress_callback=None,
     ) -> None:
         self.workdir = workdir
         self.runtime = runtime
@@ -197,6 +199,7 @@ class _DeckAgent:
         self.blueprint = blueprint
         self.llm_configs = llm_configs
         self.deadline = deadline
+        self.progress_callback = progress_callback
         self.tools = BASE_TOOLS + ([WEB_SEARCH_TOOL] if enable_web_search else [])
         self.messages: list[dict[str, Any]] = [
             {"role": "system", "content": load_prompt_section("generators.agent_ppt.system")},
@@ -205,7 +208,8 @@ class _DeckAgent:
         self.last_report: Optional[dict] = None
         self.dirty = True
         self.finished = False
-        self.reviewed = False
+        self.review_digest = None
+        self.review_result = None
         self.layout_warned = False
         self.web_searches = 0
         self.steps = 0
@@ -248,6 +252,8 @@ class _DeckAgent:
                 logger.warning("[PPT Agent] 达到时间上限 %ss，停止", settings.PPT_AGENT_TIMEOUT)
                 return
             self.steps += 1
+            if self.progress_callback:
+                await self.progress_callback(f"PPT Agent 第 {self.steps} 轮 · 已编写 {len(self._slide_files())} 页")
             self._compact_history()
             try:
                 response = await self._complete(timeout=remaining)
@@ -300,6 +306,9 @@ class _DeckAgent:
                 ],
             })
             for tc in tool_calls:
+                if self.progress_callback:
+                    labels = {"build_deck": "正在构建并检查 PPT 布局", "finish": "正在检查 PPT 并审查内容", "web_search": "正在检索教学资料"}
+                    await self.progress_callback(labels.get(tc.function.name, f"正在编写 PPT · 已有 {len(self._slide_files())} 页"))
                 result = await self._call_tool(tc.function.name, tc.function.arguments)
                 logger.info(
                     "[PPT Agent] step=%d %s → %s", self.steps, tc.function.name, result.splitlines()[0][:120] if result else ""
@@ -385,6 +394,14 @@ class _DeckAgent:
     def _slide_files(self) -> list[str]:
         return sorted(p.name for p in self.workdir.iterdir() if SLIDE_FILE_RE.match(p.name))
 
+    def _mark_dirty(self) -> None:
+        self.dirty = True
+        self.finished = False
+        self.last_report = None
+        self.review_digest = None
+        self.review_result = None
+        self.layout_warned = False
+
     async def _write_file(self, args: dict) -> str:
         path = self._file(args.get("path"))
         content = args.get("content")
@@ -393,7 +410,7 @@ class _DeckAgent:
         if len(content) > MAX_FILE_CHARS:
             raise ValueError(f"内容过长（{len(content)} 字符），单个文件请控制在 {MAX_FILE_CHARS} 字符以内，可拆成多页")
         path.write_text(content, encoding="utf-8")
-        self.dirty = True
+        self._mark_dirty()
         return f"已写入 {path.name}（{content.count(chr(10)) + 1} 行）"
 
     async def _edit_file(self, args: dict) -> str:
@@ -410,7 +427,7 @@ class _DeckAgent:
         if count > 1:
             raise ValueError(f"old_string 在文件中出现了 {count} 次，请包含更多上下文使其唯一")
         path.write_text(text.replace(old, new, 1), encoding="utf-8")
-        self.dirty = True
+        self._mark_dirty()
         return f"已修改 {path.name}"
 
     async def _read_file(self, args: dict) -> str:
@@ -427,7 +444,7 @@ class _DeckAgent:
         if not path.exists():
             raise ValueError(f"{path.name} 不存在")
         path.unlink()
-        self.dirty = True
+        self._mark_dirty()
         return f"已删除 {path.name}，当前页面：{', '.join(self._slide_files()) or '无'}"
 
     async def _list_files(self, args: dict) -> str:
@@ -443,6 +460,8 @@ class _DeckAgent:
     # ------------------------------------------------------------------ 构建与结束
     async def build(self) -> Optional[dict]:
         """在沙箱中执行检查构建，更新 last_report；没有页面时返回 None。"""
+        self.last_report = None
+        self.dirty = True
         if not self._slide_files():
             return None
         self.builds += 1
@@ -461,7 +480,6 @@ class _DeckAgent:
         try:
             report = await self.build()
         except NodeSandboxError as exc:
-            self.dirty = False
             return f"构建进程异常（通常是 theme.js 有错误或页面陷入死循环）：\n{_clip(str(exc), 2000)}"
         if report is None:
             return "当前还没有任何 slide_XX.js 页面文件。"
@@ -489,16 +507,22 @@ class _DeckAgent:
                 f"仍有 {len(problem_pages)} 页存在越界、文字溢出或严重重叠。请尽量修复后重新 build_deck；"
                 "如确认是有意设计，可以直接再次调用 finish。\n" + _format_report(report)
             )
-        if not self.reviewed:
-            self.reviewed = True
-            review = await review_deck_content(slides, self.intent_dict, self.blueprint, self.llm_configs)
-            if not review.passed and review.issues:
-                return (
-                    "审查员意见（请逐条修改，重新 build_deck 后再调用 finish）：\n"
-                    + "\n".join(f"- {issue}" for issue in review.issues[:10])
-                )
+        review = await self.review_content(slides)
+        if not review.passed and not review.skipped:
+            return (
+                "审查员意见（请逐条修改，重新 build_deck 后再调用 finish）：\n"
+                + "\n".join(f"- {issue}" for issue in (review.issues or ["课件内容尚未通过审查"])[:10])
+            )
         self.finished = True
-        return "课件已完成。"
+        return "课件已完成，内容审查服务暂不可用，请人工核对。" if review.skipped else "课件已完成。"
+
+    async def review_content(self, slides):
+        content = [{"index": s.get("index"), "title": s.get("title"), "text": s.get("text")} for s in slides]
+        digest = hashlib.sha256(json.dumps(content, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+        if self.review_digest != digest or self.review_result is None:
+            self.review_result = await review_deck_content(slides, self.intent_dict, self.blueprint, self.llm_configs)
+            self.review_digest = digest
+        return self.review_result
 
     async def _web_search(self, args: dict) -> str:
         if self.web_searches >= MAX_WEB_SEARCHES:
@@ -534,6 +558,7 @@ class AgentPptGeneratorService:
         enable_web_search: bool = False,
         enable_ai_image: bool = False,
         llm_configs: Optional[dict] = None,
+        progress_callback=None,
     ) -> GenerationManifest:
         self._check_runtime()
         if enable_ai_image:
@@ -564,11 +589,14 @@ class AgentPptGeneratorService:
             llm_configs=llm_configs,
             enable_web_search=enable_web_search,
             deadline=time.monotonic() + settings.PPT_AGENT_TIMEOUT,
+            progress_callback=progress_callback,
         )
         started = time.monotonic()
         logger.info("[PPT Agent] 开始生成 | session=%s | model=%s | workdir=%s", session_id, model, workdir.name)
         try:
             await agent.run()
+            if progress_callback:
+                await progress_callback("正在完成 PPT 最终构建")
             manifest = await self._finalize(agent, workdir, script_name, pptx_name, session_id)
             logger.info(
                 "[PPT Agent] 完成 | finished=%s | steps=%d | builds=%d | tokens=%s | %.0fs | %s",
@@ -655,6 +683,14 @@ class AgentPptGeneratorService:
         except NodeSandboxError as exc:
             raise AgentPptError(f"最终构建失败: {exc}") from exc
         final_report = _parse_report(output)
+        final_slides = final_report.get("slides") or []
+        if len(final_slides) < MIN_SLIDES or any(slide.get("error") for slide in final_slides):
+            raise AgentPptError("最终构建报告缺少完整、可用的页面")
+        if agent.progress_callback:
+            await agent.progress_callback("正在核对最终课件内容")
+        review = await agent.review_content(final_slides)
+        if not review.passed and not review.skipped:
+            raise AgentPptError("最终课件内容审查未通过：" + "；".join(review.issues or ["请检查教学内容"]))
         pptx_path = workdir / pptx_name
         if not pptx_path.exists():
             raise AgentPptError("最终构建没有生成 PPTX 文件")
@@ -682,6 +718,14 @@ class AgentPptGeneratorService:
             "title": final_report.get("deckTitle") or "",
             "engine": "agent",
             "slides": slides_meta,
+            "quality": {
+                "review": {
+                    "status": "skipped" if review.skipped else "passed",
+                    "issues": review.issues,
+                },
+                "layout_issue_count": sum(_layout_problems(slide) for slide in final_slides),
+                "dropped_pages": dropped,
+            },
         }
         return GenerationManifest(
             primary=str(final_pptx),

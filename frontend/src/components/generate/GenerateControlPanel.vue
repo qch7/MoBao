@@ -95,11 +95,11 @@
           :placeholder="activeTab === 'ppt'
             ? '例如：将第一页幻灯片背景修改为蓝色并加粗标题...'
             : '例如：将教学重难点修改得更符合初学者的水平...'"
-          :disabled="editing"
+          :disabled="editing || generating"
         ></textarea>
         <button
           class="edit-submit-btn"
-          :disabled="editing || !editPrompt.trim()"
+          :disabled="editing || generating || !editPrompt.trim()"
           @click="$emit('submit-edit', editPrompt.trim())"
         >
           {{ editing ? '正在打补丁更新...' : '发送修改指令' }}
@@ -109,11 +109,27 @@
 
     <!-- Footer -->
     <div class="ctrl-footer">
+      <section v-if="generationTask" class="task-progress" aria-live="polite">
+        <strong>{{ generationTask.stage }}</strong>
+        <ul>
+          <li v-for="(step, kind) in generationTask.steps" :key="kind" :class="`task-${step.status}`">
+            <span>{{ step.label }}</span>
+            <span>{{ taskStatusLabel(step.status) }}</span>
+            <p v-if="step.detail" class="task-detail">{{ step.detail }}</p>
+            <p v-if="step.error" class="task-error">{{ step.error }}</p>
+          </li>
+        </ul>
+        <button v-if="generationTask.retryable" class="export-btn" :disabled="generating || editing" @click="$emit('retry')">
+          仅重试失败项
+        </button>
+        <p v-if="generationTask.error_message && !generationTask.retryable" class="task-error">{{ generationTask.error_message }}</p>
+      </section>
+      <p v-if="taskConnectionError" class="task-error" role="status">{{ taskConnectionError }}</p>
       <button class="generate-btn" :disabled="!canGenerate" @click="$emit('generate')">
         <span class="generate-btn-text">{{ generating ? '正在生成...' : '开始生成' }}</span>
       </button>
       <p v-if="!currentSessionId" class="hint compact">当前没有可用会话，无法发起生成。</p>
-      <p v-else-if="generating" class="hint compact generating-hint">生成后会自动加载预览。</p>
+      <p v-else-if="generating" class="hint compact generating-hint">任务在后台执行，刷新页面后可继续查看进度。已完成产物会自动加载。</p>
 
       <template v-if="coursewareId">
         <div class="export-grid">
@@ -140,6 +156,8 @@ const props = defineProps({
   coursewareId: { type: String, default: '' },
   activeTab: { type: String, default: 'ppt' },
   generating: { type: Boolean, default: false },
+  generationTask: { type: Object, default: null },
+  taskConnectionError: { type: String, default: '' },
   editing: { type: Boolean, default: false },
   canGenerate: { type: Boolean, default: false },
   currentSessionId: { type: String, default: '' },
@@ -147,7 +165,11 @@ const props = defineProps({
   previewExpanded: { type: Boolean, default: false },
 })
 
-defineEmits(['go-back', 'generate', 'submit-edit', 'download'])
+defineEmits(['go-back', 'generate', 'retry', 'submit-edit', 'download'])
+
+const taskStatusLabel = (status) => ({
+  pending: '等待', running: '进行中', completed: '已完成', failed: '失败',
+}[status] || status)
 
 const mode = ref('fast')
 const enableWebSearch = ref(false)
@@ -191,6 +213,47 @@ defineExpose({ getGenerateParams, clearEditPrompt })
 </script>
 
 <style scoped>
+.task-progress {
+  margin-bottom: 14px;
+  padding: 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.task-progress ul {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0;
+}
+.task-progress li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 8px 0;
+}
+.task-running {
+  color: var(--primary-color, #a73535);
+  font-weight: 600;
+}
+.task-completed {
+  color: #347852;
+}
+.task-failed, .task-error {
+  color: #a73535;
+}
+.task-error {
+  flex-basis: 100%;
+  margin: 4px 0;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.task-detail {
+  flex-basis: 100%;
+  margin: 4px 0;
+  font-size: 12px;
+  color: var(--text-secondary, #777);
+}
 /* ── Panel ── */
 .control-panel {
   overflow: hidden;

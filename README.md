@@ -262,6 +262,35 @@ npm run dev
 
 访问 http://localhost:5173
 
+课件生成通过 PostgreSQL 持久化队列执行。API 默认自动启动独立 Python Worker，
+课件工坊展示资料整理及各产物的实际状态，刷新或重新打开会话会恢复任务进度。
+Worker 中断后会从尚未完成的产物继续执行，自动恢复最多三次。
+PPT、Word、游戏分别提交产物，失败后可点击「仅重试失败项」。
+恢复粒度为单个产物，中断的 PPT 生成会重新执行该 PPT。
+
+需要单独部署 Worker 时，在 `.env` 设置 `GENERATION_WORKER_ENABLED=false`，
+先启动 API 创建任务表，再在 `backend` 下运行 `python -m app.workers.courseware`。
+也可先执行 `backend/migrations/2026_11_10_generation_tasks.sql` 创建任务表。
+
+新增任务接口包括 `POST /api/courseware/tasks`、
+`GET /api/courseware/tasks/latest?session_id=...`、
+`GET /api/courseware/tasks/{task_id}` 和 `POST /api/courseware/tasks/{task_id}/retry`。
+提交接口返回 HTTP 202，可通过 UUID 格式的 `Idempotency-Key` 请求头避免重复提交。
+原 `POST /api/courseware/generate` 继续返回同步生成结果。
+
+在 `backend` 目录运行 `venv/Scripts/python -m unittest discover -s tests -v` 可验证队列与恢复逻辑。
+测试使用独立 PostgreSQL schema 和模拟生成器。
+
+教案、小游戏及教案编辑使用用户激活的默认文本模型。模板 PPT 和 Agent 引擎回退优先使用
+用户的「PPT Agent」模型，其次使用用户默认模型。用户配置为空时使用服务器配置。
+PPT 编辑和脚本审查也会读取用户配置。
+教案、小游戏和模板 PPT 的用户模型客户端会在调用结束后释放连接。
+
+Agent PPT 内容修改后会重新审查，最终导出前会核对实际输出的内容。
+审查服务异常时会保留生成结果，并在预览页显示人工核对提示。
+课件元数据中保存审查状态、布局提示数量和构建失败的页面。
+在 `frontend` 下运行 `npm run test:unit` 可验证任务断线重连和切换会话的行为。
+
 ### 6. 一键启动（可选）
 
 项目根目录提供启动脚本：

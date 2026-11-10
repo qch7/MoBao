@@ -14,16 +14,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.entity import GenerateRequest, ModifyRequest, CoursewareStatus, TeachingIntent, GenerationManifest
-from app.entity.db import DBChatSession, DBCoursewareResult, DBUploadedFile, DBChatMessage, DBUser, DBOutputedFile, DBFileSeqCounter
+from app.entity.db import DBChatSession, DBCoursewareResult, DBUser, DBOutputedFile
 from sqlalchemy import text
 from app.agents.services.llm_service import get_active_llm_configs_for_user
 from app.agents.services.ppt_engines import generate_ppt, get_user_ppt_engine, resolve_engine
 from app.agents.services.word_generator import word_generator_service
 from app.agents.services.game_generator import game_generator_service
-from app.agents.services.rag_service import rag_service
 from app.agents.services.editor_ppt_generator import editor_ppt_generator_service
-from app.agents.services.memory_service import get_memory_context
-from app.agents.memory.memory_formatter import format_memory_context
+from app.services.courseware_service import (
+    _collect_context, _register_generation_outputs, _serialize_output_file,
+)
 from app.services.auth_service import get_current_user
 from app.database import get_db
 from app.config import settings
@@ -43,15 +43,6 @@ EXTENSION_KIND_MAP = {
     ".txt": "text",
     ".pdf": "pdf",
 }
-
-
-def _safe_getsize(path: str | None) -> int:
-    if not path:
-        return 0
-    try:
-        return os.path.getsize(path)
-    except Exception:
-        return 0
 
 
 def _resolve_soffice_path() -> str | None:
@@ -152,312 +143,15 @@ async def _get_courseware(
     return result.scalar_one_or_none()
 
 
-async def _collect_context(
-    db: AsyncSession,
-    session: DBChatSession,
-    intent: TeachingIntent,
-) -> tuple[str, str]:
-    """收集附件摘要 + RAG 检索上下文（generate 和 modify 共用）
-
-    Returns:
-        (reference_summary, rag_context)
-    """
-    # 1. 收集参考资料摘要
-    reference_parts = []
-    msg_result = await db.execute(
-        select(DBChatMessage).where(DBChatMessage.session_id == session.id)
-    )
-    db_messages = msg_result.scalars().all()
-    for msg in db_messages:
-        if msg.attachments:
-            for file_id in msg.attachments:
-                try:
-                    parsed_file_id = _uuid.UUID(str(file_id))
-                except (ValueError, TypeError):
-                    continue
-                file_result = await db.execute(
-                    select(DBUploadedFile).where(
-                        DBUploadedFile.id == parsed_file_id,
-                        DBUploadedFile.user_id == session.user_id,
-                    )
-                )
-                uploaded = file_result.scalar_one_or_none()
-                if uploaded and uploaded.extracted_content:
-                    reference_parts.append(
-                        f"[{uploaded.filename}] {uploaded.extracted_content[:1000]}"
-                    )
-    reference_summary = "\n\n".join(reference_parts) if reference_parts else ""
-
-    # 2. RAG检索增强
-    query = f"{intent.subject} {intent.topic} " + " ".join(intent.knowledge_points)
-    rag_context = await rag_service.get_augmented_context(db, query)
-
-    # 3. 记忆上下文（历史摘要 / 绑定身份卡 / 主动记忆 / 长期画像 / 近期对话）
-    try:
-        memory_context = await get_memory_context(
-            session_id=str(session.id),
-            include_summary=True,
-            user_id=str(session.user_id),
-        )
-        memory_str = format_memory_context(memory_context)
-        if memory_str:
-            rag_context = "\n\n".join(p for p in (rag_context, memory_str) if p)
-    except Exception as mem_err:
-        logger.warning("加载记忆上下文失败，跳过记忆注入: %s", mem_err)
-
-    return reference_summary, rag_context
-
-
-async def _allocate_seq(db: AsyncSession, session_id: _uuid.UUID, kind: str) -> int:
-    """通过 file_seq_counters 表的 upsert + 行锁原子分配 seq。"""
-    result = await db.execute(
-        text(
-            "INSERT INTO file_seq_counters (session_id, kind, next_seq) "
-            "VALUES (:sid, :kind, 2) "
-            "ON CONFLICT (session_id, kind) "
-            "DO UPDATE SET next_seq = file_seq_counters.next_seq + 1 "
-            "RETURNING next_seq - 1 AS seq"
-        ),
-        {"sid": session_id, "kind": kind},
-    )
-    row = result.fetchone()
-    return row[0]
-
-
-async def _register_file(
-    db: AsyncSession,
-    file_path: str,
-    kind: str,
-    *,
-    user_id: _uuid.UUID,
-    session_id: _uuid.UUID,
-    courseware_id: _uuid.UUID,
-    parent_file_id: _uuid.UUID | None = None,
-    primary_file_id: _uuid.UUID | None = None,
-    user_prompt: str | None = None,
-    metadata_json: dict | None = None,
-) -> DBOutputedFile:
-    """注册单个产出文件。主产物自动分配 seq，副产物 seq=0。"""
-    seq = 0
-    if primary_file_id is None:
-        # 主产物：分配唯一递增 seq
-        seq = await _allocate_seq(db, session_id, kind)
-
-    record = DBOutputedFile(
-        user_id=user_id,
-        session_id=session_id,
-        courseware_id=courseware_id,
-        kind=kind,
-        filename=os.path.basename(file_path),
-        file_path=file_path,
-        file_size=_safe_getsize(file_path),
-        parent_file_id=parent_file_id,
-        primary_file_id=primary_file_id,
-        user_prompt=user_prompt,
-        seq=seq,
-        metadata_json=metadata_json,
-    )
-    db.add(record)
-    await db.flush()
-    return record
-
-
-class _RegistrationResult:
-    """注册结果，支持 .primary 直接访问主产物，.values() 返回所有记录的扁平列表。"""
-
-    def __init__(self, primary: DBOutputedFile):
-        self.primary = primary
-        self._all: list[DBOutputedFile] = [primary]
-
-    def add(self, record: DBOutputedFile):
-        self._all.append(record)
-
-    def values(self) -> list[DBOutputedFile]:
-        return list(self._all)
-
-
-async def _register_generation_outputs(
-    db: AsyncSession,
-    manifest: GenerationManifest,
-    *,
-    user_id: _uuid.UUID,
-    session_id: _uuid.UUID,
-    courseware_id: _uuid.UUID,
-    parent_file_id: _uuid.UUID | None = None,
-    user_prompt: str | None = None,
-) -> _RegistrationResult:
-    """注册 GenerationManifest 中的主产物及其副产物。
-
-    Returns:
-        _RegistrationResult — .primary 为主产物，.values() 为所有记录的扁平列表。
-    """
-    # 1. 注册主产物
-    primary_record = await _register_file(
-        db, manifest.primary, manifest.kind,
-        user_id=user_id,
-        session_id=session_id,
-        courseware_id=courseware_id,
-        parent_file_id=parent_file_id,
-        user_prompt=user_prompt,
-        metadata_json=manifest.metadata,
-    )
-    result = _RegistrationResult(primary_record)
-
-    # 2. 注册副产物（script, image, ...）
-    for asset_kind, paths in manifest.assets.items():
-        for path in paths:
-            asset_record = await _register_file(
-                db, path, asset_kind,
-                user_id=user_id,
-                session_id=session_id,
-                courseware_id=courseware_id,
-                primary_file_id=primary_record.id,
-            )
-            result.add(asset_record)
-
-    return result
-
-
-def _serialize_output_file(f: DBOutputedFile) -> dict:
-    return {
-        "id": str(f.id),
-        "kind": f.kind,
-        "filename": f.filename,
-        "file_size": f.file_size,
-        "seq": f.seq,
-        "parent_file_id": str(f.parent_file_id) if f.parent_file_id else None,
-        "primary_file_id": str(f.primary_file_id) if f.primary_file_id else None,
-        "user_prompt": f.user_prompt,
-        "metadata": f.metadata_json,
-        "created_at": f.created_at.isoformat() if f.created_at else None,
-    }
-
-
 # ─── API 路由 ──────────────────────────────────────────────
 
 @router.post("/generate")
 async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    """生成课件（PPT/Word/小游戏）"""
-    # 获取会话和教学意图（带归属校验）
-    result = await db.execute(
-        select(DBChatSession).where(
-            DBChatSession.id == request.session_id,
-            DBChatSession.user_id == user.id,
-        )
-    )
-    session = result.scalar_one_or_none()
-    if not session:
-        raise HTTPException(status_code=404, detail="会话不存在")
-    if not session.teaching_intent:
-        raise HTTPException(status_code=400, detail="教学意图未确定，请先完成对话")
+    """兼容同步调用，实际执行由持久化队列中的独立 Worker 完成。"""
+    from app.services.generation_tasks import submit_task, wait_for_result
 
-    intent = TeachingIntent(**session.teaching_intent)
-
-    # 复用同一 session 下已有的课件记录，避免多次生成产生多个 courseware 导致文件分散
-    existing_cw = await db.execute(
-        select(DBCoursewareResult)
-        .where(DBCoursewareResult.session_id == session.id)
-        .order_by(DBCoursewareResult.created_at.desc())
-    )
-    db_result = existing_cw.scalars().first()
-    if db_result:
-        db_result.status = CoursewareStatus.GENERATING.value
-    else:
-        db_result = DBCoursewareResult(
-            session_id=session.id,
-            status=CoursewareStatus.GENERATING.value,
-        )
-        db.add(db_result)
-    # 立即提交"生成中"状态并释放该课件行的锁：Agent 生成 PPT 可能持续十几分钟，
-    # 不能一直占着事务，否则同一会话的再次生成/重试会被行锁卡住
-    await db.commit()
-
-    # 用于收集结构化元数据，后续附加到文件记录中
-    metadata_map: dict[str, dict] = {}
-
-    try:
-        # 收集上下文（附件摘要 + RAG）
-        reference_summary, rag_context = await _collect_context(db, session, intent)
-        llm_configs = await get_active_llm_configs_for_user(user.id, db)
-        ppt_engine = resolve_engine(await get_user_ppt_engine(db, user.id))
-        await db.commit()
-    except Exception as e:
-        await db.rollback()
-        logger.error(f"课件生成失败（收集上下文）: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"课件生成失败: {str(e)}")
-
-    async def _generate_ppt():
-        # 使用用户在「模型配置」中选择的引擎（未选择时用服务器默认），失败回退 python-pptx
-        return await generate_ppt(
-            ppt_engine,
-            intent=intent,
-            session_id=str(session.id),
-            reference_summary=reference_summary,
-            rag_context=rag_context,
-            blueprint=session.blueprint,
-            enable_web_search=request.enable_web_search,
-            enable_ai_image=request.enable_ai_image,
-            llm_configs=llm_configs,
-        )
-
-    async def _generate_word():
-        return await word_generator_service.generate(
-            intent=intent,
-            session_id=str(session.id),
-            reference_summary=reference_summary,
-            rag_context=rag_context,
-        )
-
-    async def _generate_game():
-        return await game_generator_service.generate(intent, str(session.id), request.game_type)
-
-    tasks = [
-        ("ppt", "PPT 课件", request.generate_ppt, _generate_ppt),
-        ("word", "Word 教案", request.generate_word, _generate_word),
-        ("game", "互动游戏", request.generate_game, _generate_game),
-    ]
-
-    # 各产物独立生成：某一项失败不影响其他已生成的产物被保存
-    all_registered: list[DBOutputedFile] = []
-    failed: dict[str, str] = {}
-    requested = [t for t in tasks if t[2]]
-    for kind, label, _, run in requested:
-        try:
-            manifest = await run()
-            async with db.begin_nested():
-                records = await _register_generation_outputs(
-                    db, manifest,
-                    user_id=user.id,
-                    session_id=session.id,
-                    courseware_id=db_result.id,
-                    user_prompt="原始生成",
-                )
-            # 每个产物登记后立刻提交，后续步骤失败或请求中断也不会丢掉已完成的产物
-            await db.commit()
-            all_registered.extend(records.values())
-        except Exception as e:
-            logger.error(f"{label}生成失败: {e}", exc_info=True)
-            failed[kind] = f"{label}生成失败: {str(e)[:300]}"
-
-    if requested and len(failed) == len(requested):
-        db_result.status = CoursewareStatus.FAILED.value
-        await db.commit()
-        raise HTTPException(status_code=500, detail="课件生成失败: " + "；".join(failed.values()))
-
-    db_result.status = CoursewareStatus.COMPLETED.value
-    await db.flush()
-
-    message = "课件生成成功！"
-    if failed:
-        message = "部分产物生成失败：" + "；".join(failed.values())
-
-    return {
-        "id": str(db_result.id),
-        "status": db_result.status,
-        "files": [_serialize_output_file(f) for f in all_registered],
-        "failed": failed,
-        "message": message,
-    }
+    task = await submit_task(db, request, user.id)
+    return await wait_for_result(task.id, user.id)
 
 
 @router.get("/{courseware_id}")
@@ -881,10 +575,11 @@ async def modify_courseware(request: ModifyRequest, user: DBUser = Depends(get_c
         raise HTTPException(status_code=400, detail="会话或意图不存在")
 
     intent_data = dict(session.teaching_intent)
-    intent_data["additional_notes"] = intent_data.get("additional_notes", "") + f"\n【修改意见】{request.modification}"
+    intent_data["additional_notes"] = (intent_data.get("additional_notes") or "") + f"\n【修改意见】{request.modification}"
     intent = TeachingIntent(**intent_data)
 
     reference_summary, rag_context = await _collect_context(db, session, intent)
+    llm_configs = await get_active_llm_configs_for_user(user.id, db)
 
     # 查询该课件已有的文件类型
     existing_files_result = await db.execute(
@@ -927,7 +622,7 @@ async def modify_courseware(request: ModifyRequest, user: DBUser = Depends(get_c
                 reference_summary=reference_summary,
                 rag_context=rag_context,
                 blueprint=session.blueprint,
-                llm_configs=await get_active_llm_configs_for_user(user.id, db),
+                llm_configs=llm_configs,
             )
             ppt_records = await _register_generation_outputs(
                 db, ppt_manifest,
@@ -946,6 +641,7 @@ async def modify_courseware(request: ModifyRequest, user: DBUser = Depends(get_c
                 session_id=str(db_result.session_id),
                 reference_summary=reference_summary,
                 rag_context=rag_context,
+                llm_configs=llm_configs,
             )
             word_records = await _register_generation_outputs(
                 db, word_manifest,
@@ -1048,6 +744,7 @@ async def edit_courseware_via_patch(request: ModifyRequest, user: DBUser = Depen
                 session_id=str(session.id),
                 original_js_path=js_file_path,
                 user_prompt=request.modification,
+                llm_configs=await get_active_llm_configs_for_user(user.id, db),
             )
         except Exception as e:
             logger.error(f"PPT修补编辑生成失败: {e}", exc_info=True)
@@ -1064,6 +761,7 @@ async def edit_courseware_via_patch(request: ModifyRequest, user: DBUser = Depen
                 session_id=str(session.id),
                 original_metadata_json=parent_file.metadata_json,
                 user_prompt=request.modification,
+                llm_configs=await get_active_llm_configs_for_user(user.id, db),
             )
         except Exception as e:
             logger.error(f"Word重写编辑生成失败: {e}", exc_info=True)

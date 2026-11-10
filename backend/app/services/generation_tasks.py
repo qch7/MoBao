@@ -1,0 +1,399 @@
+"""PostgreSQL 生成队列。进度和产物提交后立即可见，Worker 使用独立数据库会话。"""
+import asyncio
+import logging
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from fastapi import HTTPException
+from sqlalchemy import select, update
+
+from app.config import settings
+from app.database import AsyncSessionLocal
+from app.entity import GenerateRequest, TeachingIntent
+from app.entity.db import DBChatSession, DBCoursewareResult, DBGenerationTask, DBOutputedFile
+from app.services.courseware_service import (
+    _collect_context, _register_generation_outputs, _serialize_output_file,
+)
+
+logger = logging.getLogger(__name__)
+ACTIVE_STATUSES = ("queued", "running")
+OUTPUT_LABELS = {"ppt": "PPT 课件", "word": "Word 教案", "game": "互动游戏"}
+HEARTBEAT_SECONDS = 5
+LEASE_SECONDS = 90
+
+
+def utcnow():
+    return datetime.now(timezone.utc)
+
+
+class TaskOwnershipLost(RuntimeError):
+    """任务已被回收或删除，旧 Worker 必须停止提交。"""
+
+
+def serialize_task(task: DBGenerationTask) -> dict:
+    steps = {kind: task.steps[kind] for kind in ("context", *OUTPUT_LABELS) if kind in task.steps}
+    failed = {
+        kind: step.get("error", "生成失败")
+        for kind, step in task.steps.items()
+        if kind in OUTPUT_LABELS and step["status"] == "failed"
+    }
+    return {
+        "id": str(task.id),
+        "session_id": str(task.session_id),
+        "courseware_id": str(task.courseware_id),
+        "status": task.status,
+        "stage": task.stage,
+        "steps": steps,
+        "failed": failed,
+        "error_message": task.error_message,
+        "retryable": task.status not in ACTIVE_STATUSES and bool(failed),
+        "recovery_count": task.recovery_count,
+        "created_at": task.created_at.isoformat(),
+        "updated_at": task.updated_at.isoformat(),
+        "finished_at": task.finished_at.isoformat() if task.finished_at else None,
+    }
+
+
+async def submit_task(db, request: GenerateRequest, user_id, task_id=None, retry_of=None):
+    if not any((request.generate_ppt, request.generate_word, request.generate_game)):
+        raise HTTPException(status_code=422, detail="请至少选择一种生成内容")
+
+    # 锁定所属会话，序列化重复提交和课件记录的创建。
+    session = await db.scalar(
+        select(DBChatSession).where(
+            DBChatSession.id == request.session_id, DBChatSession.user_id == user_id,
+        ).with_for_update()
+    )
+    if session is None:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    if not session.teaching_intent:
+        raise HTTPException(status_code=400, detail="教学意图未确定，请先完成对话")
+    TeachingIntent(**session.teaching_intent)
+
+    payload = request.model_dump(mode="json")
+    if task_id:
+        previous = await db.get(DBGenerationTask, task_id)
+        if previous:
+            previous_request = GenerateRequest(**previous.request_json).model_dump(mode="json")
+            if previous.user_id != user_id or previous_request != payload:
+                raise HTTPException(status_code=409, detail="请求标识已被使用，请重新提交")
+            await db.commit()
+            return previous
+    if retry_of:
+        previous = await db.scalar(select(DBGenerationTask).where(DBGenerationTask.retry_of_id == retry_of.id))
+        if previous:
+            await db.commit()
+            return previous
+
+    active = await db.scalar(select(DBGenerationTask).where(
+        DBGenerationTask.session_id == session.id, DBGenerationTask.status.in_(ACTIVE_STATUSES),
+    ))
+    if active:
+        await db.commit()
+        return active
+
+    courseware = await db.scalar(
+        select(DBCoursewareResult).where(DBCoursewareResult.session_id == session.id)
+        .order_by(DBCoursewareResult.created_at.desc()).limit(1)
+    )
+    if courseware is None:
+        courseware = DBCoursewareResult(session_id=session.id)
+        db.add(courseware)
+        await db.flush()
+    courseware.status = "pending"
+    courseware.error_message = None
+    payload["intent_snapshot"] = retry_of.request_json["intent_snapshot"] if retry_of else session.teaching_intent
+    payload["blueprint_snapshot"] = retry_of.request_json.get("blueprint_snapshot") if retry_of else session.blueprint
+    steps = {"context": {"label": "资料整理", "status": "pending"}}
+    for kind, label in OUTPUT_LABELS.items():
+        if getattr(request, f"generate_{kind}"):
+            steps[kind] = {"label": label, "status": "pending"}
+    task = DBGenerationTask(
+        id=task_id or uuid.uuid4(), user_id=user_id, session_id=session.id,
+        courseware_id=courseware.id, request_json=payload, steps=steps,
+        retry_of_id=retry_of.id if retry_of else None,
+    )
+    db.add(task)
+    await db.commit()
+    return task
+
+
+async def get_owned_task(db, task_id, user_id):
+    task = await db.scalar(select(DBGenerationTask).where(
+        DBGenerationTask.id == task_id, DBGenerationTask.user_id == user_id,
+    ))
+    if task is None:
+        raise HTTPException(status_code=404, detail="生成任务不存在")
+    return task
+
+
+async def retry_task(db, task_id, user_id):
+    original = await get_owned_task(db, task_id, user_id)
+    if original.status in ACTIVE_STATUSES:
+        await db.commit()
+        return original
+    failed = serialize_task(original)["failed"]
+    if not failed:
+        raise HTTPException(status_code=409, detail="该任务没有需要重试的产物")
+    payload = GenerateRequest(**original.request_json).model_dump()
+    for kind in OUTPUT_LABELS:
+        payload[f"generate_{kind}"] = kind in failed
+    return await submit_task(db, GenerateRequest(**payload), user_id, retry_of=original)
+
+
+async def claim_task(worker_id):
+    async with AsyncSessionLocal() as db:
+        task = await db.scalar(
+            select(DBGenerationTask).where(DBGenerationTask.status == "queued")
+            .order_by(DBGenerationTask.created_at).limit(1).with_for_update(skip_locked=True)
+        )
+        if task is None:
+            return None
+        task.status = "running"
+        task.stage = "正在整理参考资料"
+        task.worker_id = worker_id
+        task.heartbeat_at = utcnow()
+        task.updated_at = utcnow()
+        await db.execute(update(DBCoursewareResult).where(
+            DBCoursewareResult.id == task.courseware_id,
+        ).values(status="generating"))
+        await db.commit()
+        return task
+
+
+async def _locked_task(db, task_id, worker_id):
+    task = await db.scalar(select(DBGenerationTask).where(
+        DBGenerationTask.id == task_id, DBGenerationTask.worker_id == worker_id,
+        DBGenerationTask.status == "running",
+    ).with_for_update())
+    if task is None:
+        raise TaskOwnershipLost("生成任务已被回收或删除")
+    return task
+
+
+async def save_progress(task_id, worker_id, steps, stage, status="running", error=None):
+    async with AsyncSessionLocal() as db:
+        task = await _locked_task(db, task_id, worker_id)
+        task.steps = {kind: dict(step) for kind, step in steps.items()}
+        task.stage = stage
+        task.status = status
+        task.error_message = error
+        task.updated_at = utcnow()
+        if status != "running":
+            task.finished_at = utcnow()
+            await db.execute(update(DBCoursewareResult).where(
+                DBCoursewareResult.id == task.courseware_id,
+            ).values(status=status, error_message=error))
+        await db.commit()
+
+
+async def fail_task(task_id, worker_id, message):
+    async with AsyncSessionLocal() as db:
+        task = await _locked_task(db, task_id, worker_id)
+        steps = {kind: dict(step) for kind, step in task.steps.items()}
+    for step in steps.values():
+        if step["status"] in ("pending", "running"):
+            step.update(status="failed", error=message)
+            step.pop("detail", None)
+    status = _result_status(steps)
+    await save_progress(task_id, worker_id, steps, "生成中断，可重试失败项", status, message)
+
+
+async def recover_tasks(worker_id=None):
+    """回收已退出 Worker 的任务，从未完成产物继续执行，最多自动恢复三次。"""
+    async with AsyncSessionLocal() as db:
+        query = select(DBGenerationTask).where(DBGenerationTask.status == "running")
+        if worker_id:
+            query = query.where(DBGenerationTask.worker_id == worker_id)
+        else:
+            query = query.where(DBGenerationTask.heartbeat_at < utcnow() - timedelta(seconds=LEASE_SECONDS))
+        tasks = list((await db.scalars(query.with_for_update(skip_locked=True))).all())
+        for task in tasks:
+            steps = {kind: dict(step) for kind, step in task.steps.items()}
+            interrupted = task.recovery_count >= 3
+            message = "生成进程多次中断，请检查服务后重试失败项"
+            for step in steps.values():
+                if step["status"] in ("pending", "running"):
+                    step["status"] = "failed" if interrupted else "pending"
+                    step.pop("detail", None)
+                    if interrupted:
+                        step["error"] = message
+            task.steps = steps
+            task.status = _result_status(steps) if interrupted else "queued"
+            task.stage = "自动恢复次数已用完" if interrupted else "执行进程已中断，等待继续生成"
+            task.error_message = message if interrupted else None
+            task.recovery_count += 1
+            task.worker_id = None
+            task.heartbeat_at = None
+            task.updated_at = utcnow()
+            task.finished_at = utcnow() if interrupted else None
+            await db.execute(update(DBCoursewareResult).where(
+                DBCoursewareResult.id == task.courseware_id,
+            ).values(status=task.status if interrupted else "pending", error_message=task.error_message))
+        await db.commit()
+
+
+def _result_status(steps):
+    outputs = [step for kind, step in steps.items() if kind in OUTPUT_LABELS]
+    successes = sum(step["status"] == "completed" for step in outputs)
+    if successes == len(outputs):
+        return "completed"
+    return "partial_success" if successes else "failed"
+
+
+async def _heartbeat(task_id, worker_id, execution):
+    try:
+        while True:
+            await asyncio.sleep(HEARTBEAT_SECONDS)
+            async with AsyncSessionLocal() as db:
+                result = await db.execute(update(DBGenerationTask).where(
+                    DBGenerationTask.id == task_id, DBGenerationTask.worker_id == worker_id,
+                    DBGenerationTask.status == "running",
+                ).values(heartbeat_at=utcnow()))
+                await db.commit()
+                if result.rowcount == 0:
+                    execution.cancel()
+                    return
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("生成任务心跳失败")
+        execution.cancel()
+
+
+async def _generate_output(kind, request, intent, context):
+    from app.agents.services.ppt_engines import generate_ppt
+    from app.agents.services.word_generator import word_generator_service
+    from app.agents.services.game_generator import game_generator_service
+
+    if kind == "ppt":
+        return await generate_ppt(
+            context["engine"], intent=intent, session_id=str(request.session_id),
+            reference_summary=context["reference_summary"], rag_context=context["rag_context"],
+            blueprint=context["blueprint"], llm_configs=context["llm_configs"],
+            enable_web_search=request.enable_web_search, enable_ai_image=request.enable_ai_image,
+            progress_callback=context.get("progress_callback"),
+        )
+    if kind == "word":
+        return await word_generator_service.generate(
+            intent=intent, session_id=str(request.session_id),
+            reference_summary=context["reference_summary"], rag_context=context["rag_context"],
+            llm_configs=context["llm_configs"],
+        )
+    return await game_generator_service.generate(
+        intent, str(request.session_id), request.game_type, llm_configs=context["llm_configs"],
+    )
+
+
+async def _prepare_context(task, intent):
+    from app.agents.services.llm_service import get_active_llm_configs_for_user
+    from app.agents.services.ppt_engines import get_user_ppt_engine, resolve_engine
+
+    async with AsyncSessionLocal() as db:
+        session = await db.get(DBChatSession, task.session_id)
+        if session is None:
+            raise TaskOwnershipLost("会话已删除")
+        reference_summary, rag_context = await _collect_context(db, session, intent)
+        llm_configs = await get_active_llm_configs_for_user(task.user_id, db)
+        engine = resolve_engine(await get_user_ppt_engine(db, task.user_id))
+    return {
+        "reference_summary": reference_summary, "rag_context": rag_context,
+        "llm_configs": llm_configs, "engine": engine,
+        "blueprint": task.request_json.get("blueprint_snapshot"),
+    }
+
+
+async def _execute_task(task):
+    request = GenerateRequest(**task.request_json)
+    intent = TeachingIntent(**task.request_json["intent_snapshot"])
+    steps = {kind: dict(step) for kind, step in task.steps.items()}
+    context = {}
+    if any(step["status"] == "pending" for kind, step in steps.items() if kind in OUTPUT_LABELS):
+        steps["context"]["status"] = "running"
+        await save_progress(task.id, task.worker_id, steps, "正在整理参考资料")
+        context = await _prepare_context(task, intent)
+        steps["context"]["status"] = "completed"
+
+    async def ppt_progress(message):
+        steps["ppt"]["detail"] = message
+        try:
+            await save_progress(task.id, task.worker_id, steps, message)
+        except Exception as exc:
+            # 进度失去持久化能力时停止生成，避免引擎回退后继续消费模型请求。
+            raise asyncio.CancelledError("无法保存任务进度") from exc
+
+    context["progress_callback"] = ppt_progress
+    for kind in OUTPUT_LABELS:
+        if kind not in steps or steps[kind]["status"] in ("completed", "failed"):
+            continue
+        label = OUTPUT_LABELS[kind]
+        steps[kind]["status"] = "running"
+        await save_progress(task.id, task.worker_id, steps, f"正在生成{label}")
+        try:
+            manifest = await _generate_output(kind, request, intent, context)
+            async with AsyncSessionLocal() as db:
+                current = await _locked_task(db, task.id, task.worker_id)
+                records = await _register_generation_outputs(
+                    db, manifest, user_id=task.user_id, session_id=task.session_id,
+                    courseware_id=task.courseware_id, user_prompt="失败项重试" if task.retry_of_id else "原始生成",
+                )
+                steps[kind].update(status="completed", file_ids=[str(f.id) for f in records.values()])
+                steps[kind].pop("detail", None)
+                current.steps = {key: dict(step) for key, step in steps.items()}
+                current.stage = f"{label}已保存"
+                current.updated_at = utcnow()
+                await db.commit()
+        except TaskOwnershipLost:
+            raise
+        except Exception as exc:
+            logger.exception("生成任务 %s 的 %s 失败", task.id, kind)
+            steps[kind].update(status="failed", error=str(exc)[:500] or f"{label}生成失败")
+            steps[kind].pop("detail", None)
+            await save_progress(task.id, task.worker_id, steps, f"{label}生成失败")
+    status = _result_status(steps)
+    stages = {"completed": "课件生成完成", "partial_success": "部分产物失败，可单独重试", "failed": "课件生成失败"}
+    errors = "；".join(step["error"] for step in steps.values() if step.get("error")) or None
+    await save_progress(task.id, task.worker_id, steps, stages[status], status, errors)
+
+
+async def run_task(task):
+    execution = asyncio.create_task(_execute_task(task))
+    heartbeat = asyncio.create_task(_heartbeat(task.id, task.worker_id, execution))
+    try:
+        await asyncio.wait_for(execution, timeout=settings.GENERATION_TASK_TIMEOUT)
+    except TaskOwnershipLost:
+        logger.info("生成任务 %s 已回收，停止执行", task.id)
+    except (Exception, asyncio.CancelledError) as exc:
+        logger.exception("生成任务 %s 执行中断", task.id)
+        message = "生成超时，请重试失败项" if isinstance(exc, asyncio.TimeoutError) else str(exc)[:500]
+        try:
+            await fail_task(task.id, task.worker_id, message or "生成执行被中断，请重试失败项")
+        except TaskOwnershipLost:
+            pass
+        if isinstance(exc, asyncio.CancelledError):
+            raise
+    finally:
+        heartbeat.cancel()
+        await asyncio.gather(heartbeat, return_exceptions=True)
+
+
+async def wait_for_result(task_id, user_id):
+    """保留原 /generate 的同步响应格式，执行过程同样进入持久化队列。"""
+    while True:
+        async with AsyncSessionLocal() as db:
+            task = await get_owned_task(db, task_id, user_id)
+            if task.status not in ACTIVE_STATUSES:
+                if task.status == "failed":
+                    raise HTTPException(status_code=500, detail=task.error_message or "课件生成失败")
+                file_ids = [
+                    uuid.UUID(fid) for kind in OUTPUT_LABELS
+                    for fid in task.steps.get(kind, {}).get("file_ids", [])
+                ]
+                files = list((await db.scalars(select(DBOutputedFile).where(DBOutputedFile.id.in_(file_ids)))).all())
+                files_by_id = {file.id: file for file in files}
+                return {
+                    "id": str(task.courseware_id), "status": "completed",
+                    "files": [_serialize_output_file(files_by_id[fid]) for fid in file_ids if fid in files_by_id],
+                    "failed": serialize_task(task)["failed"], "message": task.stage,
+                }
+        await asyncio.sleep(2)

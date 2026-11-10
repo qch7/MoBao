@@ -135,6 +135,7 @@ async def generate_ppt(
     enable_web_search: bool = False,
     enable_ai_image: bool = False,
     llm_configs: Optional[dict] = None,
+    progress_callback=None,
 ) -> GenerationManifest:
     """用指定引擎生成 PPT；失败时回退到 python-pptx。产物元数据里记录实际使用的引擎。"""
     from app.agents.services.ppt_generator import ppt_generator_service
@@ -154,6 +155,7 @@ async def generate_ppt(
                 enable_web_search=enable_web_search,
                 enable_ai_image=enable_ai_image,
                 llm_configs=llm_configs,
+                progress_callback=progress_callback,
             )
         elif engine == ENGINE_CODEX:
             from app.agents.services.codex_ppt_generator import codex_ppt_generator_service
@@ -166,14 +168,19 @@ async def generate_ppt(
                 blueprint=blueprint,
                 enable_web_search=enable_web_search,
                 enable_ai_image=enable_ai_image,
+                progress_callback=progress_callback,
+                llm_configs=llm_configs,
             )
     except Exception as exc:
         logger.warning("%s PPT 生成失败，回退到 python-pptx: %s", ENGINES[engine]["name"], exc)
 
     if manifest is None:
         used = ENGINE_PYTHON_PPTX
+        if progress_callback:
+            await progress_callback("正在使用模板引擎生成 PPT")
         manifest = await ppt_generator_service.generate(
-            intent, session_id, reference_summary=reference_summary, rag_context=rag_context
+            intent, session_id, reference_summary=reference_summary, rag_context=rag_context,
+            llm_configs=llm_configs,
         )
 
     metadata = dict(manifest.metadata or {})

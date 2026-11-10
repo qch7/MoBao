@@ -70,6 +70,8 @@ class CodexPptGeneratorService:
         blueprint: Optional[dict] = None,
         enable_web_search: bool = False,
         enable_ai_image: bool = False,
+        progress_callback=None,
+        llm_configs: Optional[dict] = None,
     ) -> GenerationManifest:
         """Run the full Codex -> review -> Node.js -> move-artifacts flow."""
         if not settings.CODEX_ENABLED:
@@ -98,6 +100,8 @@ class CodexPptGeneratorService:
         )
 
         logger.info("Calling Codex CLI to generate PPT script: %s", js_filename)
+        if progress_callback:
+            await progress_callback("Codex 正在生成 PPT 脚本")
         codex_timed_out = False
         try:
             await self._run_codex(prompt, session_workspace)
@@ -114,6 +118,8 @@ class CodexPptGeneratorService:
 
         review_rounds = 0 if codex_timed_out else MAX_REVIEW_ROUNDS
         for review_round in range(review_rounds):
+            if progress_callback:
+                await progress_callback(f"正在审查 PPT 脚本 · 第 {review_round + 1} 轮")
             js_code = js_path.read_text(encoding="utf-8")
             logger.info(
                 "[Review round %d/%d] Reviewing generated JS...",
@@ -126,6 +132,7 @@ class CodexPptGeneratorService:
                 intent_dict=intent.model_dump(),
                 blueprint=blueprint or {},
                 js_filename=js_filename,
+                llm_configs=llm_configs,
             )
 
             if review.passed:
@@ -163,6 +170,8 @@ class CodexPptGeneratorService:
                 )
 
         logger.info("Running Node.js to build PPTX: %s", js_path.name)
+        if progress_callback:
+            await progress_callback("正在构建 PPT 文件")
         await self._run_node(js_path, session_workspace)
 
         pptx_path = session_workspace / pptx_filename

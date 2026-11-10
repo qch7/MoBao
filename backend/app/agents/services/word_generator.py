@@ -8,7 +8,7 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.table import WD_TABLE_ALIGNMENT
 from docx.oxml.ns import qn
 from app.entity import TeachingIntent, LessonPlan, GenerationManifest
-from app.agents.services.llm_service import llm_service
+from app.agents.services.llm_service import use_llm_service
 from app.config import settings
 from app.agents.services.filename_utils import sanitize_filename
 from app.agents.core.prompt_loader import load_prompt_section
@@ -26,6 +26,7 @@ class WordGeneratorService:
         intent: TeachingIntent,
         reference_summary: str = "",
         rag_context: str = "",
+        llm_configs: dict | None = None,
     ) -> LessonPlan:
         """使用大模型生成教案内容"""
         prompt = load_prompt_section("generators.word_lesson").format(
@@ -38,7 +39,8 @@ class WordGeneratorService:
             {"role": "system", "content": "你是专业的教案设计专家，只返回JSON格式数据。"},
             {"role": "user", "content": prompt},
         ]
-        result = await llm_service.extract_json(messages, temperature=0.5)
+        async with use_llm_service(llm_configs) as llm:
+            result = await llm.extract_json(messages, temperature=0.5)
         return LessonPlan(**result)
 
     async def generate_edit(
@@ -46,6 +48,7 @@ class WordGeneratorService:
         session_id: str,
         original_metadata_json: dict,
         user_prompt: str,
+        llm_configs: dict | None = None,
     ) -> GenerationManifest:
         """对已有的教案结构进行局部修改"""
         prompt = (
@@ -61,7 +64,8 @@ class WordGeneratorService:
             {"role": "system", "content": "你是专业的教案编辑引擎，严格且仅输出符合 LessonPlan schema 的 JSON。"},
             {"role": "user", "content": prompt},
         ]
-        result = await llm_service.extract_json(messages, temperature=0.5)
+        async with use_llm_service(llm_configs) as llm:
+            result = await llm.extract_json(messages, temperature=0.5)
         new_plan = LessonPlan(**result)
 
         import uuid
@@ -235,13 +239,14 @@ class WordGeneratorService:
         session_id: str,
         reference_summary: str = "",
         rag_context: str = "",
+        llm_configs: dict | None = None,
     ) -> GenerationManifest:
         """完整生成流程
 
         Returns:
             GenerationManifest with the DOCX as primary and lesson plan as metadata.
         """
-        plan = await self.generate_lesson_plan(intent, reference_summary, rag_context)
+        plan = await self.generate_lesson_plan(intent, reference_summary, rag_context, llm_configs)
 
         output_dir = os.path.join(settings.OUTPUT_DIR, session_id)
         os.makedirs(output_dir, exist_ok=True)

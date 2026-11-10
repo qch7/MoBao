@@ -146,7 +146,7 @@ echo    Backend API : http://localhost:8000
 echo    Swagger UI  : http://localhost:8000/docs
 echo    Frontend    : http://localhost:5173
 echo.
-echo    Default admin: admin / toor
+echo    Admin password: configure ADMIN_PASSWORD in backend\.env
 echo.
 echo    Close the spawned windows to stop services
 echo  =============================================

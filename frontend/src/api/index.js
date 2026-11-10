@@ -48,6 +48,10 @@ api.interceptors.response.use(
 )
 
 // 认证 API
+export const systemApi = {
+    status: () => api.get('/health'),
+}
+
 export const authApi = {
     register: (data) => api.post('/auth/register', data),
     login: (data) => api.post('/auth/login', data),
@@ -96,6 +100,14 @@ const GENERATION_TIMEOUT_MS = 45 * 60 * 1000
 
 // 课件相关API
 export const coursewareApi = {
+    createTask: (data, requestId) => api.post('/courseware/tasks', data, {
+        headers: { 'Idempotency-Key': requestId },
+    }),
+    getTask: (id, signal) => api.get(`/courseware/tasks/${id}`, { signal }),
+    latestTask: (sessionId, signal) => api.get('/courseware/tasks/latest', {
+        params: { session_id: sessionId }, signal,
+    }),
+    retryTask: (id) => api.post(`/courseware/tasks/${id}/retry`),
     generate: (data) => api.post('/courseware/generate', data, { timeout: GENERATION_TIMEOUT_MS }),
     get: (id) => api.get(`/courseware/${id}`),
     getBySessionId: (sessionId) => api.get(`/courseware/session/${sessionId}`),

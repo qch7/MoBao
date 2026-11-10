@@ -29,6 +29,7 @@ class CoursewareStatus(str, Enum):
     PENDING = "pending"
     GENERATING = "generating"
     COMPLETED = "completed"
+    PARTIAL_SUCCESS = "partial_success"
     FAILED = "failed"
 
 
@@ -197,7 +198,7 @@ class ChatResponse(BaseModel):
 
 class GenerateRequest(BaseModel):
     """课件生成请求"""
-    session_id: str
+    session_id: uuid.UUID
     generate_ppt: bool = True
     generate_word: bool = True
     generate_game: bool = False

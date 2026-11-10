@@ -1,6 +1,7 @@
 """大语言模型服务 - 封装 OpenAI 兼容接口调用"""
 import json
 import logging
+from contextlib import asynccontextmanager
 from typing import List, Dict, Optional, AsyncGenerator, Tuple
 from openai import AsyncOpenAI, NotFoundError
 from app.agents.core.json_utils import LLMJSONError, parse_llm_json
@@ -48,7 +49,7 @@ class LLMService:
         self._embedding_unavailable: Optional[str] = None
         logger.info(
             f"LLM服务初始化完成 | 供应商: {self.provider} | 模型: {self.model} | "
-            f"Base URL: {actual_url} | API Key: {actual_key[:8]}***"
+            f"Base URL: {actual_url}"
         )
 
     def _supports_json_mode(self) -> bool:
@@ -98,7 +99,7 @@ class LLMService:
             kwargs = {
                 "model": self.model,
                 "messages": messages,
-                "temperature": temperature or settings.LLM_TEMPERATURE,
+                "temperature": settings.LLM_TEMPERATURE if temperature is None else temperature,
                 "max_tokens": max_tokens or settings.LLM_MAX_TOKENS,
             }
             if response_format and self._supports_json_mode():
@@ -130,7 +131,7 @@ class LLMService:
             response = await self.client.chat.completions.create(
                 model=self.model,
                 messages=messages,
-                temperature=temperature or settings.LLM_TEMPERATURE,
+                temperature=settings.LLM_TEMPERATURE if temperature is None else temperature,
                 max_tokens=settings.LLM_MAX_TOKENS,
                 stream=True,
             )
@@ -229,6 +230,24 @@ class LLMService:
 
 # 全局实例（使用 .env 默认配置，作为回退）
 llm_service = LLMService()
+
+
+@asynccontextmanager
+async def use_llm_service(llm_configs=None, role="default"):
+    """按用户配置创建本次调用的客户端，调用结束后释放连接。"""
+    configs = llm_configs or {}
+    config = configs.get(role) or configs.get("default")
+    if not config:
+        yield llm_service
+        return
+    service = LLMService(
+        api_key=config.get("api_key"), base_url=config.get("base_url"),
+        model=config.get("model"), provider=config.get("provider"),
+    )
+    try:
+        yield service
+    finally:
+        await service.client.close()
 
 
 async def get_active_llm_configs_for_user(user_id, db) -> Dict[str, Dict[str, str]]:

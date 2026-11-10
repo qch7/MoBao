@@ -1,5 +1,6 @@
 <template>
   <div class="generate-page">
+    <RuntimeStatus />
     <section class="layout" :class="{ expanded: previewExpanded }">
       <GenerateControlPanel
         ref="controlPanelRef"
@@ -7,6 +8,8 @@
         :courseware-id="courseware.id || ''"
         :active-tab="activeTab"
         :generating="generating"
+        :generation-task="generationTask"
+        :task-connection-error="taskConnectionError"
         :editing="editing"
         :can-generate="canGenerate"
         :current-session-id="currentSessionId"
@@ -14,6 +17,7 @@
         :preview-expanded="previewExpanded"
         @go-back="goBack"
         @generate="startGenerate"
+        @retry="retryGeneration"
         @submit-edit="submitEdit"
         @download="downloadByFileId"
       />
@@ -37,6 +41,7 @@
         :preview-loading="previewLoading"
         :preview-error="previewError"
         :ppt-outline-slides="pptOutlineSlides"
+        :ppt-quality-warnings="pptQualityWarnings"
         :lesson-plan-fallback-text="lessonPlanFallbackText"
         @toggle-expand="togglePreviewExpanded"
         @file-select="onFileSelect"
@@ -58,12 +63,22 @@ import { ElMessage } from 'element-plus'
 import { chatApi, coursewareApi } from '../api'
 import GenerateControlPanel from '../components/generate/GenerateControlPanel.vue'
 import GeneratePreview from '../components/generate/GeneratePreview.vue'
+import RuntimeStatus from '../components/generate/RuntimeStatus.vue'
+import { useGenerationTask } from '../composables/useGenerationTask'
 
 const route = useRoute()
 const router = useRouter()
 
 const controlPanelRef = ref(null)
-const generating = ref(false)
+const {
+  task: generationTask, busy: generating, connectionError: taskConnectionError,
+  restore: restoreGenerationTask, submit: submitGenerationTask, retry: retryGenerationTask,
+  stop: stopGenerationPolling,
+} = useGenerationTask((task) => {
+  if (task.session_id === currentSessionId.value) {
+    return loadCourseware(task.courseware_id, { silent: true })
+  }
+})
 const hydratingCourseware = ref(false)
 const previewExpanded = ref(false)
 const editing = ref(false)
@@ -76,6 +91,7 @@ const currentFileId = ref('')
 const currentAssets = ref([])
 const activeTab = ref('ppt')
 const resolvedSessionId = ref('')
+let pageRevision = 0
 
 const pptPdfUrl = ref('')
 const pptData = ref(null)
@@ -101,10 +117,11 @@ const currentSessionId = computed(() => {
 const canGenerate = computed(() => {
   const params = controlPanelRef.value?.getGenerateParams?.() || {}
   const hasContent = params.generate_ppt || params.generate_word || params.generate_game
-  return Boolean(currentSessionId.value) && !generating.value && hasContent
+  return Boolean(currentSessionId.value) && !generating.value && !editing.value && hasContent
 })
 
 const statusText = computed(() => {
+  if (generationTask.value) return generationTask.value.stage
   if (!courseware.value.id) return '等待生成'
   if (previewLoading.value.ppt || previewLoading.value.word || previewLoading.value.game) return '预览加载中'
   return '预览已就绪'
@@ -171,6 +188,15 @@ const previewableTabs = computed(() => {
   if (filesByKind.value.word) tabs.push({ name: 'word', label: 'Word 预览' })
   if (filesByKind.value.game) tabs.push({ name: 'game', label: '小游戏预览' })
   return tabs
+})
+
+const pptQualityWarnings = computed(() => {
+  const quality = activePptFile.value?.metadata?.quality
+  const warnings = []
+  if (quality?.review?.status === 'skipped') warnings.push('内容审查已跳过，请人工核对课件内容。')
+  if (quality?.layout_issue_count) warnings.push(`课件有 ${quality.layout_issue_count} 项布局检查提示，请核对预览。`)
+  if (quality?.dropped_pages?.length) warnings.push(`有 ${quality.dropped_pages.length} 页构建失败，请核对课件完整性。`)
+  return warnings
 })
 
 const pptOutlineSlides = computed(() => {
@@ -310,6 +336,7 @@ const fetchIntent = async (sessionId) => {
   }
   try {
     const response = await chatApi.getIntent(sessionId)
+    if (sessionId !== currentSessionId.value) return
     intentData.value = response.data || null
   } catch (error) {
     intentData.value = null
@@ -318,6 +345,7 @@ const fetchIntent = async (sessionId) => {
 
 const loadCourseware = async (coursewareId, options = {}) => {
   const { silent = false } = options
+  const expectedRevision = pageRevision
   if (!coursewareId) {
     clearGeneratedResult()
     return
@@ -326,6 +354,7 @@ const loadCourseware = async (coursewareId, options = {}) => {
   hydratingCourseware.value = true
   try {
     const detail = await coursewareApi.get(coursewareId)
+    if (expectedRevision !== pageRevision) return
     courseware.value = detail.data || {}
     coursewareFiles.value = courseware.value.files || []
     chooseFirstTab()
@@ -335,14 +364,18 @@ const loadCourseware = async (coursewareId, options = {}) => {
     }
     await loadPreviewAssets()
   } catch (error) {
+    if (expectedRevision !== pageRevision) return
     clearGeneratedResult()
     if (!silent) ElMessage.error('加载课件预览失败，请稍后重试。')
   } finally {
-    hydratingCourseware.value = false
+    if (expectedRevision === pageRevision) hydratingCourseware.value = false
   }
 }
 
 const initializePage = async () => {
+  const expectedRevision = ++pageRevision
+  stopGenerationPolling()
+  const sessionIdAtStart = route.params.sessionId
   const previewId = routeCoursewareId.value
   const routeSessionId = typeof route.params.sessionId === 'string' ? route.params.sessionId : ''
 
@@ -350,16 +383,20 @@ const initializePage = async () => {
 
   if (previewId) {
     await loadCourseware(previewId, { silent: true })
+    if (expectedRevision !== pageRevision) return
     await fetchIntent(currentSessionId.value)
+    if (route.params.sessionId === sessionIdAtStart) await restoreGenerationTask(currentSessionId.value)
     return
   }
 
   clearGeneratedResult()
   await fetchIntent(routeSessionId)
+  if (expectedRevision !== pageRevision) return
 
   if (routeSessionId) {
     try {
       const dbResp = await coursewareApi.getBySessionId(routeSessionId)
+      if (expectedRevision !== pageRevision) return
       if (dbResp.data && dbResp.data.id) {
         await loadCourseware(dbResp.data.id, { silent: true })
       }
@@ -369,50 +406,35 @@ const initializePage = async () => {
       }
     }
   }
+  if (route.params.sessionId === sessionIdAtStart) await restoreGenerationTask(currentSessionId.value)
 }
 
 // ── Actions ──
 
 const startGenerate = async () => {
   if (!canGenerate.value) return
-  generating.value = true
-  clearGeneratedResult()
 
   try {
     const params = controlPanelRef.value?.getGenerateParams?.() || {}
-    const response = await coursewareApi.generate({
+    await submitGenerationTask({
       session_id: currentSessionId.value,
       ...params,
     })
-
-    const generatedId = response.data?.id
-    if (!generatedId) {
-      ElMessage.warning('生成接口没有返回课件 ID。')
-      return
-    }
-
-    await loadCourseware(generatedId)
-    const failed = response.data?.failed || {}
-    if (Object.keys(failed).length) {
-      // 部分产物失败：已成功的产物照常展示，失败项提示可单独重试
-      ElMessage({
-        type: 'warning',
-        duration: 8000,
-        showClose: true,
-        message: `${response.data.message}。可只勾选失败的产物再生成一次。`,
-      })
-    } else {
-      ElMessage.success('课件生成完成，预览已更新。')
-    }
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || '课件生成失败，请检查后端服务后重试。')
-  } finally {
-    generating.value = false
+    ElMessage.error(error.response?.data?.detail || '提交结果暂时无法确认，正在恢复服务端任务状态。')
+  }
+}
+
+const retryGeneration = async () => {
+  try {
+    await retryGenerationTask()
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || '重试提交失败，请稍后再试。')
   }
 }
 
 const submitEdit = async (modification) => {
-  if (!modification || editing.value) return
+  if (!modification || editing.value || generating.value) return
   editing.value = true
 
   try {

@@ -130,6 +130,10 @@ class Settings(BaseSettings):
     PPT_RUNTIME_DIR: str = "./pptxgenjs"         # pptxgenjs 运行时（node_modules + pptxgenjs_helpers）
     PPT_SCRIPT_TIMEOUT: int = 120                # 单次构建 / 执行脚本的超时（秒）
 
+    # 默认随 API 启动独立生成 Worker，生产环境可关闭后单独运行 app.workers.courseware。
+    GENERATION_WORKER_ENABLED: bool = True
+    GENERATION_TASK_TIMEOUT: int = 2700
+
     # Agent 引擎
     PPT_AGENT_MODEL: Optional[str] = None        # 为空时使用用户的 ppt_agent / default 模型配置或 LLM_MODEL；模型需支持工具调用
     PPT_AGENT_MAX_STEPS: int = 60                # Agent 最多与模型交互的轮数

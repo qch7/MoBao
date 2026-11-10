@@ -8,7 +8,7 @@ from pptx.dml.color import RGBColor
 from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
 from pptx.enum.shapes import MSO_SHAPE
 from app.entity import TeachingIntent, PptOutline, SlideContent, GenerationManifest
-from app.agents.services.llm_service import llm_service
+from app.agents.services.llm_service import use_llm_service
 from app.config import settings
 from app.agents.services.filename_utils import sanitize_filename
 from app.agents.core.prompt_loader import load_prompt_section
@@ -38,6 +38,7 @@ class PptGeneratorService:
         intent: TeachingIntent,
         reference_summary: str = "",
         rag_context: str = "",
+        llm_configs: Optional[dict] = None,
     ) -> PptOutline:
         """使用大模型生成PPT大纲"""
         import json
@@ -51,7 +52,8 @@ class PptGeneratorService:
             {"role": "system", "content": "你是专业的教学课件设计师，只返回JSON格式数据。"},
             {"role": "user", "content": prompt},
         ]
-        result = await llm_service.extract_json(messages, temperature=0.5)
+        async with use_llm_service(llm_configs, "ppt_agent") as llm:
+            result = await llm.extract_json(messages, temperature=0.5)
         return PptOutline(**result)
 
     def create_pptx(self, outline: PptOutline, output_path: str) -> str:
@@ -344,6 +346,7 @@ class PptGeneratorService:
         session_id: str,
         reference_summary: str = "",
         rag_context: str = "",
+        llm_configs: Optional[dict] = None,
     ) -> GenerationManifest:
         """完整生成流程：生成大纲 → 创建PPTX
 
@@ -351,7 +354,7 @@ class PptGeneratorService:
             GenerationManifest with the PPTX as primary and outline as metadata.
         """
         # 1. 生成大纲
-        outline = await self.generate_outline(intent, reference_summary, rag_context)
+        outline = await self.generate_outline(intent, reference_summary, rag_context, llm_configs)
 
         # 2. 创建PPTX
         output_dir = os.path.join(settings.OUTPUT_DIR, session_id)

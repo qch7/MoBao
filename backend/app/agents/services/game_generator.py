@@ -4,7 +4,7 @@ import re
 import json
 import logging
 from app.entity import TeachingIntent, GenerationManifest
-from app.agents.services.llm_service import llm_service
+from app.agents.services.llm_service import use_llm_service
 from app.config import settings
 from app.agents.core.prompt_loader import load_prompt_section
 
@@ -21,6 +21,7 @@ class GameGeneratorService:
         intent: TeachingIntent,
         session_id: str,
         game_type: str = "quiz",
+        llm_configs: dict | None = None,
     ) -> GenerationManifest:
         """生成HTML5互动小游戏"""
         prompt = load_prompt_section("generators.game").format(
@@ -35,7 +36,8 @@ class GameGeneratorService:
             {"role": "user", "content": prompt},
         ]
 
-        html_content = await llm_service.chat(messages, max_tokens=16384, temperature=0.7)
+        async with use_llm_service(llm_configs) as llm:
+            html_content = await llm.chat(messages, max_tokens=16384, temperature=0.7)
 
         # 清理 markdown 代码块标记（兼容 ```html / ```HTML / ``` 等变体）
         html_content = html_content.strip()

@@ -1,7 +1,7 @@
 """SQLAlchemy ORM 模型 — 对应 PostgreSQL 数据表"""
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import String, Text, Integer, Boolean, DateTime, ForeignKey, Index
+from sqlalchemy import String, Text, Integer, Boolean, DateTime, ForeignKey, Index, text
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from pgvector.sqlalchemy import Vector
@@ -396,6 +396,46 @@ class DBCoursewareResult(Base):
         back_populates="courseware",
         cascade="all, delete-orphan",
         order_by="DBOutputedFile.created_at",
+    )
+
+
+class DBGenerationTask(Base):
+    """持久化生成队列。每个会话最多有一个排队或运行中的任务。"""
+
+    __tablename__ = "generation_tasks"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_new_uuid)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("chat_sessions.id", ondelete="CASCADE"), nullable=False
+    )
+    courseware_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("courseware_results.id", ondelete="CASCADE"), nullable=False
+    )
+    retry_of_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("generation_tasks.id", ondelete="SET NULL"), unique=True
+    )
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="queued")
+    stage: Mapped[str] = mapped_column(String(100), nullable=False, default="等待生成")
+    request_json: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    steps: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    error_message: Mapped[str | None] = mapped_column(Text)
+    worker_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    recovery_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    __table_args__ = (
+        Index("idx_generation_tasks_queue", "status", "created_at"),
+        Index("idx_generation_tasks_session", "session_id", "created_at"),
+        Index(
+            "uq_generation_tasks_active_session", "session_id", unique=True,
+            postgresql_where=text("status IN ('queued', 'running')"),
+        ),
     )
 
 

@@ -23,6 +23,7 @@ class ReviewResult(BaseModel):
     passed: bool = Field(description="是否通过审查")
     issues: List[str] = Field(default_factory=list, description="需要修改的问题清单")
     suggestions: str = Field(default="", description="修改建议摘要，供下一轮修改参考")
+    skipped: bool = Field(default=False, description="审查服务异常，本次审查未执行完成")
 
 
 def format_deck_outline(slides: list[dict]) -> str:
@@ -41,26 +42,29 @@ async def review_deck_content(
     blueprint: dict,
     llm_configs: dict | None = None,
 ) -> ReviewResult:
-    """审查课件内容。审查服务本身出错时视为通过（不让审查故障阻塞生成）。"""
+    """审查课件内容，服务异常时明确记录审查被跳过。"""
     from app.agents.services.llm_service import supports_json_mode
 
-    llm = create_agent_llm({"llm_configs": llm_configs or {}}, "reviewer")
-    if supports_json_mode(getattr(llm, "model_name", "")):
-        llm = llm.bind(response_format={"type": "json_object"})
-
-    prompt = load_prompt_section("reviewer.ppt_deck").format(
-        intent_json=json.dumps(intent_dict, ensure_ascii=False),
-        blueprint_json=json.dumps(blueprint or {}, ensure_ascii=False),
-        deck_outline=format_deck_outline(slides),
-    )
     try:
+        llm = create_agent_llm({"llm_configs": llm_configs or {}}, "reviewer")
+        if supports_json_mode(getattr(llm, "model_name", "")):
+            llm = llm.bind(response_format={"type": "json_object"})
+        prompt = load_prompt_section("reviewer.ppt_deck").format(
+            intent_json=json.dumps(intent_dict, ensure_ascii=False),
+            blueprint_json=json.dumps(blueprint or {}, ensure_ascii=False),
+            deck_outline=format_deck_outline(slides),
+        )
         response = await llm.ainvoke([("system", prompt), ("user", "请审查以上课件内容。")])
         result = ReviewResult.model_validate(parse_llm_json(response.content))
+        result.skipped = False
         logger.info("ReviewAgent result: passed=%s, issues=%d", result.passed, len(result.issues))
         return result
     except Exception as exc:
         logger.warning("ReviewAgent 调用失败，跳过内容审查: %s", exc)
-        return ReviewResult(passed=True, issues=[])
+        return ReviewResult(
+            passed=False, skipped=True,
+            issues=["内容审查服务暂不可用，请人工核对课件内容"],
+        )
 
 
 async def review_js_code(
