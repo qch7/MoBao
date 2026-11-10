@@ -263,6 +263,10 @@ class DBChatMessage(Base):
     )
     role: Mapped[str] = mapped_column(String(20), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False, default="completed")
+    reply_to_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("chat_messages.id", ondelete="SET NULL"), nullable=True,
+    )
     reasoning: Mapped[str | None] = mapped_column(Text, nullable=True)
     attachments: Mapped[list] = mapped_column(JSONB, default=list)
     created_at: Mapped[datetime] = mapped_column(
@@ -271,6 +275,7 @@ class DBChatMessage(Base):
 
     # 关系
     session: Mapped["DBChatSession"] = relationship(back_populates="messages")
+    __table_args__ = (Index("uq_chat_messages_reply", "reply_to_id", unique=True),)
 
 
 # ─── 3. 上传文件 ───────────────────────────────────────────

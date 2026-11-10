@@ -4,8 +4,10 @@ import logging
 from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+import uuid
 from app.entity import ChatRequest, ChatResponse, ChatSessionUpdateRequest
-from app.entity.db import DBUser
+from app.entity.db import DBUser, DBChatSession
 from app.agents.services import graph_dialog_service, dialog_service
 from app.services.auth_service import get_current_user
 from app.database import get_db
@@ -27,13 +29,25 @@ async def send_graph_message(
     """
     try:
         if getattr(settings, "ENABLE_STREAMING", False):
+            if request.session_id:
+                try:
+                    session_id = uuid.UUID(request.session_id)
+                except ValueError:
+                    raise HTTPException(status_code=400, detail="无效的会话 ID")
+                owned = await db.scalar(select(DBChatSession.id).where(
+                    DBChatSession.id == session_id, DBChatSession.user_id == user.id,
+                ))
+                if owned is None:
+                    raise HTTPException(status_code=404, detail="会话不存在")
             return StreamingResponse(
-                graph_dialog_service.process_graph_chat_stream(db, request, user_id=user.id),
+                graph_dialog_service.stream_graph_chat(request, user_id=user.id),
                 media_type="text/event-stream",
             )
         else:
             response = await graph_dialog_service.process_graph_chat(db, request, user_id=user.id)
             return response
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("多智能体系统处理失败", exc_info=True)
         raise HTTPException(status_code=500, detail=f"多智能体系统处理失败: {str(e)}")

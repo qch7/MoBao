@@ -98,6 +98,18 @@ const router = useRouter()
 const sessions = ref([])
 const messages = ref([])
 const currentSessionId = ref(null)
+let streamController = null
+let streamRevision = 0
+let activeStreamSessionId = null
+
+const stopStream = () => {
+  streamRevision += 1
+  streamController?.abort()
+  streamController = null
+  activeStreamSessionId = null
+  loading.value.send = false
+  loading.value.reply = false
+}
 const intentSummary = ref('')
 const agentStage = ref('')
 const nextBestAction = ref('')
@@ -236,6 +248,7 @@ const fetchSessionDetail = async (id) => {
       id: m.id,
       role: m.role,
       content: m.content,
+      status: m.status,
       reasoning: m.reasoning || '',
       reasoningExpanded: false,
       time: m.time || formatMessageTime(m.timestamp),
@@ -274,6 +287,7 @@ const fetchSessionDetail = async (id) => {
       })
     }
 
+    if (currentSessionId.value !== id) return
     messages.value = normalizedMessages
 
     if (intentRes?.data) {
@@ -301,12 +315,11 @@ const fetchSessionDetail = async (id) => {
 
 const openSession = (id) => {
   if (!id) return
-  currentSessionId.value = id
   router.push({ name: 'ChatSession', params: { sessionId: id } })
-  fetchSessionDetail(id)
 }
 
 const createNewSession = () => {
+  stopStream()
   currentSessionId.value = null
   messages.value = []
   intentSummary.value = ''
@@ -376,6 +389,10 @@ const handleUploadSessionCreated = (sessionId) => {
 // ── Send Message ──
 
 const handleSend = async ({ content, files, fileIds, knowledgeSource: ks, libraryId: lid, skillMode: sm }) => {
+  stopStream()
+  const revision = streamRevision
+  streamController = new AbortController()
+  activeStreamSessionId = currentSessionId.value
   const userMsg = {
     role: 'user',
     content,
@@ -405,6 +422,7 @@ const handleSend = async ({ content, files, fileIds, knowledgeSource: ks, librar
     const response = await fetch('/api/agent/chat/send', {
       method: 'POST',
       headers,
+      signal: streamController.signal,
       body: JSON.stringify(payload)
     })
 
@@ -414,19 +432,24 @@ const handleSend = async ({ content, files, fileIds, knowledgeSource: ks, librar
 
     const contentType = response.headers.get('content-type') || ''
     if (contentType.includes('text/event-stream')) {
-      await handleSSEResponse(response)
+      await handleSSEResponse(response, revision)
     } else {
-      await handleJSONResponse(response)
+      await handleJSONResponse(response, revision)
     }
   } catch (e) {
-    ElMessage.error('发送消息失败，请稍后重试')
+    if (e.name !== 'AbortError' && revision === streamRevision) ElMessage.error('发送消息失败，请稍后重试')
   } finally {
-    loading.value.send = false
-    loading.value.reply = false
+    if (revision === streamRevision) {
+      loading.value.send = false
+      loading.value.reply = false
+      streamController = null
+      activeStreamSessionId = null
+    }
   }
 }
 
-const handleSSEResponse = async (response) => {
+const handleSSEResponse = async (response, revision) => {
+  if (revision !== streamRevision) return
   messages.value.push({
     role: 'assistant',
     content: '',
@@ -446,6 +469,7 @@ const handleSSEResponse = async (response) => {
 
   while (!done) {
     const { value, done: readerDone } = await reader.read()
+    if (revision !== streamRevision) return
     done = readerDone
     if (value) {
       buffer += decoder.decode(value, { stream: true })
@@ -459,7 +483,12 @@ const handleSSEResponse = async (response) => {
           if (!dataStr) continue
           try {
             const edata = JSON.parse(dataStr)
-            if (edata.type === 'chunk') {
+            if (edata.type === 'session') {
+              activeStreamSessionId = edata.session_id
+              currentSessionId.value = edata.session_id
+              await router.replace({ name: 'ChatSession', params: { sessionId: edata.session_id } })
+              fetchSessions()
+            } else if (edata.type === 'chunk') {
               proxyMsg.content += edata.content
               scrollToBottom()
             } else if (edata.type === 'reasoning') {
@@ -470,6 +499,7 @@ const handleSSEResponse = async (response) => {
             } else if (edata.type === 'final') {
               handleFinalEvent(edata.data, proxyMsg)
             } else if (edata.type === 'error') {
+              proxyMsg.status = 'failed'
               ElMessage.error(edata.content || '流式输出发生错误')
             }
           } catch (e) {
@@ -481,10 +511,12 @@ const handleSSEResponse = async (response) => {
   }
 }
 
-const handleJSONResponse = async (response) => {
+const handleJSONResponse = async (response, revision) => {
   const data = await response.json()
+  if (revision !== streamRevision) return
 
   if (data.session_id) {
+    activeStreamSessionId = data.session_id
     currentSessionId.value = data.session_id
     if (route.params.sessionId !== data.session_id) {
       router.push({ name: 'ChatSession', params: { sessionId: data.session_id } })
@@ -511,6 +543,7 @@ const handleJSONResponse = async (response) => {
 
 const handleFinalEvent = (data, proxyMsg) => {
   if (data.session_id) {
+    activeStreamSessionId = data.session_id
     currentSessionId.value = data.session_id
     if (route.params.sessionId !== data.session_id) {
       router.push({ name: 'ChatSession', params: { sessionId: data.session_id } })
@@ -521,6 +554,7 @@ const handleFinalEvent = (data, proxyMsg) => {
     proxyMsg.content = data.message || '课件智能体已收到你的需求...'
   }
   proxyMsg.reasoningExpanded = false
+  proxyMsg.status = 'completed'
   proxyMsg.toolSources = Array.isArray(data.tool_sources) ? data.tool_sources : []
   proxyMsg.toolSummary = data.tool_summary || ''
 
@@ -619,6 +653,8 @@ const narrateLatestAssistantReply = async (msg) => {
 
 // ── Lifecycle ──
 
+onUnmounted(stopStream)
+
 onMounted(() => {
   fetchSessions()
   const sessionId = route.params.sessionId
@@ -631,6 +667,8 @@ onMounted(() => {
 watch(
   () => route.params.sessionId,
   (val) => {
+    if (val && val === activeStreamSessionId && streamController) return
+    stopStream()
     if (val) {
       currentSessionId.value = val
       fetchSessionDetail(val)

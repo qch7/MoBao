@@ -27,6 +27,9 @@
             {{ msg.role === 'user' ? '教师' : '教学智能体' }}
           </span>
           <span class="time">{{ msg.time }}</span>
+          <span v-if="msg.status === 'interrupted' || msg.status === 'failed'" class="time">
+            {{ msg.status === 'interrupted' ? '回复已中断，内容已保存' : '回复生成失败' }}
+          </span>
         </div>
         <details
           v-if="msg.role === 'assistant' && msg.reasoning"

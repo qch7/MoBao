@@ -1,3 +1,5 @@
+import asyncio
+import anyio
 import json
 import logging
 import re
@@ -14,6 +16,7 @@ from app.entity import ChatResponse, ChatRequest, MessageRole, TeachingIntent
 from app.entity.db import DBChatMessage, DBChatSession, DBTeacherProfile
 from app.agents.services.rag_service import rag_service
 from app.config import settings
+from app.database import AsyncSessionLocal
 from app.agents.services.dialog_service import _derive_session_title, get_or_create_session
 from app.agents.services.llm_service import get_active_llm_configs_for_user
 
@@ -150,6 +153,16 @@ async def process_graph_chat(
     session_id = str(session.id)
     user_id_str = str(user_id) if user_id else "anonymous"
     is_new_session = request.session_id is None
+
+    user_msg = DBChatMessage(
+        session_id=session.id,
+        role=MessageRole.USER.value,
+        content=request.message,
+        attachments=request.file_ids or [],
+    )
+    db.add(user_msg)
+    await db.flush()
+    await db.commit()
     
     try:
         await ensure_session_exists(
@@ -171,14 +184,6 @@ async def process_graph_chat(
     except Exception as e:
         logger.warning(f"Redis memory system unavailable: {e}")
 
-    user_msg = DBChatMessage(
-        session_id=session.id,
-        role=MessageRole.USER.value,
-        content=request.message,
-        attachments=request.file_ids or [],
-    )
-    db.add(user_msg)
-    await db.flush()
     
     try:
         await add_message_to_memory(
@@ -243,6 +248,7 @@ async def process_graph_chat(
         assistant_msg = DBChatMessage(
             session_id=session.id,
             role=MessageRole.ASSISTANT.value,
+            reply_to_id=user_msg.id,
             content=reply,
         )
         db.add(assistant_msg)
@@ -409,6 +415,7 @@ async def process_graph_chat(
         assistant_msg = DBChatMessage(
             session_id=session.id,
             role=MessageRole.ASSISTANT.value,
+            reply_to_id=user_msg.id,
             content=latest_reply,
             reasoning=non_stream_reasoning,
         )
@@ -520,9 +527,77 @@ async def process_graph_chat(
     )
 
 
+async def _save_incomplete_reply(db, session_id, user_message_id, user_id, content, status):
+    with anyio.CancelScope(shield=True):
+        await db.rollback()
+        async with AsyncSessionLocal() as recovery:
+            session = await recovery.scalar(select(DBChatSession.id).where(
+                DBChatSession.id == _uuid.UUID(session_id), DBChatSession.user_id == user_id,
+            ).with_for_update())
+            if session is None:
+                return
+            existing = await recovery.scalar(select(DBChatMessage.id).where(
+                DBChatMessage.reply_to_id == _uuid.UUID(user_message_id),
+            ))
+            if existing:
+                return
+            recovery.add(DBChatMessage(
+                session_id=session, role=MessageRole.ASSISTANT.value,
+                reply_to_id=_uuid.UUID(user_message_id), status=status,
+                content=content or "本次回复已中断，请重新发送消息。",
+            ))
+            await recovery.commit()
+
+
+async def stream_graph_chat(request: ChatRequest, user_id):
+    """流生成器拥有数据库会话，断线时保存已向客户端发出的回复。"""
+    async with AsyncSessionLocal() as db:
+        session_id = None
+        message_id = None
+        completed = False
+        pieces = []
+        iterator = process_graph_chat_stream(db, request, user_id)
+        try:
+            async for event in iterator:
+                for line in event.splitlines():
+                    if not line.startswith("data: "):
+                        continue
+                    payload = json.loads(line[6:])
+                    if payload.get("type") == "session":
+                        session_id = payload["session_id"]
+                        message_id = payload["message_id"]
+                    elif payload.get("type") == "chunk":
+                        pieces.append(payload.get("content", ""))
+                    elif payload.get("type") == "final":
+                        completed = True
+                yield event
+            if session_id and not completed:
+                await _save_incomplete_reply(db, session_id, message_id, user_id, "".join(pieces), "failed")
+        except (asyncio.CancelledError, GeneratorExit):
+            if session_id and not completed:
+                await _save_incomplete_reply(db, session_id, message_id, user_id, "".join(pieces), "interrupted")
+            raise
+        except Exception:
+            logger.exception("流式对话执行失败")
+            if session_id and not completed:
+                await _save_incomplete_reply(db, session_id, message_id, user_id, "".join(pieces), "failed")
+            yield f"data: {json.dumps({'type': 'error', 'content': '对话生成失败，请稍后重试。'})}\n\n"
+        finally:
+            with anyio.CancelScope(shield=True):
+                await iterator.aclose()
+
+
 async def process_graph_chat_stream(
     db: AsyncSession, request: ChatRequest, user_id: Optional[_uuid.UUID] = None
 ) -> AsyncGenerator[str, None]:
+    command, _ = _extract_memory_command(request.message)
+    if command:
+        response = await process_graph_chat(db, request, user_id)
+        await db.commit()
+        yield f"data: {json.dumps({'type': 'chunk', 'content': response.message})}\n\n"
+        yield f"data: {json.dumps({'type': 'final', 'data': response.model_dump(mode='json')})}\n\n"
+        return
+
     from app.agents.services.memory_service import (
         ensure_session_exists,
         add_message_to_memory,
@@ -541,6 +616,17 @@ async def process_graph_chat_stream(
     session_id = str(session.id)
     user_id_str = str(user_id) if user_id else "anonymous"
     is_new_session = request.session_id is None
+
+    user_msg = DBChatMessage(
+        session_id=session.id,
+        role=MessageRole.USER.value,
+        content=request.message,
+        attachments=request.file_ids or [],
+    )
+    db.add(user_msg)
+    await db.flush()
+    await db.commit()
+    yield f"data: {json.dumps({'type': 'session', 'session_id': session_id, 'message_id': str(user_msg.id)})}\n\n"
 
     try:
         await ensure_session_exists(
@@ -562,14 +648,6 @@ async def process_graph_chat_stream(
     except Exception as e:
         logger.warning(f"Redis memory system unavailable: {e}")
 
-    user_msg = DBChatMessage(
-        session_id=session.id,
-        role=MessageRole.USER.value,
-        content=request.message,
-        attachments=request.file_ids or [],
-    )
-    db.add(user_msg)
-    await db.flush()
 
     try:
         await add_message_to_memory(
@@ -580,14 +658,6 @@ async def process_graph_chat_stream(
         )
     except Exception as e:
         logger.warning(f"Failed to add user message to memory: {e}")
-
-    command, payload = _extract_memory_command(request.message)
-    if command:
-        logger.info("Stream requested but explicit memory command detected. Falling back to sync.")
-        response = await process_graph_chat(db, request, user_id)
-        yield f"data: {json.dumps({'type': 'chunk', 'content': response.message})}\n\n"
-        yield f"data: {json.dumps({'type': 'final', 'data': response.model_dump()})}\n\n"
-        return
 
     await db.execute(
         update(DBChatSession)
@@ -682,6 +752,7 @@ async def process_graph_chat_stream(
         "skill_mode": request.skill_mode,
     }
 
+    await db.commit()
     app_graph = get_graph()
     final_state = initial_state
     
@@ -774,7 +845,7 @@ async def process_graph_chat_stream(
                 final_state = event["data"].get("output") or initial_state
     except Exception as e:
         logger.error("LangGraph streaming execution failed: %s", e)
-        yield f"data: {json.dumps({'type': 'error', 'content': str(e)})}\n\n"
+        yield f"data: {json.dumps({'type': 'error', 'content': '对话生成失败，请稍后重试。'})}\n\n"
         return
 
     new_messages = final_state.get("messages", [])
@@ -792,6 +863,7 @@ async def process_graph_chat_stream(
         assistant_msg = DBChatMessage(
             session_id=session.id,
             role=MessageRole.ASSISTANT.value,
+            reply_to_id=user_msg.id,
             content=latest_reply,
             reasoning=final_reasoning_str or None,
         )

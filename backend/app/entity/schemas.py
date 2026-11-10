@@ -41,6 +41,7 @@ class ChatMessage(BaseModel):
     role: MessageRole
     content: str
     reasoning: Optional[str] = None
+    status: str = "completed"
     timestamp: datetime = Field(default_factory=datetime.now)
     attachments: List[str] = Field(default_factory=list)  # 关联的文件ID列表
 

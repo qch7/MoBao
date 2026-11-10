@@ -46,10 +46,13 @@ async def init_db():
 
     try:
         async with engine.begin() as conn:
+            await conn.execute(text("SELECT pg_advisory_xact_lock(hashtextextended('mobao-schema:' || current_schema(), 0))"))
             # 启用 pgvector 扩展
             await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
             # 创建所有表
             await conn.run_sync(Base.metadata.create_all)
+            from app.services.schema_migrations import apply_migrations
+            await apply_migrations(conn)
 
         logger.info("数据库初始化完成（pgvector 扩展 + 所有表）")
     except Exception as e:
