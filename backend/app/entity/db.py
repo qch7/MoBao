@@ -214,6 +214,8 @@ class DBChatSession(Base):
         String(255), nullable=False, default="新课件对话"
     )
     teaching_intent: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    knowledge_source: Mapped[str] = mapped_column(String(20), default="system", nullable=False)
+    library_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
     rag_context: Mapped[str | None] = mapped_column(Text, nullable=True, default="")
     blueprint: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     is_pinned: Mapped[bool] = mapped_column(Boolean, default=False)

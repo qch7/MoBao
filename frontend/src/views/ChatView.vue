@@ -30,6 +30,7 @@
 
           <ChatInput
             :current-session-id="currentSessionId"
+            :knowledge-selection="knowledgeSelection"
             :send-loading="loading.send"
             @send="handleSend"
             @session-created="handleUploadSessionCreated"
@@ -98,6 +99,7 @@ const router = useRouter()
 const sessions = ref([])
 const messages = ref([])
 const currentSessionId = ref(null)
+const knowledgeSelection = ref({ knowledge_source: 'system', library_id: null })
 let streamController = null
 let streamRevision = 0
 let activeStreamSessionId = null
@@ -288,6 +290,10 @@ const fetchSessionDetail = async (id) => {
     }
 
     if (currentSessionId.value !== id) return
+    knowledgeSelection.value = {
+      knowledge_source: msgRes.data?.knowledge_source || 'system',
+      library_id: msgRes.data?.library_id || null,
+    }
     messages.value = normalizedMessages
 
     if (intentRes?.data) {
@@ -320,6 +326,7 @@ const openSession = (id) => {
 
 const createNewSession = () => {
   stopStream()
+  knowledgeSelection.value = { knowledge_source: 'system', library_id: null }
   currentSessionId.value = null
   messages.value = []
   intentSummary.value = ''
@@ -393,6 +400,7 @@ const handleSend = async ({ content, files, fileIds, knowledgeSource: ks, librar
   const revision = streamRevision
   streamController = new AbortController()
   activeStreamSessionId = currentSessionId.value
+  knowledgeSelection.value = { knowledge_source: ks || 'system', library_id: lid || null }
   const userMsg = {
     role: 'user',
     content,
@@ -674,6 +682,7 @@ watch(
       fetchSessionDetail(val)
     } else {
       currentSessionId.value = null
+      knowledgeSelection.value = { knowledge_source: 'system', library_id: null }
       messages.value = []
       intentSummary.value = ''
       agentStage.value = ''

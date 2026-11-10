@@ -146,7 +146,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { fileApi, knowledgeApi } from '../../api'
 import { getFileTypeLabel, formatFileSize } from '../../utils/format'
@@ -155,6 +155,7 @@ import FileIcon from '../FileIcon.vue'
 const props = defineProps({
   currentSessionId: { type: String, default: null },
   sendLoading: { type: Boolean, default: false },
+  knowledgeSelection: { type: Object, default: () => ({ knowledge_source: 'system', library_id: null }) },
 })
 
 const emit = defineEmits(['send', 'session-created'])
@@ -169,6 +170,11 @@ const knowledgeSource = ref('system')
 const selectedLibraryId = ref(null)
 const personalLibraries = ref([])
 const skillMode = ref(null)
+
+watch(() => props.knowledgeSelection, (selection) => {
+  knowledgeSource.value = selection.knowledge_source || 'system'
+  selectedLibraryId.value = selection.library_id || null
+}, { immediate: true })
 
 const canSend = computed(() => {
   return (inputText.value.trim() || uploadedFiles.value.length > 0) && !props.sendLoading

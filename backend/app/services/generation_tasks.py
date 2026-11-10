@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
 from sqlalchemy import select, update
 import anyio
+from app.services.knowledge_selection import selection_snapshot
 
 from app.config import settings
 from app.database import AsyncSessionLocal
@@ -110,6 +111,7 @@ async def submit_task(db, request: GenerateRequest, user_id, task_id=None, retry
     courseware.error_message = None
     payload["intent_snapshot"] = retry_of.request_json["intent_snapshot"] if retry_of else session.teaching_intent
     payload["blueprint_snapshot"] = retry_of.request_json.get("blueprint_snapshot") if retry_of else session.blueprint
+    payload["knowledge_snapshot"] = retry_of.request_json.get("knowledge_snapshot", selection_snapshot(session)) if retry_of else selection_snapshot(session)
     steps = {"context": {"label": "资料整理", "status": "pending"}}
     for kind, label in OUTPUT_LABELS.items():
         if getattr(request, f"generate_{kind}"):
@@ -305,7 +307,9 @@ async def _prepare_context(task, intent):
         session = await db.get(DBChatSession, task.session_id)
         if session is None:
             raise TaskOwnershipLost("会话已删除")
-        reference_summary, rag_context = await _collect_context(db, session, intent)
+        reference_summary, rag_context = await _collect_context(
+            db, session, intent, knowledge_selection=task.request_json.get("knowledge_snapshot"),
+        )
         llm_configs = await get_active_llm_configs_for_user(task.user_id, db)
         engine = resolve_engine(await get_user_ppt_engine(db, task.user_id))
     return {

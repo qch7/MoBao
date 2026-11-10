@@ -11,6 +11,7 @@ from app.entity.db import DBChatSession, DBChatMessage, DBUploadedFile, DBOutput
 from app.agents.services.rag_service import rag_service
 from app.agents.services.memory_service import get_memory_context
 from app.agents.memory.memory_formatter import format_memory_context
+from app.services.knowledge_selection import selection_snapshot
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +29,7 @@ async def _collect_context(
     db: AsyncSession,
     session: DBChatSession,
     intent: TeachingIntent,
+    knowledge_selection: dict | None = None,
 ) -> tuple[str, str]:
     """收集附件摘要 + RAG 检索上下文（generate 和 modify 共用）
 
@@ -62,7 +64,12 @@ async def _collect_context(
 
     # 2. RAG检索增强
     query = f"{intent.subject} {intent.topic} " + " ".join(intent.knowledge_points)
-    rag_context = await rag_service.get_augmented_context(db, query)
+    selection = knowledge_selection if knowledge_selection is not None else selection_snapshot(session)
+    rag_context = ""
+    if selection['knowledge_source'] != 'none':
+        rag_context = await rag_service.get_augmented_context(
+            db, query, user_id=str(session.user_id), **selection,
+        )
 
     # 3. 记忆上下文（历史摘要 / 绑定身份卡 / 主动记忆 / 长期画像 / 近期对话）
     try:

@@ -1,6 +1,6 @@
 """Pydantic 数据模型定义 — API 请求/响应 & 业务对象"""
 from pydantic import BaseModel, Field
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Literal
 from datetime import datetime
 from enum import Enum
 import uuid
@@ -70,6 +70,8 @@ class ChatSession(BaseModel):
     title: str = "新课件对话"
     messages: List[ChatMessage] = Field(default_factory=list)
     teaching_intent: Optional["TeachingIntent"] = None
+    knowledge_source: str = "system"
+    library_id: Optional[str] = None
     active_memories: List[ActiveMemoryItem] = Field(default_factory=list)
     bound_profile: Optional[BoundProfileSummary] = None
     created_at: datetime = Field(default_factory=datetime.now)
@@ -174,8 +176,8 @@ class ChatRequest(BaseModel):
     message: str
     file_ids: List[str] = Field(default_factory=list)
     selected_profile_id: Optional[str] = None
-    knowledge_source: str = "system"
-    library_id: Optional[str] = None
+    knowledge_source: Literal["system", "personal", "all", "none"] = "system"
+    library_id: Optional[uuid.UUID] = None
     skill_mode: Optional[str] = None  # "parent_comm" | "error_analysis" | None
 
 

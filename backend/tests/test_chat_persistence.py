@@ -12,7 +12,7 @@ from app.config import settings
 from app.entity import ChatRequest
 from app.entity.db import DBChatMessage, DBChatSession
 from app.routers import graph_chat_router
-from app.services.schema_migrations import apply_migrations
+from app.services.schema_migrations import apply_migrations, MIGRATIONS
 
 
 class ChatPersistenceTests(unittest.IsolatedAsyncioTestCase):
@@ -113,7 +113,7 @@ class ChatPersistenceTests(unittest.IsolatedAsyncioTestCase):
             await connection.execute(text('ALTER TABLE chat_messages DROP COLUMN status, DROP COLUMN reply_to_id CASCADE'))
             await apply_migrations(connection)
             await apply_migrations(connection)
-            self.assertEqual(await connection.scalar(text('SELECT COUNT(*) FROM mobao_schema_migrations')), 1)
+            self.assertEqual(await connection.scalar(text('SELECT COUNT(*) FROM mobao_schema_migrations')), len(MIGRATIONS))
         async with self.case.factory() as db:
             db.add(DBChatMessage(session_id=self.case.session.id, role='user', content='legacy compatible'))
             await db.commit()

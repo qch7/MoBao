@@ -6,7 +6,6 @@ import re
 import uuid as _uuid
 from datetime import datetime, timezone
 from typing import Optional, AsyncGenerator
-import json
 
 from sqlalchemy import select, update, func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +16,7 @@ from app.entity.db import DBChatMessage, DBChatSession, DBTeacherProfile
 from app.agents.services.rag_service import rag_service
 from app.config import settings
 from app.database import AsyncSessionLocal
+from app.services.knowledge_selection import save_knowledge_selection
 from app.agents.services.dialog_service import _derive_session_title, get_or_create_session
 from app.agents.services.llm_service import get_active_llm_configs_for_user
 
@@ -54,6 +54,7 @@ def _strip_transient_session_rag_blocks(rag_context: str) -> str:
         for index in (
             rag_context.find(SESSION_RAG_BLOCK_MARKER),
             rag_context.find(CROSS_SESSION_RAG_BLOCK_MARKER),
+            rag_context.find("【知识库检索】"),
         )
         if index != -1
     ]
@@ -147,6 +148,7 @@ async def process_graph_chat(
     )
     
     session = await get_or_create_session(db, request.session_id, user_id=user_id)
+    await save_knowledge_selection(db, session, request, user_id)
     # 只接受当前用户自己上传的附件
     from app.services.upload_utils import filter_owned_file_ids
     request.file_ids = await filter_owned_file_ids(db, user_id, request.file_ids)
@@ -347,7 +349,7 @@ async def process_graph_chat(
                 db=db,
                 query=request.message,
                 user_id=str(user_id) if user_id else None,
-                library_id=request.library_id,
+                library_id=str(request.library_id) if request.library_id else None,
                 knowledge_source=request.knowledge_source,
             )
     except Exception as e:
@@ -610,6 +612,7 @@ async def process_graph_chat_stream(
     )
 
     session = await get_or_create_session(db, request.session_id, user_id=user_id)
+    await save_knowledge_selection(db, session, request, user_id)
     # 只接受当前用户自己上传的附件
     from app.services.upload_utils import filter_owned_file_ids
     request.file_ids = await filter_owned_file_ids(db, user_id, request.file_ids)
@@ -712,7 +715,7 @@ async def process_graph_chat_stream(
                 db=db,
                 query=request.message,
                 user_id=str(user_id) if user_id else None,
-                library_id=request.library_id,
+                library_id=str(request.library_id) if request.library_id else None,
                 knowledge_source=request.knowledge_source,
             )
     except Exception as e:

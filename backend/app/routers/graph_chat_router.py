@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 import uuid
 from app.entity import ChatRequest, ChatResponse, ChatSessionUpdateRequest
-from app.entity.db import DBUser, DBChatSession
+from app.entity.db import DBUser, DBChatSession, DBPersonalLibrary
 from app.agents.services import graph_dialog_service, dialog_service
 from app.services.auth_service import get_current_user
 from app.database import get_db
@@ -29,6 +29,12 @@ async def send_graph_message(
     """
     try:
         if getattr(settings, "ENABLE_STREAMING", False):
+            if request.library_id and request.knowledge_source in ('personal', 'all'):
+                library = await db.scalar(select(DBPersonalLibrary.id).where(
+                    DBPersonalLibrary.id == request.library_id, DBPersonalLibrary.user_id == user.id,
+                ))
+                if library is None:
+                    raise HTTPException(status_code=404, detail="知识库不存在")
             if request.session_id:
                 try:
                     session_id = uuid.UUID(request.session_id)

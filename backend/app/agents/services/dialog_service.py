@@ -213,6 +213,8 @@ async def get_session(db: AsyncSession, session_id: str, user_id: Optional[_uuid
         title=_derive_session_title(db_session),
         messages=messages,
         teaching_intent=intent,
+        knowledge_source=db_session.knowledge_source,
+        library_id=str(db_session.library_id) if db_session.library_id else None,
         active_memories=active_memories,
         bound_profile=bound_profile,
         created_at=db_session.created_at,
