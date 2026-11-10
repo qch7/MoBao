@@ -53,6 +53,7 @@ async def register(req: RegisterRequest, db: AsyncSession = Depends(get_db)):
             id=str(user.id),
             username=user.username,
             display_name=user.display_name,
+            is_admin=user.is_admin,
         ),
     )
 
@@ -76,6 +77,7 @@ async def login(req: LoginRequest, db: AsyncSession = Depends(get_db)):
             id=str(user.id),
             username=user.username,
             display_name=user.display_name,
+            is_admin=user.is_admin,
         ),
     )
 
@@ -87,4 +89,5 @@ async def get_me(user: DBUser = Depends(get_current_user)):
         id=str(user.id),
         username=user.username,
         display_name=user.display_name,
+        is_admin=user.is_admin,
     )

@@ -157,6 +157,8 @@ export const knowledgeApi = {
     }),
     getPersonalDocuments: (libraryId) => api.get(`/knowledge/personal/libraries/${libraryId}/documents`),
     deletePersonalDocument: (docId) => api.delete(`/knowledge/personal/documents/${docId}`),
+    reindexSystem: (docId) => api.post(`/knowledge/system/${docId}/reindex`, null, { timeout: 300000 }),
+    reindexPersonal: (docId) => api.post(`/knowledge/personal/documents/${docId}/reindex`, null, { timeout: 300000 }),
 
     // 分享
     generateShareCode: (libraryId) => api.post(`/knowledge/personal/libraries/${libraryId}/share`),

@@ -488,6 +488,10 @@ class DBKnowledgeDocument(Base):
     description: Mapped[str] = mapped_column(Text, default="")
     file_path: Mapped[str] = mapped_column(String(1000), nullable=False)
     chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    indexed_chunk_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    index_status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
+    index_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    embedding_model: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow
     )
@@ -591,6 +595,10 @@ class DBPersonalLibraryDocument(Base):
     description: Mapped[str] = mapped_column(Text, default="")
     file_path: Mapped[str] = mapped_column(String(1000), nullable=False)
     chunk_count: Mapped[int] = mapped_column(Integer, default=0)
+    indexed_chunk_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    index_status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
+    index_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    embedding_model: Mapped[str | None] = mapped_column(String(500), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow
     )

@@ -199,19 +199,23 @@ class LLMService:
                     },
                 ]
 
+    def reset_embedding_availability(self):
+        """显式重建索引时允许重新探测此前失败的接口。"""
+        self._embedding_unavailable = None
+
     async def get_embedding(self, text: str) -> List[float]:
         """获取文本的向量嵌入"""
         if self._embedding_unavailable:
             raise RuntimeError(self._embedding_unavailable)
         try:
-            client = AsyncOpenAI(
+            async with AsyncOpenAI(
                 api_key=settings.EMBEDDING_API_KEY or settings.LLM_API_KEY,
                 base_url=settings.EMBEDDING_BASE_URL or settings.LLM_BASE_URL,
-            )
-            response = await client.embeddings.create(
-                model=settings.EMBEDDING_MODEL,
-                input=text,
-            )
+            ) as client:
+                response = await client.embeddings.create(
+                    model=settings.EMBEDDING_MODEL,
+                    input=text,
+                )
             return response.data[0].embedding
         except NotFoundError as e:
             # 供应商没有 embedding 接口（如 DeepSeek），后续调用直接跳过，避免每次请求都报错

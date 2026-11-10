@@ -3,7 +3,10 @@ from sqlalchemy import text
 
 from app.config import BASE_DIR
 
-MIGRATIONS = ("2026_11_10_chat_persistence.sql", "2026_11_10_knowledge_selection.sql")
+MIGRATIONS = (
+    "2026_11_10_chat_persistence.sql", "2026_11_10_knowledge_selection.sql",
+    "2026_11_10_knowledge_index.sql",
+)
 
 
 async def apply_migrations(connection):

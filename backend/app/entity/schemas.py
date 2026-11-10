@@ -352,6 +352,7 @@ class UserInfo(BaseModel):
     id: str
     username: str
     display_name: str
+    is_admin: bool = False
     avatar: Optional[str] = None
 
 

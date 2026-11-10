@@ -5,9 +5,10 @@ import uuid
 from datetime import datetime, timezone
 from typing import List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, delete
+from sqlalchemy import select, func, delete, or_
 
 from app.config import settings
+from app.services.knowledge_index import embedding_signature
 from app.agents.services.llm_service import llm_service
 from app.entity.db import (
     DBKnowledgeChunk,
@@ -68,68 +69,57 @@ class RAGService:
         return chunks
 
     async def _get_embedding(self, text_content: str) -> List[float]:
-        """通过 LLM 服务获取文本向量"""
-        return await llm_service.get_embedding(text_content)
+        vector = await llm_service.get_embedding(text_content)
+        if len(vector) != settings.EMBEDDING_DIMENSIONS or not all(math.isfinite(value) for value in vector) or not any(vector):
+            raise ValueError("向量维度或数值无效")
+        return vector
 
-    async def add_system_document(
-        self, db: AsyncSession, doc_id: str, text_content: str, metadata: dict = None
-    ) -> int:
-        """将文档分块并存入系统知识库"""
+    async def _add_document(self, db, doc_id, text_content, metadata, document_model, chunk_model):
+        document = await db.get(document_model, uuid.UUID(str(doc_id)))
+        if document is None:
+            raise ValueError("文档不存在")
         chunks = self.split_text(text_content)
-        if not chunks:
-            return 0
-
-        for i, chunk_text in enumerate(chunks):
-            try:
-                embedding = await self._get_embedding(chunk_text)
-            except Exception as e:
-                logger.warning(f"Embedding 生成失败 (chunk {i}): {e}")
-                embedding = None
-
-            chunk = DBKnowledgeChunk(
-                doc_id=doc_id,
-                chunk_index=i,
-                content=chunk_text,
-                embedding=embedding,
-                metadata_=metadata,
-            )
-            db.add(chunk)
-
+        db.add_all([chunk_model(doc_id=document.id, chunk_index=index, content=content, metadata_=metadata)
+                    for index, content in enumerate(chunks)])
         await db.flush()
-        logger.info(f"文档 {doc_id} 已添加到系统知识库，共 {len(chunks)} 个文本块")
+        await self.reindex_document(db, document, chunk_model)
         return len(chunks)
 
-    async def add_personal_document(
-        self,
-        db: AsyncSession,
-        doc_id: str,
-        text_content: str,
-        metadata: dict = None,
-    ) -> int:
-        """将文档分块并存入个人知识库"""
-        chunks = self.split_text(text_content)
-        if not chunks:
-            return 0
+    async def add_system_document(self, db: AsyncSession, doc_id: str, text_content: str, metadata: dict = None) -> int:
+        return await self._add_document(db, doc_id, text_content, metadata, DBKnowledgeDocument, DBKnowledgeChunk)
 
-        for i, chunk_text in enumerate(chunks):
+    async def add_personal_document(self, db: AsyncSession, doc_id: str, text_content: str, metadata: dict = None) -> int:
+        return await self._add_document(db, doc_id, text_content, metadata, DBPersonalLibraryDocument, DBPersonalLibraryChunk)
+
+    async def reindex_document(self, db, document, chunk_model):
+        """调用方锁定文档。复用同模型有效向量，失败块保留原文供下次恢复。"""
+        chunks = list((await db.scalars(select(chunk_model).where(
+            chunk_model.doc_id == document.id,
+        ).order_by(chunk_model.chunk_index))).all())
+        signature = embedding_signature()
+        compatible = document.embedding_model == signature
+        llm_service.reset_embedding_availability()
+        indexed = 0
+        for chunk in chunks:
+            if compatible and chunk.embedding is not None:
+                indexed += 1
+                continue
             try:
-                embedding = await self._get_embedding(chunk_text)
-            except Exception as e:
-                logger.warning(f"Embedding 生成失败 (chunk {i}): {e}")
-                embedding = None
-
-            chunk = DBPersonalLibraryChunk(
-                doc_id=doc_id,
-                chunk_index=i,
-                content=chunk_text,
-                embedding=embedding,
-                metadata_=metadata,
-            )
-            db.add(chunk)
-
+                chunk.embedding = await self._get_embedding(chunk.content)
+                indexed += 1
+            except Exception:
+                chunk.embedding = None
+                logger.warning("文档向量生成失败 | doc=%s | chunk=%s", document.id, chunk.chunk_index, exc_info=True)
+        document.chunk_count = len(chunks)
+        document.indexed_chunk_count = indexed
+        document.embedding_model = signature
+        document.index_status = 'ready' if chunks and indexed == len(chunks) else 'failed'
+        document.index_error = None
+        if not chunks:
+            document.index_error = '未提取到可索引文本，请重新上传可读取的文档'
+        elif indexed != len(chunks):
+            document.index_error = f'已建立 {indexed}/{len(chunks)} 个向量块，请检查向量服务配置后重建索引'
         await db.flush()
-        logger.info(f"文档 {doc_id} 已添加到个人知识库，共 {len(chunks)} 个文本块")
-        return len(chunks)
 
     async def search_system(
         self, db: AsyncSession, query: str, top_k: int = None
@@ -148,7 +138,11 @@ class RAGService:
                 )
                 .select_from(DBKnowledgeChunk)
                 .join(DBKnowledgeDocument, DBKnowledgeChunk.doc_id == DBKnowledgeDocument.id)
-                .where(DBKnowledgeChunk.embedding.isnot(None))
+                .where(
+                    DBKnowledgeChunk.embedding.isnot(None),
+                    DBKnowledgeDocument.index_status == 'ready',
+                    or_(DBKnowledgeDocument.embedding_model.is_(None), DBKnowledgeDocument.embedding_model == embedding_signature()),
+                )
                 .order_by("distance")
                 .limit(k)
             )
@@ -196,6 +190,8 @@ class RAGService:
                 .where(
                     DBPersonalLibraryChunk.embedding.isnot(None),
                     DBPersonalLibraryDocument.user_id == parsed_user_id,
+                    DBPersonalLibraryDocument.index_status == 'ready',
+                    or_(DBPersonalLibraryDocument.embedding_model.is_(None), DBPersonalLibraryDocument.embedding_model == embedding_signature()),
                 )
             )
 

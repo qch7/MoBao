@@ -88,10 +88,15 @@
                 <div class="doc-info">
                   <div class="doc-name">{{ doc.filename }}</div>
                   <div class="doc-meta">
-                    <span>{{ doc.chunk_count || 0 }} 个向量块</span>
+                    <span>{{ doc.indexed_chunk_count || 0 }}/{{ doc.chunk_count || 0 }} 个向量块 · {{ indexLabel(doc.index_status) }}</span>
                     <span v-if="doc.description"> · {{ doc.description }}</span>
                   </div>
+                  <div v-if="doc.index_error" class="doc-meta">{{ doc.index_error }}</div>
                 </div>
+                <button v-if="auth.user?.is_admin && doc.index_status !== 'ready'" class="doc-delete-btn"
+                  :disabled="reindexing[doc.id]" @click="reindexDocument(doc, 'system')">
+                  {{ reindexing[doc.id] ? '重建中…' : '重建索引' }}
+                </button>
                 <button class="doc-delete-btn" @click="deleteSystemDoc(doc.id)">
                   删除
                 </button>
@@ -183,10 +188,15 @@
                   <div class="doc-info">
                     <div class="doc-name">{{ doc.filename }}</div>
                     <div class="doc-meta">
-                      <span>{{ doc.chunk_count || 0 }} 个向量块</span>
+                      <span>{{ doc.indexed_chunk_count || 0 }}/{{ doc.chunk_count || 0 }} 个向量块 · {{ indexLabel(doc.index_status) }}</span>
                       <span v-if="doc.description"> · {{ doc.description }}</span>
                     </div>
+                    <div v-if="doc.index_error" class="doc-meta">{{ doc.index_error }}</div>
                   </div>
+                  <button v-if="doc.index_status !== 'ready'" class="doc-delete-btn"
+                    :disabled="reindexing[doc.id]" @click="reindexDocument(doc, 'personal')">
+                    {{ reindexing[doc.id] ? '重建中…' : '重建索引' }}
+                  </button>
                   <button class="doc-delete-btn" @click="deletePersonalDoc(doc.id)">
                     删除
                   </button>
@@ -464,9 +474,32 @@
 import { onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { knowledgeApi } from '../api'
+import { useAuthStore } from '../stores/auth'
 import EmptyStateArt from '../components/EmptyStateArt.vue'
 
 const activeTab = ref('system')
+const auth = useAuthStore()
+onMounted(() => {
+  if (auth.user?.is_admin === undefined) auth.fetchMe()
+})
+const reindexing = ref({})
+const indexLabel = (status) => ({ ready: '索引可用', failed: '索引未完成', needs_rebuild: '需要重建', pending: '待索引' }[status] || '待索引')
+
+const reindexDocument = async (document, kind) => {
+  reindexing.value[document.id] = true
+  try {
+    const response = kind === 'system'
+      ? await knowledgeApi.reindexSystem(document.id)
+      : await knowledgeApi.reindexPersonal(document.id)
+    Object.assign(document, response.data)
+    if (document.index_status === 'ready') ElMessage.success('索引已恢复')
+    else ElMessage.warning(document.index_error || '索引未完成，请检查向量服务配置')
+  } catch (error) {
+    ElMessage.error(error.response?.data?.detail || '索引重建失败')
+  } finally {
+    delete reindexing.value[document.id]
+  }
+}
 
 const systemUploadFile = ref(null)
 const systemUploadDescription = ref('')
@@ -537,8 +570,9 @@ const handleSystemUploadSubmit = async () => {
     if (systemUploadDescription.value.trim()) {
       fd.append('description', systemUploadDescription.value.trim())
     }
-    await knowledgeApi.uploadSystem(fd)
-    ElMessage.success('入阁成功，系统将自动更新向量索引')
+    const response = await knowledgeApi.uploadSystem(fd)
+    if (response.data.index_status === 'ready') ElMessage.success(response.data.message)
+    else ElMessage.warning(response.data.message)
     systemUploadFile.value = null
     systemUploadDescription.value = ''
     fetchSystemDocuments()
@@ -683,8 +717,9 @@ const handlePersonalUploadSubmit = async () => {
     if (personalUploadDescription.value.trim()) {
       fd.append('description', personalUploadDescription.value.trim())
     }
-    await knowledgeApi.uploadPersonalDocument(uploadTargetLibrary.value.id, fd)
-    ElMessage.success('文档上传成功')
+    const response = await knowledgeApi.uploadPersonalDocument(uploadTargetLibrary.value.id, fd)
+    if (response.data.index_status === 'ready') ElMessage.success(response.data.message)
+    else ElMessage.warning(response.data.message)
     uploadDialogVisible.value = false
     personalUploadFile.value = null
     personalUploadDescription.value = ''

@@ -22,6 +22,7 @@ from app.agents.services.rag_service import rag_service
 from app.agents.services.file_parser_service import file_parser_service
 from app.services.auth_service import get_current_user
 from app.services.storage_cleanup import lock_storage_object, schedule_cleanup
+from app.services.knowledge_index import index_state
 from app.config import settings
 from app.services.upload_utils import read_upload_limited, safe_ext
 from app.services.minio_service import StorageUnavailableError, storage_unavailable_message
@@ -101,7 +102,8 @@ async def upload_system_document(
             "filename": file.filename,
             "chunk_count": chunk_count,
             "text_preview": text_content[:300] + "..." if len(text_content) > 300 else text_content,
-            "message": f"系统知识库文档上传成功，已分割为{chunk_count}个文本块",
+            **index_state(db_doc),
+            "message": "文档与索引已保存" if db_doc.index_status == 'ready' else "文档已保存，向量索引未完成，请重建索引",
         }
     except HTTPException:
         raise
@@ -129,6 +131,7 @@ async def list_system_documents(
                 "filename": doc.filename,
                 "description": doc.description,
                 "chunk_count": doc.chunk_count,
+                **index_state(doc),
                 "created_at": doc.created_at.isoformat() if doc.created_at else None,
             }
             for doc in documents
@@ -163,6 +166,32 @@ async def delete_system_document(
     await db.flush()
 
     return {"message": f"文档 {doc_id} 已删除"}
+
+
+@router.post("/system/{doc_id}/reindex")
+async def reindex_system_document(
+    doc_id: uuid.UUID, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db),
+):
+    if not user.is_admin:
+        raise HTTPException(status_code=403, detail="只有管理员可以重建系统索引")
+    document = await db.scalar(select(DBKnowledgeDocument).where(DBKnowledgeDocument.id == doc_id).with_for_update())
+    if document is None:
+        raise HTTPException(status_code=404, detail="文档不存在")
+    await rag_service.reindex_document(db, document, DBKnowledgeChunk)
+    return {"doc_id": str(document.id), **index_state(document)}
+
+
+@router.post("/personal/documents/{doc_id}/reindex")
+async def reindex_personal_document(
+    doc_id: uuid.UUID, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db),
+):
+    document = await db.scalar(select(DBPersonalLibraryDocument).where(
+        DBPersonalLibraryDocument.id == doc_id, DBPersonalLibraryDocument.user_id == user.id,
+    ).with_for_update())
+    if document is None:
+        raise HTTPException(status_code=404, detail="文档不存在")
+    await rag_service.reindex_document(db, document, DBPersonalLibraryChunk)
+    return {"doc_id": str(document.id), **index_state(document)}
 
 
 # ─── 个人知识库 API ─────────────────────────────────────────
@@ -364,7 +393,8 @@ async def upload_personal_document(
             "filename": file.filename,
             "chunk_count": chunk_count,
             "text_preview": text_content[:300] + "..." if len(text_content) > 300 else text_content,
-            "message": f"文档上传成功，已分割为{chunk_count}个文本块",
+            **index_state(db_doc),
+            "message": "文档与索引已保存" if db_doc.index_status == 'ready' else "文档已保存，向量索引未完成，请重建索引",
         }
     except HTTPException:
         raise
@@ -406,6 +436,7 @@ async def list_personal_documents(
                 "filename": doc.filename,
                 "description": doc.description,
                 "chunk_count": doc.chunk_count,
+                **index_state(doc),
                 "created_at": doc.created_at.isoformat() if doc.created_at else None,
             }
             for doc in documents
@@ -571,6 +602,7 @@ async def preview_shared_library(
                 "id": str(doc.id),
                 "filename": doc.filename,
                 "chunk_count": doc.chunk_count,
+                **index_state(doc),
             }
             for doc in documents
         ],
@@ -610,8 +642,10 @@ async def import_shared_library(
 
     for source_doc in sorted(source_documents, key=lambda item: item.file_path):
         await lock_storage_object(db, settings.MINIO_BUCKET_KNOWLEDGE, source_doc.file_path)
-        present = await db.scalar(select(DBPersonalLibraryDocument.id).where(DBPersonalLibraryDocument.id == source_doc.id))
-        if present is None:
+        source_doc = await db.scalar(select(DBPersonalLibraryDocument).where(
+            DBPersonalLibraryDocument.id == source_doc.id,
+        ).with_for_update().execution_options(populate_existing=True))
+        if source_doc is None:
             raise HTTPException(status_code=409, detail="源文档已变更，请重新导入")
         new_doc = DBPersonalLibraryDocument(
             library_id=new_library.id,
@@ -620,6 +654,10 @@ async def import_shared_library(
             description=source_doc.description,
             file_path=source_doc.file_path,
             chunk_count=source_doc.chunk_count,
+            indexed_chunk_count=source_doc.indexed_chunk_count,
+            index_status=source_doc.index_status,
+            index_error=source_doc.index_error,
+            embedding_model=source_doc.embedding_model,
         )
         db.add(new_doc)
         await db.flush()
