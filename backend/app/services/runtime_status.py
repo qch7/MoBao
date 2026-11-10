@@ -22,7 +22,7 @@ async def _check_redis():
 
 async def _check_storage():
     scheme = "https" if settings.MINIO_SECURE else "http"
-    async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
+    async with httpx.AsyncClient(timeout=2, trust_env=False, verify=settings.MINIO_SECURE) as client:
         response = await client.get(f"{scheme}://{settings.MINIO_ENDPOINT}/minio/health/ready")
         response.raise_for_status()
 
