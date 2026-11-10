@@ -11,9 +11,12 @@ import psycopg2
 import torch
 from pgvector.psycopg2 import register_vector
 from sqlalchemy.engine import make_url
+from sqlalchemy import select
 
 from app.config import settings, BASE_DIR
 from app.entity import FileType
+from app.entity.db import DBRAGPage
+from app.database import AsyncSessionLocal
 from app.agents.services.file_parser_service import file_parser_service
 
 logger = logging.getLogger(__name__)
@@ -464,14 +467,23 @@ class PDFPageToolset:
         if not image_path:
             return "Image inspection failed: image_path cannot be empty."
         
-        # Resolve relative page_images path to absolute path
-        if image_path.startswith("page_images"):
-            image_path = str(BASE_DIR / "app" / "test" / "rag" / image_path)
-            
-        if not os.path.exists(image_path):
-            return f"Image inspection failed: file not found: {image_path}"
+        # 页面库由服务端登记，模型提供的路径必须精确匹配登记记录。
+        async with AsyncSessionLocal() as db:
+            registered = await db.scalar(select(DBRAGPage.image_path).where(DBRAGPage.image_path == image_path).limit(1))
+        if not registered:
+            return "Image inspection failed: page image is not registered."
+        path = Path(registered)
+        if not path.is_absolute():
+            images_root = (BASE_DIR / "app/test/rag").resolve()
+            path = (images_root / path).resolve()
+            if not path.is_relative_to(images_root):
+                return "Image inspection failed: invalid page image."
+        try:
+            await asyncio.to_thread(self._validate_page_image, path)
+        except (OSError, ValueError):
+            return "Image inspection failed: invalid or unavailable page image."
         result = await file_parser_service.parse_file(
-            image_path,
+            str(path),
             FileType.IMAGE,
             llm_configs=llm_configs,
         )
@@ -481,6 +493,15 @@ class PDFPageToolset:
             result[:200],
         )
         return result
+
+    @staticmethod
+    def _validate_page_image(path: Path) -> None:
+        from PIL import Image
+
+        if path.stat().st_size > settings.MAX_UPLOAD_MB * 1024 * 1024:
+            raise ValueError("page image exceeds size limit")
+        with Image.open(path) as image:
+            image.verify()
 
 
 pdf_page_toolset = PDFPageToolset()

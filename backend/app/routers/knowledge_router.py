@@ -21,6 +21,7 @@ from app.entity.db import (
 from app.agents.services.rag_service import rag_service
 from app.agents.services.file_parser_service import file_parser_service
 from app.services.auth_service import get_current_user
+from app.services.storage_cleanup import lock_storage_object, schedule_cleanup
 from app.config import settings
 from app.services.upload_utils import read_upload_limited, safe_ext
 from app.services.minio_service import StorageUnavailableError, storage_unavailable_message
@@ -155,11 +156,8 @@ async def delete_system_document(
         raise HTTPException(status_code=404, detail="文档不存在")
 
     if db_doc.file_path:
-        try:
-            await asyncio.to_thread(minio_service.delete_file, minio_service.knowledge_bucket, db_doc.file_path)
-        except Exception as e:
-            import logging
-            logging.getLogger(__name__).warning(f"MinIO 文件删除失败: {e}")
+        await lock_storage_object(db, settings.MINIO_BUCKET_KNOWLEDGE, db_doc.file_path)
+        await schedule_cleanup(db, settings.MINIO_BUCKET_KNOWLEDGE, db_doc.file_path)
 
     await db.delete(db_doc)
     await db.flush()
@@ -275,6 +273,12 @@ async def delete_personal_library(
     if not library:
         raise HTTPException(status_code=404, detail="知识库不存在")
 
+    documents = list((await db.scalars(select(DBPersonalLibraryDocument).where(
+        DBPersonalLibraryDocument.library_id == library.id,
+    ))).all())
+    for document in sorted(documents, key=lambda item: item.file_path):
+        await lock_storage_object(db, settings.MINIO_BUCKET_KNOWLEDGE, document.file_path)
+        await schedule_cleanup(db, settings.MINIO_BUCKET_KNOWLEDGE, document.file_path)
     await db.delete(library)
     await db.flush()
 
@@ -429,11 +433,8 @@ async def delete_personal_document(
         raise HTTPException(status_code=404, detail="文档不存在")
 
     if db_doc.file_path:
-        try:
-            await asyncio.to_thread(minio_service.delete_file, minio_service.knowledge_bucket, db_doc.file_path)
-        except Exception as e:
-            import logging
-            logging.getLogger(__name__).warning(f"MinIO 文件删除失败: {e}")
+        await lock_storage_object(db, settings.MINIO_BUCKET_KNOWLEDGE, db_doc.file_path)
+        await schedule_cleanup(db, settings.MINIO_BUCKET_KNOWLEDGE, db_doc.file_path)
 
     await db.delete(db_doc)
     await db.flush()
@@ -607,7 +608,11 @@ async def import_shared_library(
     )
     source_documents = doc_result.scalars().all()
 
-    for source_doc in source_documents:
+    for source_doc in sorted(source_documents, key=lambda item: item.file_path):
+        await lock_storage_object(db, settings.MINIO_BUCKET_KNOWLEDGE, source_doc.file_path)
+        present = await db.scalar(select(DBPersonalLibraryDocument.id).where(DBPersonalLibraryDocument.id == source_doc.id))
+        if present is None:
+            raise HTTPException(status_code=409, detail="源文档已变更，请重新导入")
         new_doc = DBPersonalLibraryDocument(
             library_id=new_library.id,
             user_id=user.id,

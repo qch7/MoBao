@@ -399,6 +399,19 @@ class DBCoursewareResult(Base):
     )
 
 
+class DBStorageCleanup(Base):
+    """与文档删除事务一同提交的对象存储清理任务。"""
+
+    __tablename__ = "storage_cleanup"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_new_uuid)
+    bucket: Mapped[str] = mapped_column(String(100), nullable=False)
+    object_name: Mapped[str] = mapped_column(String(1000), nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    error_message: Mapped[str | None] = mapped_column(Text)
+    __table_args__ = (Index("uq_storage_cleanup_object", "bucket", "object_name", unique=True),)
+
+
 class DBGenerationTask(Base):
     """持久化生成队列。每个会话最多有一个排队或运行中的任务。"""
 

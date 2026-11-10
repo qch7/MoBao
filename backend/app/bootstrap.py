@@ -9,13 +9,13 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
 
 from app.config import settings, BASE_DIR
 from app.database import init_db
 from app.routers import (
     auth_router,
     generation_task_router,
+    output_router,
     chat_router,
     courseware_router,
     file_router,
@@ -245,6 +245,7 @@ def register_middleware(app: FastAPI) -> None:
 
 
 def register_routes(app: FastAPI) -> None:
+    app.include_router(output_router.router)
     app.include_router(generation_task_router.router)
     app.include_router(auth_router.router)
     app.include_router(profile_router.router)
@@ -255,10 +256,6 @@ def register_routes(app: FastAPI) -> None:
     app.include_router(knowledge_router.router)
     app.include_router(workspace_router.router)
     app.include_router(TTS_router.router)
-
-def register_static_mounts(app: FastAPI) -> None:
-    app.mount("/outputs", StaticFiles(directory=settings.OUTPUT_DIR), name="outputs")
-
 
 def register_system_routes(app: FastAPI) -> None:
     @app.get("/")
@@ -290,6 +287,5 @@ def create_app() -> FastAPI:
     )
     register_middleware(app)
     register_routes(app)
-    register_static_mounts(app)
     register_system_routes(app)
     return app

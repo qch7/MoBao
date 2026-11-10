@@ -6,6 +6,7 @@ import uuid
 
 from app.database import engine
 from app.services.generation_tasks import claim_task, recover_tasks, run_task
+from app.services.storage_cleanup import process_storage_cleanup
 
 logger = logging.getLogger(__name__)
 
@@ -15,6 +16,7 @@ async def serve(worker_id):
         while True:
             try:
                 await recover_tasks()
+                await process_storage_cleanup()
                 task = await claim_task(worker_id)
                 if task:
                     await run_task(task)

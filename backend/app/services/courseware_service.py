@@ -203,5 +203,3 @@ def _serialize_output_file(f: DBOutputedFile) -> dict:
         "metadata": f.metadata_json,
         "created_at": f.created_at.isoformat() if f.created_at else None,
     }
-
-
