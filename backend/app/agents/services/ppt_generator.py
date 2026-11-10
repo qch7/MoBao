@@ -369,7 +369,9 @@ class PptGeneratorService:
             primary=output_path,
             kind="ppt",
             assets={},
-            metadata=outline.model_dump(),
+            metadata={**outline.model_dump(), "quality": {"review": {
+                "status": "skipped", "issues": ["模板课件尚未执行独立内容审查，请人工核对"],
+            }}},
         )
 
 

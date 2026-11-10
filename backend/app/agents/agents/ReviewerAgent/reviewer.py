@@ -82,20 +82,14 @@ async def review_js_code(
         blueprint: 教学蓝图字典
         llm_configs: 可选的 LLM 配置（来自 SystemState）
     """
-    parser = PydanticOutputParser(pydantic_object=ReviewResult)
-
-    # 构建一个精简的 state 用于 create_agent_llm
-    mini_state = {"llm_configs": llm_configs or {}}
-    llm = create_agent_llm(mini_state, "reviewer")
-
-    prompt = ChatPromptTemplate.from_messages([
-        ("system", load_prompt_section("reviewer.ppt_js")),
-        ("user", "请开始审查以上 JS 代码。"),
-    ])
-
-    chain = prompt | llm | parser
-
     try:
+        parser = PydanticOutputParser(pydantic_object=ReviewResult)
+        llm = create_agent_llm({"llm_configs": llm_configs or {}}, "reviewer")
+        prompt = ChatPromptTemplate.from_messages([
+            ("system", load_prompt_section("reviewer.ppt_js")),
+            ("user", "请开始审查以上 JS 代码。"),
+        ])
+        chain = prompt | llm | parser
         result = await chain.ainvoke({
             "blueprint_json": json.dumps(blueprint, ensure_ascii=False),
             "intent_json": json.dumps(intent_dict, ensure_ascii=False),
@@ -103,16 +97,12 @@ async def review_js_code(
             "js_filename": js_filename,
             "format_instructions": parser.get_format_instructions(),
         })
-        logger.info(
-            "ReviewAgent result: passed=%s, issues_count=%d",
-            result.passed,
-            len(result.issues),
-        )
+        result.skipped = False
+        logger.info("ReviewAgent result: passed=%s, issues_count=%d", result.passed, len(result.issues))
         return result
-    except Exception as exc:
-        logger.warning("ReviewAgent 调用失败，标记为未通过以触发降级: %s", exc, exc_info=True)
+    except Exception:
+        logger.warning("ReviewAgent 调用失败，跳过脚本内容审查", exc_info=True)
         return ReviewResult(
-            passed=False,
-            issues=["审查服务异常，请人工检查生成的代码"],
-            suggestions=f"审查服务错误: {exc}",
+            passed=False, skipped=True,
+            issues=["审查服务暂不可用，请人工检查生成的代码与课件"],
         )

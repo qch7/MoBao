@@ -1,4 +1,5 @@
 import json
+import hashlib
 import logging
 import os
 import shutil
@@ -7,7 +8,7 @@ import uuid
 from pathlib import Path
 from typing import Optional
 
-from app.agents.agents.ReviewerAgent.reviewer import review_js_code
+from app.agents.agents.ReviewerAgent.reviewer import ReviewResult, review_js_code
 from app.agents.core.prompt_loader import load_prompt_section
 from app.agents.services.filename_utils import sanitize_filename
 from app.agents.services.node_sandbox import build_minimal_env, run_generated_script
@@ -18,6 +19,10 @@ from app.entity import TeachingIntent, GenerationManifest
 logger = logging.getLogger(__name__)
 
 MAX_REVIEW_ROUNDS = 2
+
+
+class CodexReviewRejected(RuntimeError):
+    """脚本内容审查未通过，调用方应回退生成。"""
 
 
 class CodexTimeoutError(RuntimeError):
@@ -116,17 +121,12 @@ class CodexPptGeneratorService:
         if js_path is None:
             raise FileNotFoundError(f"Codex did not generate expected JS file: {js_filename}")
 
+        review = ReviewResult(passed=False, skipped=True, issues=["Codex 执行超时，脚本内容审查已跳过"])
         review_rounds = 0 if codex_timed_out else MAX_REVIEW_ROUNDS
         for review_round in range(review_rounds):
             if progress_callback:
                 await progress_callback(f"正在审查 PPT 脚本 · 第 {review_round + 1} 轮")
             js_code = js_path.read_text(encoding="utf-8")
-            logger.info(
-                "[Review round %d/%d] Reviewing generated JS...",
-                review_round + 1,
-                MAX_REVIEW_ROUNDS,
-            )
-
             review = await review_js_code(
                 js_code=js_code,
                 intent_dict=intent.model_dump(),
@@ -134,40 +134,23 @@ class CodexPptGeneratorService:
                 js_filename=js_filename,
                 llm_configs=llm_configs,
             )
-
-            if review.passed:
-                logger.info("[Review round %d] Review passed", review_round + 1)
+            if review.passed or review.skipped or review_round == MAX_REVIEW_ROUNDS - 1:
                 break
-
-            logger.info(
-                "[Review round %d] Review failed with issues: %s",
-                review_round + 1,
-                review.issues,
-            )
-
             fix_prompt = self._build_fix_prompt(
-                original_js=js_code,
-                issues=review.issues,
-                suggestions=review.suggestions,
-                js_filename=js_filename,
+                original_js=js_code, issues=review.issues,
+                suggestions=review.suggestions, js_filename=js_filename,
             )
             try:
                 await self._run_codex(fix_prompt, session_workspace)
             except CodexTimeoutError:
-                logger.warning("Codex 修复轮次超时，使用当前脚本继续构建")
-                js_path = self._find_run_script(session_workspace, js_filename, unique_id) or js_path
-                break
-
+                logger.warning("Codex 修复超时，将审查当前脚本")
             js_path = self._find_run_script(session_workspace, js_filename, unique_id)
             if js_path is None:
-                logger.warning("JS file was not found after review fix round, stop reviewing")
-                break
-        else:
-            if review_rounds:
-                logger.warning(
-                    "JS still did not pass after %d review rounds, continuing to Node.js build",
-                    MAX_REVIEW_ROUNDS,
-                )
+                raise FileNotFoundError("Codex 修复后脚本不存在")
+
+        if not review.passed and not review.skipped:
+            raise CodexReviewRejected("Codex 脚本内容审查未通过。" + "；".join(review.issues)[:500])
+        script_digest = hashlib.sha256(js_path.read_bytes()).hexdigest()
 
         logger.info("Running Node.js to build PPTX: %s", js_path.name)
         if progress_callback:
@@ -209,6 +192,11 @@ class CodexPptGeneratorService:
             primary=str(final_pptx_path),
             kind="ppt",
             assets=assets,
+            metadata={"quality": {"review": {
+                "status": "skipped" if review.skipped else "passed",
+                "issues": review.issues,
+                "script_sha256": script_digest,
+            }}},
         )
 
     def _build_fix_prompt(

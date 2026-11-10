@@ -191,8 +191,11 @@ const previewableTabs = computed(() => {
 })
 
 const pptQualityWarnings = computed(() => {
-  const quality = activePptFile.value?.metadata?.quality
+  const metadata = activePptFile.value?.metadata || {}
+  const quality = metadata.quality
   const warnings = []
+  if (metadata.fallback_from) warnings.push('原引擎生成未完成，已使用模板回退生成。' + (metadata.fallback_reason || ''))
+  if (quality?.review?.status === 'failed') warnings.push('内容审查未通过，请核对课件后使用。')
   if (quality?.review?.status === 'skipped') warnings.push('内容审查已跳过，请人工核对课件内容。')
   if (quality?.layout_issue_count) warnings.push(`课件有 ${quality.layout_issue_count} 项布局检查提示，请核对预览。`)
   if (quality?.dropped_pages?.length) warnings.push(`有 ${quality.dropped_pages.length} 页构建失败，请核对课件完整性。`)

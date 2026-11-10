@@ -142,6 +142,7 @@ async def generate_ppt(
 
     used = engine
     manifest: Optional[GenerationManifest] = None
+    fallback_reason = None
     try:
         if engine == ENGINE_AGENT:
             from app.agents.services.agent_ppt_generator import agent_ppt_generator_service
@@ -172,6 +173,7 @@ async def generate_ppt(
                 llm_configs=llm_configs,
             )
     except Exception as exc:
+        fallback_reason = str(exc)[:500] or "所选引擎生成失败"
         logger.warning("%s PPT 生成失败，回退到 python-pptx: %s", ENGINES[engine]["name"], exc)
 
     if manifest is None:
@@ -187,6 +189,7 @@ async def generate_ppt(
     metadata["engine"] = used
     if used != engine:
         metadata["fallback_from"] = engine
+        metadata["fallback_reason"] = fallback_reason
     manifest.metadata = metadata
     logger.info("PPT 生成完成 | 请求引擎=%s | 实际引擎=%s | %s", engine, used, manifest.primary)
     return manifest
