@@ -6,7 +6,7 @@
 
 *笔墨丹青 · 教学相长*
 
-[![Python](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white)](https://python.org)
+[![Python](https://img.shields.io/badge/Python-3.11+-3776AB?logo=python&logoColor=white)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
 [![Vue 3](https://img.shields.io/badge/Vue-3.5+-4FC08D?logo=vuedotjs&logoColor=white)](https://vuejs.org)
 [![LangGraph](https://img.shields.io/badge/LangGraph-0.2+-1C3C3C?logo=langchain&logoColor=white)](https://langchain-ai.github.io/langgraph/)
@@ -100,7 +100,7 @@ START → [Supervisor]
               |         Tool Call         |
               +---------------------------+
                 │      │      │      │
-                │      │      │      └──→ summarize_document
+                │      │      │      └──→ pdf/word/text/video_summarizer (Skills)
                 │      │      └─────────→ inspect_pdf_page_image
                 │      └────────────────→ search_pdf_pages
                 └───────────────────────→ search_uploaded_files / web_search
@@ -124,10 +124,10 @@ START → [Supervisor]
 
 - **Supervisor**：分析用户意图，路由到 Interviewer（继续对话）或 Architect（生成蓝图）
 - **Interviewer**：多轮引导教师完善 13 项教学要素，并采用 ReAct 风格的“思考 → 工具调用 → 观察 → 继续追问/总结”流程
-- **Interviewer 工具能力**：按需调用 `search_uploaded_files`、`web_search`、`search_pdf_pages`、`inspect_pdf_page_image`、文档摘要工具，对附件、网页资料、教材 PDF 页面和页面截图内容进行检索与解析
+- **Interviewer 工具能力**：按需调用 `search_uploaded_files`、`web_search`、`search_pdf_pages`、`inspect_pdf_page_image`，以及由 `backend/app/agents/skills/*/SKILL.md` 自动注册的 `pdf_summarizer` / `word_summarizer` / `text_summarizer` / `video_summarizer`（视频摘要需配置百度语音识别），对附件、网页资料、教材 PDF 页面和页面截图内容进行检索与解析
 - **Interviewer 工具回灌机制**：工具返回结果会被追加回当前节点上下文，供模型继续生成追问、澄清、阶段性总结与教学意图补全，而不是只做一次静态检索
 - **Architect**：将结构化教学意图转化为课件蓝图
-- **Reviewer**：Agent 引擎下对照蓝图审查构建出的课件内容；Codex 引擎下审查生成的 pptxgenjs 脚本；审查意见回灌给引擎修改
+- **Reviewer**（不在对话图中，由 PPT 引擎调用）：Agent 引擎下对照蓝图审查构建出的课件内容；Codex 引擎下审查生成的 pptxgenjs 脚本；审查意见回灌给引擎修改
 - **Agent PPT 引擎**：工具调用循环（写页面 / 局部修改 / 构建 / 结束），页面在 Node.js 权限沙箱中构建，根据报错、越界、文字溢出、重叠报告自行修正
 
 ---
@@ -136,8 +136,8 @@ START → [Supervisor]
 
 ### 环境要求
 
-- Python 3.10+
-- Node.js 18+
+- Python 3.11+
+- Node.js 25+（PPT Agent / Codex 引擎；仅用 python-pptx 时 18+ 即可）
 - PostgreSQL 15+（需安装 pgvector 扩展）
 - Redis 5+
 - MinIO（对象存储服务）
@@ -250,7 +250,17 @@ PPT 生成引擎在前端「个人中心 → 模型配置 → PPT 生成引擎�
 | `codex` Codex 引擎 | Codex CLI 编写完整 pptxgenjs 脚本，经审查后在同一沙箱中构建；约 15–20 分钟 | 安装并登录 Codex CLI，`CODEX_ENABLED=true` |
 | `python-pptx` 模板快速生成 | 大模型生成大纲后套用固定模板；约 1 分钟 | 无 |
 
-`agent` 和 `codex` 都需要先在 `backend/pptxgenjs` 下执行 `npm ci`，并要求 Node.js ≥ 20（推荐 ≥ 25）。
+`agent` 和 `codex` 都需要先在 `backend/pptxgenjs` 下执行 `npm ci`，并要求 Node.js ≥ 25：更早版本的权限模型不限制网络，默认拒绝执行生成脚本并回退到 python-pptx（本机可信环境可设 `PPT_ALLOW_NODE_WITHOUT_NET_PERMISSION=true`）。
+
+生成任务在独立 Worker 中执行，默认每个 Worker 同时处理 `GENERATION_WORKER_CONCURRENCY=2` 个任务；需要更多并发时可关闭 `GENERATION_WORKER_ENABLED`，另起多个 `python -m app.workers.courseware` 进程（任务通过数据库行锁分配）。
+
+**公网部署前请确认**（启动日志会对仍在使用默认值的配置给出提醒）：
+
+- 修改 MinIO / PostgreSQL 默认账号密码，备份 `data/.jwt_secret` 与 `data/.data_key`（用户 API Key 加密密钥，丢失后需重新填写）
+- 按需关闭开放注册 `ALLOW_REGISTRATION=false`，调整每日生成次数 `GENERATION_DAILY_LIMIT_PER_USER`；登录与注册已有进程内限流，多实例部署时还需在网关层限流
+- 用户填写的模型地址默认只允许公网地址（`ALLOW_PRIVATE_MODEL_ENDPOINTS`）
+- Node.js 权限模型不能抵御恶意代码，生成 Worker 应运行在容器或低权限账号中，并限制出站网络
+- 生产环境设置 `ENABLE_API_DOCS=false`，并在 HTTPS 反向代理之后运行（此时开启 `TRUST_PROXY_HEADERS`）
 
 ### 5. 前端配置
 
@@ -455,13 +465,13 @@ mobao/
 |------|------|------|
 | 认证 | `POST /api/auth/register` · `POST /api/auth/login` · `GET /api/auth/me` | 部分 |
 | 个人中心 | `GET/PUT /api/profile/me` · `CRUD /api/profile/cards` · `CRUD /api/profile/api-keys` | ✔️ |
-| 对话 | `POST /api/chat/send` · `GET /api/chat/sessions` | ✔️ |
-| Graph 对话 | `POST /api/graph-chat/send` (SSE Streaming) | ✔️ |
+| 对话（已弃用） | `POST /api/chat/send` · `GET /api/chat/sessions` | ✔️ |
+| Graph 对话 | `POST /api/agent/chat/send` (SSE Streaming) · `GET /api/agent/chat/sessions` | ✔️ |
 | 文件 | `POST /api/files/upload` · `GET /api/files/{id}` | ✔️ |
-| 课件 | `POST /api/courseware/generate` · 版本管理 · 下载 · 编辑 | ✔️ |
-| 知识库 | `POST /api/knowledge/upload` · `GET /api/knowledge/search` · 个人知识库 CRUD | ✔️ |
+| 课件 | `POST /api/courseware/tasks`（异步任务）· `POST /api/courseware/generate` · 版本管理 · 下载 · 编辑 | ✔️ |
+| 知识库 | `POST /api/knowledge/system/upload` · `GET /api/knowledge/search` · 个人知识库 CRUD | ✔️ |
 | 工作空间 | `GET /api/workspace/*` | ✔️ |
-| 语音合成 | `POST /api/tts/synthesize` | ✔️ |
+| 语音合成 | `GET/POST /api/tts` | ✔️ |
 
 > 完整文档见 [API_DOCUMENTATION.md](docs/API_DOCUMENTATION.md) 或 Swagger UI (`/docs`)
 
@@ -476,7 +486,9 @@ mobao/
 - **SupervisorAgent**：分析对话上下文，决策路由（继续采访 / 生成蓝图 / 结束）
 - **ChatAgent (Interviewer)**：基于 SOUL.md 系统提示，采用 ReAct 架构按需调用附件检索、网页搜索、PDF 页面检索与页面解析等工具，多轮引导教师明确教学意图
 - **ArchitectAgent**：将结构化意图转化为可执行的课件蓝图 (Blueprint)
-- **ReviewerAgent**：审查与质量控制
+- **ReviewerAgent**：在 PPT 引擎内对照蓝图审查课件内容 / 脚本，不是对话图的节点
+
+对话图本身是 `START → Supervisor → Interviewer | Architect → END` 的单轮路由；Interviewer 的“思考 → 工具 → 观察”循环在节点内部完成（最多 4 轮工具调用）。课件生成不经过对话图，由前端提交到持久化任务队列。
 
 ### 多层记忆体系
 
@@ -495,7 +507,7 @@ mobao/
 - 文档显示索引状态及已完成的向量块数量。索引失败保留文本，可由个人文档拥有者或系统库管理员重建，同模型重试只补齐失败块，模型配置变更需完整重建。历史索引按实际向量数量回填状态，完整的旧索引继续可用。
 - **会话 RAG**：当前对话上下文向量化检索
 - **跨会话 RAG**：长期记忆，带时间衰减权重
-- **多模态 RAG**：ColPALI 引擎，PDF 页面级视觉向量检索
+- **多模态 RAG**：ColPALI 引擎，PDF 页面级视觉向量检索（仓库只包含检索端；页面库 `documents` / `pages` 表与页面截图需另行导入，未导入时该工具返回空结果）
 
 ---
 

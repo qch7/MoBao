@@ -20,6 +20,20 @@ from app.entity.schemas import (
     ApiKeyResponse,
 )
 from app.services.auth_service import get_current_user
+from app.services.url_guard import check_public_http_url
+from app.config import settings
+
+
+async def _ensure_safe_base_url(base_url: str) -> None:
+    """服务端会主动请求用户填写的模型地址，必须防止被用来访问内网。"""
+    if not (base_url or "").strip():
+        return
+    reason = await check_public_http_url(base_url, allow_private=settings.ALLOW_PRIVATE_MODEL_ENDPOINTS)
+    if reason:
+        raise HTTPException(
+            status_code=400,
+            detail=f"模型地址不可用：{reason}（本地部署模型需在 .env 中开启 ALLOW_PRIVATE_MODEL_ENDPOINTS）",
+        )
 
 logger = logging.getLogger(__name__)
 
@@ -356,6 +370,7 @@ async def create_api_key(
 ):
     """新增 API Key 配置"""
     from app.entity.db import DBUserApiKey
+    await _ensure_safe_base_url(req.base_url)
     # 如果设为激活，先取消相同 config_type 和 model_type 下其他激活
     if req.is_active:
         await db.execute(
@@ -409,6 +424,7 @@ async def update_api_key(
 ):
     """更新 API Key 配置"""
     from app.entity.db import DBUserApiKey
+    await _ensure_safe_base_url(req.base_url)
     result = await db.execute(
         select(DBUserApiKey)
         .where(DBUserApiKey.id == key_id, DBUserApiKey.user_id == user.id)

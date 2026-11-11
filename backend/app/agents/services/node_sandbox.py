@@ -11,6 +11,10 @@
 3. 真正生效的超时（超时即终止进程）。
 
 低于 Node 20 的版本没有权限模型，此时拒绝执行生成脚本（调用方会回退到 python-pptx）。
+Node 20–24 的权限模型不限制网络，默认同样拒绝，除非显式开启 PPT_ALLOW_NODE_WITHOUT_NET_PERMISSION。
+
+注意：Node.js 官方说明权限模型是防止可信代码误操作的“安全带”，不能抵御恶意代码。
+公网部署时仍应把 Worker 放进容器 / 低权限账号，并限制其出站网络。
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ import os
 import re
 import shutil
 import subprocess
+from app.config import settings
 from app.services.managed_process import run_process
 from functools import lru_cache
 from pathlib import Path
@@ -67,7 +72,22 @@ def _node_major_version() -> int:
     return int(match.group(1)) if match else 0
 
 
+def node_policy_problem(major: int) -> Optional[str]:
+    """当前 Node 版本按安全策略不能执行生成脚本时返回原因。"""
+    if major < 20:
+        return f"Node.js v{major} 不支持权限模型，需要 Node.js >= 20（推荐 >= 25）"
+    if major < 25 and not settings.PPT_ALLOW_NODE_WITHOUT_NET_PERMISSION:
+        return (
+            f"Node.js v{major} 的权限模型不限制网络访问，默认拒绝执行生成脚本；"
+            "请升级到 Node.js >= 25，或在可信环境中开启 PPT_ALLOW_NODE_WITHOUT_NET_PERMISSION"
+        )
+    return None
+
+
 def _permission_flag(major: int) -> str:
+    problem = node_policy_problem(major)
+    if problem:
+        raise NodeSandboxError(problem)
     if major >= 22:
         return "--permission"
     if major >= 20:
@@ -91,7 +111,7 @@ def _build_command(js_path: Path, runtime_root: Path, workdir: Path) -> list[str
         raise NodeSandboxError("node CLI was not found in PATH")
 
     major = _node_major_version()
-    command = [node_bin, _permission_flag(major)]
+    command = [node_bin, _permission_flag(major), f"--max-old-space-size={settings.PPT_SCRIPT_MAX_MEMORY_MB}"]
     if major < 25:
         logger.warning(
             "Node.js v%s 的权限模型不限制网络访问，生成脚本仍可发起网络请求；建议升级到 Node.js >= 25",

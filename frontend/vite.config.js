@@ -27,7 +27,10 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: {
-          live2d: ['live2d-render']
+          live2d: ['live2d-render'],
+          vue: ['vue', 'vue-router', 'pinia'],
+          'element-plus': ['element-plus', '@element-plus/icons-vue'],
+          markdown: ['marked', 'katex', 'dompurify'],
         }
       }
     }

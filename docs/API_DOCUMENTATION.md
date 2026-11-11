@@ -4,6 +4,8 @@
 > **基础地址**: `http://localhost:8000`  
 > **Swagger UI**: [http://localhost:8000/docs](http://localhost:8000/docs)  
 > **ReDoc**: [http://localhost:8000/redoc](http://localhost:8000/redoc)
+>
+> 本文档为手工维护的概览，字段以运行中服务的 `/docs`（OpenAPI）为准；生产环境可用 `ENABLE_API_DOCS=false` 关闭在线文档。
 
 ---
 
@@ -441,7 +443,9 @@ Authorization: Bearer <access_token>
 
 基于对话中确认的教学意图，生成 PPT、Word 教案和互动小游戏。
 
-### `POST /api/courseware/generate` — 生成课件
+### `POST /api/courseware/tasks` — 提交生成任务（推荐）
+
+生成在独立 Worker 中排队执行，接口立即返回 `202` 和任务对象，前端轮询进度。可带 `Idempotency-Key` 请求头（UUID）防止重复提交；同一会话已有进行中的任务时直接返回该任务。
 
 **请求体** `GenerateRequest`：
 
@@ -452,34 +456,58 @@ Authorization: Bearer <access_token>
 | `generate_word` | `boolean` | 否 | `true` | 是否生成 Word 教案 |
 | `generate_game` | `boolean` | 否 | `false` | 是否生成互动游戏 |
 | `game_type` | `string` | 否 | `"quiz"` | 游戏类型：`quiz` / `matching` / `sorting` |
+| `enable_web_search` | `boolean` | 否 | `false` | PPT Agent 是否可联网搜索 |
 
-**请求示例**：
+**响应示例**（任务对象，`GET` 接口返回同样结构）：
 ```json
 {
+  "id": "5f0c...",
   "session_id": "a1b2c3d4-...",
-  "generate_ppt": true,
-  "generate_word": true,
-  "generate_game": true,
-  "game_type": "quiz"
+  "courseware_id": "9a8b7c6d-...",
+  "status": "running",
+  "stage": "正在生成PPT 课件",
+  "steps": {
+    "context": {"label": "资料整理", "status": "completed"},
+    "ppt": {"label": "PPT 课件", "status": "running", "detail": "PPT Agent 第 3 轮 · 已编写 2 页"},
+    "word": {"label": "Word 教案", "status": "pending"}
+  },
+  "failed": {},
+  "retryable": false,
+  "recovery_count": 0
 }
 ```
 
-**响应示例**：
-```json
-{
-  "id": "cw-9a8b7c6d-...",
-  "status": "completed",
-  "ppt_path": "./data/outputs/a1b2c3d4.pptx",
-  "word_path": "./data/outputs/a1b2c3d4.docx",
-  "game_path": "./data/outputs/a1b2c3d4_game.html",
-  "message": "课件生成成功！"
-}
-```
+`status` 取值：`queued` / `running` / `completed` / `partial_success` / `failed`。完成的步骤带 `file_ids`，用 `GET /api/courseware/files/{file_id}/download` 下载。
 
 **错误**：
 - `404` — 会话不存在
 - `400` — 教学意图未确定
-- `500` — 课件生成失败
+- `409` — `Idempotency-Key` 已用于不同的请求
+- `422` — 未选择任何生成内容
+- `429` — 超过每日生成次数（`GENERATION_DAILY_LIMIT_PER_USER`，默认 20 次 / 24 小时）
+
+### `GET /api/courseware/tasks/latest?session_id=...` — 会话最新任务
+
+### `GET /api/courseware/tasks/{task_id}` — 查询任务进度
+
+### `POST /api/courseware/tasks/{task_id}/retry` — 只重试失败的产物
+
+---
+
+### `POST /api/courseware/generate` — 同步生成（兼容旧前端）
+
+请求体同上。内部同样进入任务队列，接口等待任务结束后返回；超过 `GENERATION_TASK_TIMEOUT × 2` 秒仍未结束时返回 `504`，此时任务仍在后台继续。
+
+**响应示例**：
+```json
+{
+  "id": "9a8b7c6d-...",
+  "status": "completed",
+  "files": [{"id": "...", "kind": "ppt", "filename": "分数的认识_ab12cd34.pptx"}],
+  "failed": {},
+  "message": "课件生成完成"
+}
+```
 
 ---
 

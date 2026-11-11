@@ -108,19 +108,15 @@ async def upload_file(
     db: AsyncSession = Depends(get_db),
 ):
     """上传参考资料文件"""
+    temp_paths: list[str] = []
     try:
         from app.services.minio_service import minio_service
         # 存储不可用时尽早返回，免得用户等文件解析完才看到错误
         if not await asyncio.to_thread(lambda: minio_service.available):
             raise StorageUnavailableError(storage_unavailable_message())
 
-        # 如果没有提供 session_id，则创建一个新会话；提供了则必须是当前用户自己的会话
-        if not session_id:
-            new_session = DBChatSession(user_id=user.id, title="新课件对话")
-            db.add(new_session)
-            await db.flush()
-            session_id = str(new_session.id)
-        else:
+        # 提供了 session_id 则必须是当前用户自己的会话；未提供时在解析成功后再创建，失败不留空会话
+        if session_id:
             owned = await db.execute(
                 select(DBChatSession.id).where(
                     DBChatSession.id == _parse_uuid(session_id, field_name="session_id"),
@@ -129,6 +125,9 @@ async def upload_file(
             )
             if owned.scalar_one_or_none() is None:
                 raise HTTPException(status_code=404, detail="会话不存在")
+        llm_configs = await get_active_llm_configs_for_user(user.id, db)
+        # 解析（含视觉/语音模型调用）可能持续数分钟：先结束事务，把连接还给连接池
+        await db.commit()
 
         # 读取文件内容（限制大小）
         content = await read_upload_limited(file)
@@ -137,6 +136,7 @@ async def upload_file(
 
         # 先保存到本地临时文件，供解析器使用
         tmp_path = os.path.join(tempfile.gettempdir(), f"{file_id}{ext}")
+        temp_paths.append(tmp_path)
         with open(tmp_path, "wb") as f:
             f.write(content)
 
@@ -144,6 +144,7 @@ async def upload_file(
         if ext.lower() == ".ppt":
             try:
                 tmp_path = await asyncio.to_thread(_convert_ppt_to_pptx, tmp_path)
+                temp_paths.append(tmp_path)
                 ext = ".pptx"
                 logger.info("PPT 文件已转换为 PPTX: %s -> %s", file.filename, tmp_path)
                 with open(tmp_path, "rb") as f:
@@ -157,7 +158,6 @@ async def upload_file(
 
         # 解析文件内容
         file_type = use_file_type if use_file_type else file_parser_service.detect_file_type(file.filename)
-        llm_configs = await get_active_llm_configs_for_user(user.id, db)
         selected_parser_config = None
         if file_type in (FileType.IMAGE, FileType.VIDEO, FileType.AUDIO):
             selected_parser_config = file_parser_service.choose_parser_llm_config(file_type, llm_configs)
@@ -187,9 +187,19 @@ async def upload_file(
             content_type=content_type,
         )
 
-        # 删除本地临时文件
-        if os.path.exists(tmp_path):
-            os.remove(tmp_path)
+        if session_id:
+            # 解析期间会话可能已被删除，重新确认归属
+            still_owned = await db.scalar(select(DBChatSession.id).where(
+                DBChatSession.id == uuid.UUID(session_id), DBChatSession.user_id == user.id,
+            ))
+            if still_owned is None:
+                await asyncio.to_thread(minio_service.delete_file, minio_service.files_bucket, object_name)
+                raise HTTPException(status_code=404, detail="会话不存在")
+        else:
+            new_session = DBChatSession(user_id=user.id, title="新课件对话")
+            db.add(new_session)
+            await db.flush()
+            session_id = str(new_session.id)
 
         # 创建数据库记录（file_path 存 MinIO object_name）
         db_file = DBUploadedFile(
@@ -222,6 +232,13 @@ async def upload_file(
     except Exception as e:
         logger.exception("文件上传失败: %s", e)
         raise HTTPException(status_code=500, detail=f"文件上传失败: {str(e)}")
+    finally:
+        # 解析失败或 .ppt 转换后，原始/转换文件都要删除，避免用户资料残留在系统临时目录
+        for path in temp_paths:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
 
 
 @router.get("/batch")

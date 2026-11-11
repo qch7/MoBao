@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 import anyio
 from app.services.knowledge_selection import selection_snapshot
 
@@ -35,6 +35,14 @@ class TaskOwnershipLost(RuntimeError):
 
 class TaskLeaseExpired(RuntimeError):
     """心跳持续失败，执行者主动放弃租约并等待恢复。"""
+
+
+class ProgressPersistenceLost(BaseException):
+    """进度无法持久化时中止生成。
+
+    继承 BaseException：PPT 引擎的 ``except Exception`` 回退逻辑不会吞掉它而继续消费模型请求；
+    也不是 CancelledError，不会被误当成 Worker 关闭信号导致整个进程退出。
+    """
 
 
 def serialize_task(task: DBGenerationTask) -> dict:
@@ -99,6 +107,9 @@ async def submit_task(db, request: GenerateRequest, user_id, task_id=None, retry
         await db.commit()
         return active
 
+    if not retry_of:
+        await _enforce_daily_quota(db, user_id)
+
     courseware = await db.scalar(
         select(DBCoursewareResult).where(DBCoursewareResult.session_id == session.id)
         .order_by(DBCoursewareResult.created_at.desc()).limit(1)
@@ -124,6 +135,21 @@ async def submit_task(db, request: GenerateRequest, user_id, task_id=None, retry
     db.add(task)
     await db.commit()
     return task
+
+
+async def _enforce_daily_quota(db, user_id):
+    """限制每个用户 24 小时内新建的生成任务数（失败项重试不计入），防止开放注册后被刷模型额度。"""
+    limit = settings.GENERATION_DAILY_LIMIT_PER_USER
+    if limit <= 0:
+        return
+    used = await db.scalar(select(func.count()).select_from(DBGenerationTask).where(
+        DBGenerationTask.user_id == user_id,
+        DBGenerationTask.retry_of_id.is_(None),
+        DBGenerationTask.created_at >= utcnow() - timedelta(hours=24),
+    ))
+    if used >= limit:
+        await db.rollback()
+        raise HTTPException(status_code=429, detail=f"24 小时内最多生成 {limit} 次课件，请稍后再试")
 
 
 async def get_owned_task(db, task_id, user_id):
@@ -251,6 +277,17 @@ def _result_status(steps):
     return "partial_success" if successes else "failed"
 
 
+async def _renew_lease(task_id, worker_id):
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(update(DBGenerationTask).where(
+            DBGenerationTask.id == task_id, DBGenerationTask.worker_id == worker_id,
+            DBGenerationTask.status == "running",
+        ).values(heartbeat_at=utcnow()))
+        await db.commit()
+        if result.rowcount == 0:
+            raise TaskOwnershipLost("任务已被回收")
+
+
 async def _heartbeat(task_id, worker_id):
     last_success = time.monotonic()
     while True:
@@ -259,15 +296,9 @@ async def _heartbeat(task_id, worker_id):
         if remaining <= 0:
             raise TaskLeaseExpired("无法续约，等待任务恢复")
         try:
-            async with asyncio.timeout(remaining):
-                async with AsyncSessionLocal() as db:
-                    result = await db.execute(update(DBGenerationTask).where(
-                        DBGenerationTask.id == task_id, DBGenerationTask.worker_id == worker_id,
-                        DBGenerationTask.status == "running",
-                    ).values(heartbeat_at=utcnow()))
-                    await db.commit()
-                    if result.rowcount == 0:
-                        raise TaskOwnershipLost("任务已被回收")
+            # 用 wait_for 而不是 asyncio.timeout（3.11+），避免在旧版本上 AttributeError 被下面的
+            # except Exception 吞掉、导致每个任务都在租约到期后被回收。
+            await asyncio.wait_for(_renew_lease(task_id, worker_id), timeout=remaining)
             last_success = time.monotonic()
         except TaskOwnershipLost:
             raise
@@ -336,7 +367,7 @@ async def _execute_task(task):
             await save_progress(task.id, task.worker_id, steps, message)
         except Exception as exc:
             # 进度失去持久化能力时停止生成，避免引擎回退后继续消费模型请求。
-            raise asyncio.CancelledError("无法保存任务进度") from exc
+            raise ProgressPersistenceLost("无法保存任务进度") from exc
 
     context["progress_callback"] = ppt_progress
     for kind in OUTPUT_LABELS:
@@ -387,13 +418,16 @@ async def run_task(task):
             execution.result()
         else:
             heartbeat.result()
-    except (Exception, asyncio.CancelledError) as exc:
+    except (Exception, asyncio.CancelledError, ProgressPersistenceLost) as exc:
         failure = exc
     finally:
         heartbeat.cancel()
         execution.cancel()
         with anyio.CancelScope(shield=True):
             await asyncio.gather(execution, heartbeat, return_exceptions=True)
+    if isinstance(failure, ProgressPersistenceLost):
+        # 任务被删除/回收时只需停止；否则（数据库暂时不可用）交给恢复逻辑重新排队。
+        failure = failure.__cause__ if isinstance(failure.__cause__, TaskOwnershipLost) else TaskLeaseExpired(str(failure))
     with anyio.CancelScope(shield=True):
         if isinstance(failure, TaskOwnershipLost):
             logger.info("生成任务 %s 已回收，停止执行", task.id)
@@ -412,7 +446,11 @@ async def run_task(task):
 
 async def wait_for_result(task_id, user_id):
     """保留原 /generate 的同步响应格式，执行过程同样进入持久化队列。"""
+    # 排队 + 执行 + 一次自动恢复的余量；Worker 未运行时不再无限挂起请求
+    deadline = time.monotonic() + settings.GENERATION_TASK_TIMEOUT * 2
     while True:
+        if time.monotonic() > deadline:
+            raise HTTPException(status_code=504, detail="课件仍在生成或排队中，请到生成任务列表查看进度")
         async with AsyncSessionLocal() as db:
             task = await get_owned_task(db, task_id, user_id)
             if task.status not in ACTIVE_STATUSES:

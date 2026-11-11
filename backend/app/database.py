@@ -53,6 +53,8 @@ async def init_db():
             await conn.run_sync(Base.metadata.create_all)
             from app.services.schema_migrations import apply_migrations
             await apply_migrations(conn)
+            from app.services.secret_box import encrypt_legacy_api_keys
+            await encrypt_legacy_api_keys(conn)
 
         logger.info("数据库初始化完成（pgvector 扩展 + 所有表）")
     except Exception as e:

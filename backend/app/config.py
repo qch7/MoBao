@@ -108,9 +108,28 @@ class Settings(BaseSettings):
     ADMIN_USERNAME: str = "admin"
     ADMIN_PASSWORD: Optional[str] = None
 
+    # 注册与登录防护
+    ALLOW_REGISTRATION: bool = True             # 公网部署且只给固定用户使用时建议关闭
+    LOGIN_MAX_FAILURES: int = 10                # 同一 IP + 用户名在窗口内允许的失败次数
+    LOGIN_FAILURE_WINDOW_SECONDS: int = 900
+    REGISTER_MAX_PER_IP: int = 5                # 同一 IP 在窗口内允许的注册次数
+    REGISTER_WINDOW_SECONDS: int = 3600
+    TRUST_PROXY_HEADERS: bool = False           # 位于可信反向代理之后时开启，按 X-Forwarded-For 识别客户端 IP
+
+    # 用户自定义模型地址：默认只允许公网地址，防止被用来探测内网（SSRF）。
+    # 本机运行 Ollama / vLLM 等本地模型时设为 true。
+    ALLOW_PRIVATE_MODEL_ENDPOINTS: bool = False
+
+    # 用户 API Key 加密存储密钥（Fernet）。未配置时自动生成并保存到 data/.data_key——丢失后已保存的 Key 无法解密
+    DATA_ENCRYPTION_KEY: Optional[str] = None
+
+    # 是否开放 /docs、/redoc 接口文档
+    ENABLE_API_DOCS: bool = True
+
     # 请求限制
     MAX_UPLOAD_MB: int = 50          # 单个上传文件大小上限
     TTS_MAX_CHARS: int = 1000        # 单次语音合成的最大字数
+    GENERATION_DAILY_LIMIT_PER_USER: int = 20   # 每个用户 24 小时内可新建的生成任务数，0 表示不限
 
     # MinIO 配置
     MINIO_ENDPOINT: str = "localhost:9010"
@@ -129,9 +148,14 @@ class Settings(BaseSettings):
     PPT_ENGINE: str = "agent"
     PPT_RUNTIME_DIR: str = "./pptxgenjs"         # pptxgenjs 运行时（node_modules + pptxgenjs_helpers）
     PPT_SCRIPT_TIMEOUT: int = 120                # 单次构建 / 执行脚本的超时（秒）
+    PPT_SCRIPT_MAX_MEMORY_MB: int = 1024         # 生成脚本的 V8 堆上限
+    # Node.js < 25 的权限模型不限制网络，默认拒绝执行生成脚本（回退到 python-pptx）；
+    # 仅在本机开发等可信环境下设为 true
+    PPT_ALLOW_NODE_WITHOUT_NET_PERMISSION: bool = False
 
     # 默认随 API 启动独立生成 Worker，生产环境可关闭后单独运行 app.workers.courseware。
     GENERATION_WORKER_ENABLED: bool = True
+    GENERATION_WORKER_CONCURRENCY: int = 2       # 单个 Worker 同时执行的任务数（受模型并发额度与机器内存限制）
     GENERATION_TASK_TIMEOUT: int = 2700
 
     # Agent 引擎

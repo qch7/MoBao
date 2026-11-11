@@ -7,6 +7,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from pgvector.sqlalchemy import Vector
 from app.database import Base
 from app.config import settings
+from app.services.secret_box import EncryptedString
 
 
 def _utcnow() -> datetime:
@@ -144,8 +145,9 @@ class DBUserApiKey(Base):
     provider_name: Mapped[str] = mapped_column(
         String(100), nullable=False, default=""
     )
+    # 加密存储（enc:v1: 前缀），读取时自动解密
     api_key: Mapped[str] = mapped_column(
-        String(500), nullable=False, default=""
+        EncryptedString(500), nullable=False, default=""
     )
     base_url: Mapped[str] = mapped_column(
         String(500), nullable=False, default=""

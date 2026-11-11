@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import ipaddress
 import json
 import logging
 import re
@@ -25,6 +24,7 @@ from app.agents.skills.base import SkillBase
 from app.agents.skills.llm_utils import summarize_with_llm
 from app.config import settings
 from app.services.minio_service import minio_service
+from app.services.url_guard import check_public_http_url
 
 logger = logging.getLogger(__name__)
 
@@ -496,28 +496,9 @@ class VideoSummarizerBaiduSkill(SkillBase):
         return cleaned[:80]
 
 
-_PROXY_FAKE_IP_NETS = (ipaddress.ip_network("198.18.0.0/15"), ipaddress.ip_network("2001:2::/48"))
-
-
 async def _validate_video_url(url: str) -> Optional[str]:
     """video_url 由模型给出（可能受上传文档或网页内容影响），只放行指向公网的 http(s) 链接。"""
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https") or not parsed.hostname:
-        return "只支持 http/https 视频链接"
-    if parsed.username or parsed.password:
-        return "视频链接不能包含账号信息"
-    try:
-        infos = await asyncio.to_thread(socket.getaddrinfo, parsed.hostname, parsed.port or None)
-    except (socket.gaierror, UnicodeError, ValueError):
-        return "无法解析视频链接的域名"
-    for info in infos:
-        ip = ipaddress.ip_address(info[4][0].split("%", 1)[0])
-        if any(ip in net for net in _PROXY_FAKE_IP_NETS):
-            # 本机代理（Clash 等 fake-ip 模式）把所有域名解析到测试保留段，真实目标由代理决定，无法在此校验
-            continue
-        if not ip.is_global or ip.is_multicast:
-            return "不允许访问内网或保留地址"
-    return None
+    return await check_public_http_url(url)
 
 
 async def _run(cmd: list[str], *, timeout: float = 60) -> Tuple[int, str, str]:

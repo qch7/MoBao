@@ -159,6 +159,25 @@ def warn_missing_embedding_config() -> None:
         )
 
 
+def warn_insecure_defaults() -> None:
+    """启动时提示仍在使用公开默认值的配置，监听公网地址时尤其危险。"""
+    problems = []
+    if (settings.MINIO_ACCESS_KEY, settings.MINIO_SECRET_KEY) == ("admin", "12345678"):
+        problems.append("MinIO 仍在使用默认账号 admin/12345678")
+    if "postgres:postgres@" in settings.DATABASE_URL:
+        problems.append("数据库仍在使用默认密码 postgres")
+    if settings.ALLOW_PRIVATE_MODEL_ENDPOINTS:
+        problems.append("已允许用户填写内网模型地址（ALLOW_PRIVATE_MODEL_ENDPOINTS）")
+    if settings.PPT_ALLOW_NODE_WITHOUT_NET_PERMISSION:
+        problems.append("已允许在不限制网络的 Node.js 上执行生成脚本")
+    if not problems:
+        return
+    exposed = settings.HOST not in ("127.0.0.1", "localhost", "::1")
+    log = app_logger.error if exposed else app_logger.warning
+    for problem in problems:
+        log("安全配置提醒：%s%s", problem, "（当前监听所有网卡，请在 .env 中修改）" if exposed else "")
+
+
 def log_ppt_engines() -> None:
     """启动时列出各 PPT 引擎在本机是否可用，便于排查。"""
     from app.agents.services.ppt_engines import list_engines
@@ -185,6 +204,7 @@ async def app_lifespan(application: FastAPI):
         app_logger.warning(f"Redis 连接失败，将使用降级模式: {e}")
 
     warn_missing_embedding_config()
+    warn_insecure_defaults()
     log_ppt_engines()
 
     worker = asyncio.create_task(supervise_worker(application.state)) if settings.GENERATION_WORKER_ENABLED else None
@@ -263,7 +283,7 @@ def register_system_routes(app: FastAPI) -> None:
         return {
             "name": settings.APP_NAME,
             "version": settings.APP_VERSION,
-            "docs": "/docs",
+            "docs": "/docs" if settings.ENABLE_API_DOCS else None,
             "status": "running",
         }
 
@@ -281,8 +301,9 @@ def create_app() -> FastAPI:
         title=settings.APP_NAME,
         version=settings.APP_VERSION,
         description="多模态 AI 互动式教学智能体 - 以教师教学思路为核心的课件共创系统",
-        docs_url="/docs",
-        redoc_url="/redoc",
+        docs_url="/docs" if settings.ENABLE_API_DOCS else None,
+        redoc_url="/redoc" if settings.ENABLE_API_DOCS else None,
+        openapi_url="/openapi.json" if settings.ENABLE_API_DOCS else None,
         lifespan=app_lifespan,
     )
     register_middleware(app)

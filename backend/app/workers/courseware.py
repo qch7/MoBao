@@ -4,6 +4,7 @@ import logging
 import sys
 import uuid
 
+from app.config import settings
 from app.database import engine
 from app.services.generation_tasks import claim_task, recover_tasks, run_task
 from app.services.storage_cleanup import process_storage_cleanup
@@ -11,21 +12,44 @@ from app.services.storage_cleanup import process_storage_cleanup
 logger = logging.getLogger(__name__)
 
 
-async def serve(worker_id):
+def _log_task_result(job: asyncio.Task) -> None:
+    if job.cancelled():
+        return
+    exc = job.exception()
+    if exc is not None:
+        logger.error("生成任务协程异常退出", exc_info=exc)
+
+
+async def serve(worker_id, concurrency=None):
+    """同一 Worker 内最多并发执行 concurrency 个任务；每个任务各自心跳续约。"""
+    slots = max(1, concurrency or settings.GENERATION_WORKER_CONCURRENCY)
+    running: set[asyncio.Task] = set()
     try:
         while True:
             try:
                 await recover_tasks()
                 await process_storage_cleanup()
-                task = await claim_task(worker_id)
-                if task:
-                    await run_task(task)
-                else:
-                    await asyncio.sleep(2)
+                while len(running) < slots:
+                    task = await claim_task(worker_id)
+                    if task is None:
+                        break
+                    job = asyncio.create_task(run_task(task))
+                    job.add_done_callback(_log_task_result)
+                    running.add(job)
             except Exception:
                 logger.exception("生成 Worker 处理失败，稍后重试")
                 await asyncio.sleep(5)
+                continue
+            if running:
+                done, _ = await asyncio.wait(running, timeout=2, return_when=asyncio.FIRST_COMPLETED)
+                running.difference_update(done)
+            else:
+                await asyncio.sleep(2)
     finally:
+        for job in running:
+            job.cancel()
+        # run_task 在取消时会把任务交还队列，等它们收尾后再释放连接池
+        await asyncio.gather(*running, return_exceptions=True)
         await engine.dispose()
 
 

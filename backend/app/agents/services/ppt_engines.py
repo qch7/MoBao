@@ -47,13 +47,13 @@ def _runtime_dir() -> Path:
 
 
 def _node_runtime_problem() -> Optional[str]:
-    from app.agents.services.node_sandbox import _node_binary, _node_major_version
+    from app.agents.services.node_sandbox import _node_binary, _node_major_version, node_policy_problem
 
     if not _node_binary():
         return "服务器未安装 Node.js"
-    major = _node_major_version()
-    if major < 20:
-        return f"服务器 Node.js 版本过低（v{major}），需要 20 及以上"
+    problem = node_policy_problem(_node_major_version())
+    if problem:
+        return problem
     if not (_runtime_dir() / "node_modules" / "pptxgenjs").is_dir():
         return f"PPT 运行时依赖未安装（需在 backend/{settings.PPT_RUNTIME_DIR.lstrip('./')} 下执行 npm ci）"
     return None

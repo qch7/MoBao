@@ -133,10 +133,13 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
-import VueOfficeDocx from '@vue-office/docx'
-import '@vue-office/docx/lib/index.css'
-import VueOfficePptx from '@vue-office/pptx'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
+// Office 预览库体积很大，只在真正打开 PPT / Word 预览时再加载
+const VueOfficeDocx = defineAsyncComponent(() => Promise.all([
+  import('@vue-office/docx'),
+  import('@vue-office/docx/lib/index.css'),
+]).then(([mod]) => mod.default))
+const VueOfficePptx = defineAsyncComponent(() => import('@vue-office/pptx'))
 import FileVersionTree from './FileVersionTree.vue'
 import FileAssetPanel from './FileAssetPanel.vue'
 

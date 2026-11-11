@@ -22,11 +22,12 @@
   </div>
 </template>
 <script setup>
-import { computed } from 'vue'
+import { computed, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from './stores/auth'
 import SideBar from './components/layout/SideBar.vue'
-import ThreeAmbient from './components/ThreeAmbient.vue'
+// three.js 只用于背景氛围，异步加载以免拖慢首屏
+const ThreeAmbient = defineAsyncComponent(() => import('./components/ThreeAmbient.vue'))
 
 const route = useRoute()
 const router = useRouter()
