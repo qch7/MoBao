@@ -6,6 +6,7 @@ from typing import Any, Optional
 from openai import AsyncOpenAI
 
 from app.config import settings
+from app.agents.core.http_clients import shared_async_http, shared_sync_http
 from app.entity import FileType
 
 logger = logging.getLogger(__name__)
@@ -289,7 +290,7 @@ class FileParserService:
                 base_url,
             )
 
-            client = AsyncOpenAI(api_key=api_key, base_url=base_url)
+            client = AsyncOpenAI(api_key=api_key, base_url=base_url, http_client=shared_async_http)
             messages = [
                 {
                     "role": "user",

@@ -24,6 +24,7 @@ from app.database import get_db
 from app.entity import FileType
 
 router = APIRouter(prefix="/api/files", tags=["文件管理"])
+MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 logger = logging.getLogger(__name__)
 
 
@@ -108,6 +109,26 @@ async def upload_file(
     try:
         from app.services.minio_service import minio_service
 
+        content = await file.read()
+        if file_parser_service.detect_file_type(file.filename) == FileType.OTHER:
+            raise HTTPException(status_code=400, detail="不支持的文件类型")
+        if not content:
+            raise HTTPException(status_code=400, detail="文件内容为空")
+        if len(content) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="文件超过 100 MB 上限")
+        if session_id:
+            try:
+                owned = await db.execute(
+                    select(DBChatSession.id).where(
+                        DBChatSession.id == uuid.UUID(session_id),
+                        DBChatSession.user_id == user.id,
+                    )
+                )
+            except ValueError:
+                raise HTTPException(status_code=404, detail="会话不存在")
+            if owned.scalar_one_or_none() is None:
+                raise HTTPException(status_code=404, detail="会话不存在")
+
         # 如果没有提供 session_id，则创建一个新会话
         if not session_id:
             new_session = DBChatSession(user_id=user.id, title="新课件对话")
@@ -115,8 +136,6 @@ async def upload_file(
             await db.flush()
             session_id = str(new_session.id)
 
-        # 读取文件内容
-        content = await file.read()
         file_id = str(uuid.uuid4())
         ext = os.path.splitext(file.filename)[1]
 

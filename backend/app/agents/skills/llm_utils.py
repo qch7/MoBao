@@ -14,6 +14,7 @@ from typing import List
 from openai import AsyncOpenAI
 
 from app.config import settings
+from app.agents.core.http_clients import shared_async_http, shared_sync_http
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +97,7 @@ async def chat_once(
 ) -> str:
     """单次 LLM 对话调用。"""
     cfg = _resolve_llm_config(llm_config)
-    client = AsyncOpenAI(api_key=cfg["api_key"], base_url=cfg["base_url"])
+    client = AsyncOpenAI(api_key=cfg["api_key"], base_url=cfg["base_url"], http_client=shared_async_http)
     response = await client.chat.completions.create(
         model=cfg["model"],
         messages=[

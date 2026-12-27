@@ -17,6 +17,7 @@ from app.agents.debug.prompt_debug import render_agent_prompt
 from .tool.interviewer_tools import collect_interviewer_tool_context
 from app.agents.memory.memory_formatter import format_memory_context
 from app.config import settings
+from app.agents.core.http_clients import shared_async_http, shared_sync_http
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +66,7 @@ def _create_native_openai_client(state: dict, role: str) -> AsyncOpenAI:
     return AsyncOpenAI(
         api_key=llm_config.get("api_key", settings.LLM_API_KEY),
         base_url=llm_config.get("base_url", settings.LLM_BASE_URL),
+        http_client=shared_async_http,
     )
 
 

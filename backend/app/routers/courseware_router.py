@@ -141,6 +141,10 @@ async def _get_courseware(
     user_id: _uuid.UUID,
 ) -> Optional[DBCoursewareResult]:
     """从数据库获取课件记录（带用户归属校验）"""
+    try:
+        _uuid.UUID(str(courseware_id))
+    except ValueError:
+        return None
     result = await db.execute(
         select(DBCoursewareResult)
         .join(DBChatSession, DBCoursewareResult.session_id == DBChatSession.id)
@@ -172,7 +176,10 @@ async def _collect_context(
         if msg.attachments:
             for file_id in msg.attachments:
                 file_result = await db.execute(
-                    select(DBUploadedFile).where(DBUploadedFile.id == file_id)
+                    select(DBUploadedFile).where(
+                        DBUploadedFile.id == file_id,
+                        DBUploadedFile.user_id == session.user_id,
+                    )
                 )
                 uploaded = file_result.scalar_one_or_none()
                 if uploaded and uploaded.extracted_content:
@@ -328,9 +335,23 @@ def _serialize_output_file(f: DBOutputedFile) -> dict:
 
 # ─── API 路由 ──────────────────────────────────────────────
 
+_active_generations: set[str] = set()  # 单进程部署下的会话级生成占用标记
+
+
 @router.post("/generate")
 async def generate_courseware(request: GenerateRequest, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    """生成课件（PPT/Word/小游戏）"""
+    """生成课件（PPT/Word/小游戏）；同一会话同一时刻只允许一个生成任务"""
+    key = f"{user.id}:{request.session_id}"
+    if key in _active_generations:
+        raise HTTPException(status_code=409, detail="该会话正在生成课件，请等待完成后再试")
+    _active_generations.add(key)
+    try:
+        return await _run_generation(request, user, db)
+    finally:
+        _active_generations.discard(key)
+
+
+async def _run_generation(request: GenerateRequest, user: DBUser, db: AsyncSession):
     # 获取会话和教学意图（带归属校验）
     result = await db.execute(
         select(DBChatSession).where(
@@ -683,6 +704,10 @@ async def _get_output_file(
     user_id: _uuid.UUID,
 ) -> DBOutputedFile:
     """获取产出文件记录（带用户归属校验）"""
+    try:
+        _uuid.UUID(str(file_id))
+    except ValueError:
+        raise HTTPException(status_code=404, detail="文件不存在")
     result = await db.execute(
         select(DBOutputedFile).where(
             DBOutputedFile.id == file_id,

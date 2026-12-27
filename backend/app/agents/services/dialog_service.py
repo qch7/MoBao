@@ -24,6 +24,10 @@ def _utcnow() -> datetime:
 
 def _derive_session_title(session: DBChatSession) -> str:
     """Derive a readable session title from teaching intent when available."""
+    # 教师手动改过的标题优先；系统默认标题才按教学意图推导
+    default_title = DBChatSession.__table__.c.title.default.arg if DBChatSession.__table__.c.title.default else None
+    if session.title and session.title not in {default_title, "新建对话", "新课件对话", "新对话"}:
+        return session.title
     intent = session.teaching_intent or {}
     subject = intent.get("subject") or ""
     topic = intent.get("topic") or ""
@@ -166,6 +170,11 @@ async def extract_teaching_intent(
 async def get_session(db: AsyncSession, session_id: str, user_id: Optional[_uuid.UUID] = None) -> Optional[ChatSession]:
     """获取会话（转换为 Pydantic 模型）"""
     from app.agents.services.memory_service import get_bound_profile, list_active_memories
+
+    try:
+        _uuid.UUID(str(session_id))
+    except ValueError:
+        return None
 
     stmt = (
         select(DBChatSession)

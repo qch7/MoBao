@@ -14,6 +14,7 @@ from app.agents.core.state import SystemState
 from app.agents.debug.prompt_debug import render_agent_prompt
 from app.agents.memory.memory_formatter import format_memory_context
 from app.config import settings
+from app.agents.core.http_clients import shared_async_http, shared_sync_http
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +39,7 @@ def _create_native_openai_client(state: dict, role: str) -> AsyncOpenAI:
     return AsyncOpenAI(
         api_key=api_key,
         base_url=base_url,
+        http_client=shared_async_http,
     )
 
 def _get_model_name(state: dict, role: str) -> str:
@@ -216,6 +218,13 @@ async def supervisor_node(state: SystemState) -> dict:
     
     if result.get("next_node") not in VALID_ROUTES:
         result["next_node"] = "interviewer"
+
+    # 详细设计：Architect 以完整意图为输入；必填要素未齐时先由 Interviewer 抽取并追问
+    if result["next_node"] == "architect":
+        from app.agents.agents.ChatAgent.interviewer import _find_missing_fields
+
+        if _find_missing_fields(teacher_intent):
+            result["next_node"] = "interviewer"
 
     route = result["next_node"]
     stage = {

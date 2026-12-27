@@ -4,6 +4,7 @@ import logging
 from typing import List, Dict, Optional, AsyncGenerator
 from openai import AsyncOpenAI
 from app.config import settings
+from app.agents.core.http_clients import shared_async_http, shared_sync_http
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,7 @@ class LLMService:
         self.client = AsyncOpenAI(
             api_key=actual_key,
             base_url=actual_url,
+            http_client=shared_async_http,
         )
         self.model = model or settings.LLM_MODEL
         logger.info(
@@ -153,6 +155,7 @@ class LLMService:
             client = AsyncOpenAI(
                 api_key=settings.EMBEDDING_API_KEY or settings.LLM_API_KEY,
                 base_url=settings.EMBEDDING_BASE_URL or settings.LLM_BASE_URL,
+                http_client=shared_async_http,
             )
             response = await client.embeddings.create(
                 model=settings.EMBEDDING_MODEL,

@@ -170,7 +170,8 @@ def register_routes(app: FastAPI) -> None:
     app.include_router(TTS_router.router)
 
 def register_static_mounts(app: FastAPI) -> None:
-    app.mount("/outputs", StaticFiles(directory=settings.OUTPUT_DIR), name="outputs")
+    # 产物只经鉴权接口访问，不再挂载静态目录
+    os.makedirs(settings.OUTPUT_DIR, exist_ok=True)
 
 
 def register_system_routes(app: FastAPI) -> None:
