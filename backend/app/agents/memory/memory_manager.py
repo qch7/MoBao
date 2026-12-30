@@ -4,7 +4,7 @@
 整合会话管理、短期记忆、摘要记忆，实现会话与记忆的绑定和隔离。
 """
 import inspect
-from typing import Optional, List, Dict, Any, Tuple, Callable, Awaitable
+from typing import Optional, List, Dict, Any, Callable, Awaitable
 import redis.asyncio as redis
 
 from app.config import settings
@@ -84,8 +84,7 @@ class MemoryManager:
         role: str,
         content: str,
         metadata: Optional[Dict[str, Any]] = None,
-        summary_generator: Optional[Callable[..., Awaitable[str]]] = None,
-    ) -> Tuple[int, Optional[Dict[str, Any]]]:
+    ) -> int:
         """
         添加消息到记忆系统
         
@@ -96,27 +95,16 @@ class MemoryManager:
             metadata: 元数据
             
         Returns:
-            (当前消息数量, 本次生成的摘要信息)
+            当前消息数量
         """
-        count, removed_messages = await self.short_term.add_message(
+        count = await self.short_term.add_message(
             session_id=session_id,
             role=role,
             content=content,
             metadata=metadata,
         )
         await self._refresh_memory_ttls(session_id)
-
-        summary_record: Optional[Dict[str, Any]] = None
-        if removed_messages:
-            summary_record = await self.summarize_messages(
-                session_id=session_id,
-                messages_to_summarize=removed_messages,
-                summary_generator=summary_generator,
-                metadata={"trigger": "window_overflow"},
-            )
-            await self._refresh_memory_ttls(session_id)
-
-        return count, summary_record
+        return count
     
     async def get_context(
         self,

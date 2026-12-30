@@ -74,8 +74,6 @@ async def add_message_to_memory(
     role: str,
     content: str,
     metadata: Optional[Dict[str, Any]] = None,
-    *,
-    llm_configs: Optional[Dict[str, Any]],
 ) -> int:
     """
     添加消息到记忆系统
@@ -90,20 +88,9 @@ async def add_message_to_memory(
         当前消息数量
     """
     manager = await get_memory_manager()
-    count, summary_info = await manager.add_message(
-        session_id=session_id,
-        role=role,
-        content=content,
-        metadata=metadata,
-        summary_generator=partial(_generate_llm_summary, llm_configs=llm_configs),
+    return await manager.add_message(
+        session_id=session_id, role=role, content=content, metadata=metadata,
     )
-    if summary_info:
-        logger.info(
-            "Session %s compacted memory automatically | summarized_messages=%s",
-            session_id,
-            summary_info.get("message_count", 0),
-        )
-    return count
 
 
 async def get_memory_context(
@@ -463,10 +450,7 @@ async def check_and_summarize(
         metadata={"trigger": "manual_check"},
     )
 
-    await manager.short_term.trim_to_size(
-        session_id=session_id,
-        size=settings.MEMORY_WINDOW_SIZE,
-    )
+    await manager.short_term.drop_oldest(session_id, len(messages_to_summarize))
     logger.info(
         "Session %s: Created summary from %s overflow messages",
         session_id,

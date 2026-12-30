@@ -13,6 +13,7 @@ from app.config import settings
 from app.entity import ChatRequest
 from app.entity.db import DBChatMessage, DBChatSession
 from app.routers import graph_chat_router
+from app.services.background_jobs import BackgroundJobs, background_jobs
 
 
 class ChatPersistenceTests(unittest.IsolatedAsyncioTestCase):
@@ -33,6 +34,7 @@ class ChatPersistenceTests(unittest.IsolatedAsyncioTestCase):
             self.stack.enter_context(patch.object(service.rag_service, name, AsyncMock(return_value='')))
 
     async def asyncTearDown(self):
+        await background_jobs.drain(timeout=5)
         self.stack.close()
         await self.case.asyncTearDown()
 
@@ -102,12 +104,13 @@ class ChatPersistenceTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(service, 'get_graph', return_value=self.graph()), \
                 patch.object(service, 'get_active_llm_configs_for_user', AsyncMock(return_value=configs)):
             events = [event async for event in service.stream_graph_chat(self.request(), self.case.user.id)]
+            await background_jobs.drain(timeout=5)
         self.assertIn('final', events[-1])
         user_id = str(self.case.user.id)
         self.assertEqual(memory_service.silently_update_long_term_profile.call_args.kwargs['user_id'], user_id)
         self.assertEqual(memory_service.get_memory_context.call_args.kwargs['user_id'], user_id)
         for name in ('silently_update_long_term_profile', 'silently_extract_active_memories',
-                     'extract_long_term_rag_memory', 'add_message_to_memory', 'check_and_summarize'):
+                     'extract_long_term_rag_memory', 'check_and_summarize'):
             for call in getattr(memory_service, name).call_args_list:
                 self.assertEqual(call.kwargs['llm_configs'], configs, name)
             getattr(memory_service, name).assert_awaited()
@@ -118,6 +121,7 @@ class ChatPersistenceTests(unittest.IsolatedAsyncioTestCase):
                 json={'session_id': str(self.case.session.id), 'message': 'synthetic', 'knowledge_source': 'none'})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()['message'], 'saved reply')
+        await background_jobs.drain(timeout=5)
         memory_service.silently_update_long_term_profile.assert_awaited_once()
         self.assertEqual([row.status for row in await self.messages()], ['completed', 'completed'])
 
@@ -129,26 +133,29 @@ class ChatPersistenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 500)
         self.assertEqual((await self.messages())[1].status, 'failed')
 
-    async def test_disconnect_during_memory_indexing_keeps_completed_reply(self):
-        started = asyncio.Event()
+    async def test_slow_memory_work_does_not_delay_the_reply(self):
+        release = asyncio.Event()
+        finished = []
 
-        async def slow_summary(*args, **kwargs):
-            started.set()
-            await asyncio.Event().wait()
+        async def slow(*args, **kwargs):
+            await release.wait()
+            finished.append(True)
+            return {}
 
         async def consume():
-            async for _ in service.stream_graph_chat(self.request(), self.case.user.id):
-                pass
+            return [event async for event in service.stream_graph_chat(self.request(), self.case.user.id)]
 
         with patch.object(service, 'get_graph', return_value=self.graph()), \
-                patch.object(memory_service, 'check_and_summarize', slow_summary):
-            job = asyncio.create_task(consume())
-            await asyncio.wait_for(started.wait(), timeout=10)
-            job.cancel()
-            await asyncio.gather(job, return_exceptions=True)
-        rows = await self.messages()
-        self.assertEqual(len(rows), 2)
-        self.assertEqual((rows[1].status, rows[1].content), ('completed', 'saved reply'))
+                patch.object(memory_service, 'silently_extract_active_memories', slow), \
+                patch.object(memory_service, 'check_and_summarize', slow):
+            events = await asyncio.wait_for(consume(), timeout=10)
+            self.assertIn('final', events[-1])
+            self.assertEqual(finished, [])
+            release.set()
+            await background_jobs.drain(timeout=5)
+        self.assertEqual(len(finished), 2)
+        service.rag_service.add_session_turn.assert_awaited_once()
+        self.assertEqual(service.rag_service.add_session_turn.call_args.kwargs['turn_index'], 1)
 
     async def test_memory_failure_does_not_break_the_reply(self):
         with patch.object(service, 'get_graph', return_value=self.graph()), \
@@ -176,6 +183,33 @@ class ChatPersistenceTests(unittest.IsolatedAsyncioTestCase):
             response = await self.case.client.post('/api/agent/chat/send', headers=self.case.headers,
                 json={'session_id': str(session.id), 'message': 'synthetic'})
         self.assertEqual(response.status_code, 404)
+
+
+class BackgroundJobTests(unittest.IsolatedAsyncioTestCase):
+    async def test_same_key_runs_in_order_and_failures_do_not_block(self):
+        jobs, log, gate = BackgroundJobs(), [], asyncio.Event()
+
+        async def first():
+            await gate.wait()
+            log.append('first')
+            raise RuntimeError('synthetic')
+
+        async def record(name):
+            log.append(name)
+
+        jobs.submit('a', first)
+        jobs.submit('a', lambda: record('second'))
+        await jobs.submit('b', lambda: record('other'))
+        self.assertEqual(log, ['other'])
+        gate.set()
+        await jobs.drain(timeout=5)
+        self.assertEqual(log, ['other', 'first', 'second'])
+
+    async def test_drain_cancels_jobs_after_timeout(self):
+        jobs = BackgroundJobs()
+        task = jobs.submit('a', asyncio.Event().wait)
+        await jobs.drain(timeout=0.01)
+        self.assertTrue(task.cancelled())
 
 
 class ReplyExtractorTests(unittest.TestCase):

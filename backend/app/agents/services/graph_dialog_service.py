@@ -18,6 +18,7 @@ from app.agents.services import memory_service
 from app.agents.services.rag_service import rag_service
 from app.config import settings
 from app.database import AsyncSessionLocal
+from app.services.background_jobs import background_jobs
 from app.services.knowledge_selection import save_knowledge_selection
 from app.services.upload_utils import filter_owned_file_ids
 from app.agents.services.dialog_service import get_or_create_session, refreshed_session_title
@@ -261,7 +262,7 @@ class _ReplyExtractor:
         return reply[sent:]
 
 
-async def _prepare_session_memory(db, session, request: ChatRequest, user_id, is_new_session: bool, llm_configs) -> None:
+async def _prepare_session_memory(db, session, request: ChatRequest, user_id, is_new_session: bool) -> None:
     """登记 Redis 会话、绑定身份卡并写入用户消息；Redis 不可用时降级。"""
     session_id = str(session.id)
     try:
@@ -279,13 +280,13 @@ async def _prepare_session_memory(db, session, request: ChatRequest, user_id, is
                 await memory_service.bind_profile_to_session(session_id, profile)
     except Exception as exc:
         logger.warning("Redis memory system unavailable: %s", exc)
-    await _remember_message(session_id, "user", request.message, llm_configs, {"file_ids": request.file_ids})
+    await _remember_message(session_id, "user", request.message, {"file_ids": request.file_ids})
 
 
-async def _remember_message(session_id: str, role: str, content: str, llm_configs, metadata: dict | None = None) -> None:
+async def _remember_message(session_id: str, role: str, content: str, metadata: dict | None = None) -> None:
     try:
         await memory_service.add_message_to_memory(
-            session_id=session_id, role=role, content=content, metadata=metadata, llm_configs=llm_configs,
+            session_id=session_id, role=role, content=content, metadata=metadata,
         )
     except Exception as exc:
         logger.warning("Failed to add %s message to memory: %s", role, exc)
@@ -327,7 +328,7 @@ async def _run_memory_command(command: str, payload: str, session_id: str) -> tu
 
 
 async def _learn_from_user_message(session_id: str, user_id, text: str, llm_configs) -> None:
-    """从用户消息提取本会话主动记忆和跨会话长期画像。两次模型调用互不依赖，并发执行以免拖慢首字。"""
+    """从用户消息提取本会话主动记忆和跨会话长期画像，供后续轮次使用。"""
     results = await asyncio.gather(
         memory_service.silently_extract_active_memories(
             session_id=session_id, user_text=text, llm_configs=llm_configs,
@@ -432,38 +433,37 @@ def _session_updates(session, state: dict) -> dict:
     return values
 
 
-async def _index_completed_turn(db, session_id: str, user_id, message: str, reply: str, llm_configs) -> None:
-    """回复入库后的记忆归档；任何一步失败都不影响已保存的回复。"""
-    await _remember_message(session_id, "assistant", reply, llm_configs)
+async def _index_completed_turn(session_id: str, user_id, turn_index: int, message: str, reply: str, llm_configs) -> None:
+    """回复送达后的记忆归档，在后台使用独立的数据库会话；任何一步失败都不影响已保存的回复。"""
     try:
         await memory_service.check_and_summarize(session_id, llm_configs=llm_configs)
     except Exception as exc:
         logger.warning("Failed to check and summarize: %s", exc)
 
     try:
-        turn_index = await _get_user_turn_count(db, _uuid.UUID(session_id))
-        await rag_service.add_session_turn(
-            db=db, session_id=session_id, turn_index=turn_index,
-            user_message=message, assistant_message=reply, metadata={"source": "chat_round"},
-        )
-        await db.commit()
+        async with AsyncSessionLocal() as db:
+            await rag_service.add_session_turn(
+                db=db, session_id=session_id, turn_index=turn_index,
+                user_message=message, assistant_message=reply, metadata={"source": "chat_round"},
+            )
+            await db.commit()
 
         extracted = await memory_service.extract_long_term_rag_memory(
             user_text=message, assistant_text=reply, llm_configs=llm_configs,
         )
         if extracted.get("should_store"):
-            await rag_service.add_long_term_memory(
-                db=db, user_id=str(user_id), source_session_id=session_id, turn_index=turn_index,
-                content=extracted.get("memory", ""),
-                metadata={
-                    "source": "chat_round_summary",
-                    "category": extracted.get("category"),
-                    "importance": extracted.get("importance"),
-                },
-            )
-            await db.commit()
+            async with AsyncSessionLocal() as db:
+                await rag_service.add_long_term_memory(
+                    db=db, user_id=str(user_id), source_session_id=session_id, turn_index=turn_index,
+                    content=extracted.get("memory", ""),
+                    metadata={
+                        "source": "chat_round_summary",
+                        "category": extracted.get("category"),
+                        "importance": extracted.get("importance"),
+                    },
+                )
+                await db.commit()
     except Exception as exc:
-        await db.rollback()
         logger.warning("Failed to index conversation memory: %s", exc)
 
 
@@ -493,7 +493,7 @@ async def _run_chat_turn(
     session_id, message_id = str(session.id), user_msg.id
     yield {"type": "session", "session_id": session_id, "message_id": str(message_id)}
 
-    await _prepare_session_memory(db, session, request, user_id, is_new_session, llm_configs)
+    await _prepare_session_memory(db, session, request, user_id, is_new_session)
 
     command, payload = _extract_memory_command(request.message)
     if command:
@@ -502,7 +502,7 @@ async def _run_chat_turn(
             session_id=session.id, role=MessageRole.ASSISTANT.value, reply_to_id=message_id, content=reply,
         ))
         await db.commit()
-        await _remember_message(session_id, "assistant", reply, llm_configs, {"memory_command": command})
+        await _remember_message(session_id, "assistant", reply, {"memory_command": command})
         intent = TeachingIntent(**session.teaching_intent) if session.teaching_intent else None
         yield {"type": "chunk", "content": reply}
         yield {"type": "final", "data": ChatResponse(
@@ -514,7 +514,10 @@ async def _run_chat_turn(
 
     # 结束读事务，模型调用期间不占用数据库连接
     await db.commit()
-    await _learn_from_user_message(session_id, user_id, request.message, llm_configs)
+    # 本轮输入已在提示词中，提取结果只影响后续轮次，因此与回复并行，不拖慢首字
+    learning = background_jobs.submit(
+        f"learn:{session_id}", lambda: _learn_from_user_message(session_id, user_id, request.message, llm_configs),
+    )
     memory_context = await _load_memory_context(session_id, user_id)
     rag_context = await _build_rag_context(db, session, request, user_id)
     state = _initial_state(session, request, rag_context, memory_context, llm_configs)
@@ -549,10 +552,22 @@ async def _run_chat_turn(
     values = _session_updates(session, final_state)
     if values:
         await db.execute(update(DBChatSession).where(DBChatSession.id == session.id).values(**values))
-    # 先保存完整回复，再做较慢的记忆归档：此时断线也不会丢失回复
     await db.commit()
+    active_memories = (memory_context or {}).get("active_memories", [])
     if reply:
-        await _index_completed_turn(db, session_id, user_id, request.message, reply, llm_configs)
+        await _remember_message(session_id, "assistant", reply)
+        turn_index = await _get_user_turn_count(db, session.id)
+        await db.commit()
+        # 摘要、向量化和长期记忆提炼较慢，回复送达后在后台按轮次依次执行
+        background_jobs.submit(f"index:{session_id}", lambda: _index_completed_turn(
+            session_id, user_id, turn_index, request.message, reply, llm_configs,
+        ))
+    # 提取通常早于回复完成，此时把刚记住的内容一并返回；没完成也不等
+    if learning.done():
+        try:
+            active_memories = await memory_service.list_active_memories(session_id)
+        except Exception as exc:
+            logger.warning("Failed to list active memories: %s", exc)
 
     intent = TeachingIntent(**final_state["teacher_intent"]) if final_state.get("teacher_intent") else None
     suggested_actions = []
@@ -573,6 +588,6 @@ async def _run_chat_turn(
         user_confirmation_required=bool(final_state.get("user_confirmation_required", False)),
         tool_summary=final_state.get("tool_summary", ""),
         tool_sources=final_state.get("tool_sources", []),
-        active_memories=(memory_context or {}).get("active_memories", []),
+        active_memories=active_memories,
         bound_profile=(memory_context or {}).get("bound_profile"),
     )}

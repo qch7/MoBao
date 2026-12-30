@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings, BASE_DIR
 from app.database import init_db
+from app.services.background_jobs import background_jobs
 from app.routers import (
     auth_router,
     generation_task_router,
@@ -214,6 +215,7 @@ async def app_lifespan(application: FastAPI):
         if worker:
             worker.cancel()
             await asyncio.gather(worker, return_exceptions=True)
+        await background_jobs.drain(timeout=20)
         await redis_manager.disconnect()
         app_logger.info("Redis 连接已关闭")
 

@@ -5,7 +5,7 @@
 """
 import json
 from datetime import datetime, timezone
-from typing import Optional, List, Dict, Any, Tuple
+from typing import Optional, List, Dict, Any
 import redis.asyncio as redis
 
 from app.config import settings
@@ -31,9 +31,9 @@ class ShortTermMemory:
         role: str,
         content: str,
         metadata: Optional[Dict[str, Any]] = None,
-    ) -> Tuple[int, List[Dict[str, Any]]]:
+    ) -> int:
         """
-        添加消息到短期记忆
+        添加消息到短期记忆。超出窗口的旧消息先保留，由 memory_service.check_and_summarize 压缩进摘要后再移除。
         
         Args:
             session_id: 会话ID
@@ -42,7 +42,7 @@ class ShortTermMemory:
             metadata: 额外元数据
             
         Returns:
-            (当前窗口内的消息数量, 因窗口裁剪移除的消息列表)
+            当前保留的消息数量
         """
         key = self._memory_key(session_id)
         
@@ -55,18 +55,10 @@ class ShortTermMemory:
         
         await self.redis.lpush(key, json.dumps(message))
         
-        count = await self.redis.llen(key)
-        removed_messages: List[Dict[str, Any]] = []
-        while count > self.window_size:
-            removed = await self.redis.rpop(key)
-            if not removed:
-                break
-            removed_messages.append(json.loads(removed))
-            count -= 1
-
+        # 摘要持续失败时的兜底上限，避免无限增长
+        await self.redis.ltrim(key, 0, self.window_size * 4 - 1)
         await self.redis.expire(key, self.expire_seconds)
-
-        return count, removed_messages
+        return await self.redis.llen(key)
     
     async def get_messages(
         self,
@@ -78,17 +70,14 @@ class ShortTermMemory:
         
         Args:
             session_id: 会话ID
-            limit: 限制返回数量，None 表示返回全部
+            limit: 限制返回数量，None 表示返回全部（含尚未压缩进摘要的旧消息）
             
         Returns:
             消息列表（按时间正序）
         """
         key = self._memory_key(session_id)
         
-        if limit is None:
-            limit = self.window_size
-        
-        messages = await self.redis.lrange(key, 0, limit - 1)
+        messages = await self.redis.lrange(key, 0, -1 if limit is None else limit - 1)
         
         result = []
         for msg_json in messages:
@@ -185,32 +174,7 @@ class ShortTermMemory:
         
         return result
     
-    async def trim_to_size(self, session_id: str, size: Optional[int] = None) -> List[Dict[str, Any]]:
-        """
-        裁剪记忆到指定大小，返回被移除的消息
-        
-        Args:
-            session_id: 会话ID
-            size: 目标大小，None 表示使用默认窗口大小
-            
-        Returns:
-            被移除的消息列表
-        """
-        if size is None:
-            size = self.window_size
-        
-        key = self._memory_key(session_id)
-        current_size = await self.redis.llen(key)
-        
-        if current_size <= size:
-            return []
-        
-        removed_count = current_size - size
-        removed_messages = []
-        
-        for _ in range(removed_count):
-            removed = await self.redis.rpop(key)
-            if removed:
-                removed_messages.append(json.loads(removed))
-        
-        return removed_messages
+    async def drop_oldest(self, session_id: str, count: int) -> None:
+        """移除最旧的 count 条消息。按条数而不是目标长度移除，压缩期间新到的消息不会被误删。"""
+        if count > 0:
+            await self.redis.ltrim(self._memory_key(session_id), 0, -count - 1)
