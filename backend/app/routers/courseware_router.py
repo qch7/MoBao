@@ -13,6 +13,7 @@ from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
+from app.routers.path_ids import reject_malformed_ids
 from app.entity import GenerateRequest, ModifyRequest, CoursewareStatus, TeachingIntent, GenerationManifest
 from app.entity.db import DBChatSession, DBCoursewareResult, DBUser, DBOutputedFile
 from sqlalchemy import text
@@ -30,7 +31,7 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/courseware", tags=["课件生成"])
+router = APIRouter(prefix="/api/courseware", tags=["课件生成"], dependencies=[Depends(reject_malformed_ids)])
 
 # ─── 常量与工具函数 ────────────────────────────────────────
 

@@ -9,6 +9,7 @@ from langchain_core.prompts import ChatPromptTemplate
 from openai import AsyncOpenAI
 
 from app.agents.core.json_utils import LLMJSONError, parse_llm_json
+from app.agents.core.intent import find_missing_fields
 from app.agents.core.llm_factory import create_agent_llm
 from app.agents.core.openai_client import create_openai_client
 from app.agents.core.prompt_loader import load_prompt_section
@@ -221,6 +222,10 @@ async def supervisor_node(state: SystemState) -> dict:
         )
     
     if result.get("next_node") not in VALID_ROUTES:
+        result["next_node"] = "interviewer"
+
+    # Architect 以完整意图为输入；必填要素未齐时先由 Interviewer 抽取并追问
+    if result["next_node"] == "architect" and find_missing_fields(teacher_intent):
         result["next_node"] = "interviewer"
 
     route = result["next_node"]

@@ -22,17 +22,32 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _derive_session_title(session: DBChatSession) -> str:
-    """Derive a readable session title from teaching intent when available."""
-    intent = session.teaching_intent or {}
+_DEFAULT_TITLES = {"新建对话", "新课件对话", "新对话"}
+
+
+def _title_from_intent(intent: Optional[dict]) -> str:
+    intent = intent or {}
     subject = intent.get("subject") or ""
     topic = intent.get("topic") or ""
     grade_level = intent.get("grade_level") or ""
 
     parts = [part for part in [grade_level, subject, topic] if part]
-    if parts:
-        return " - ".join(parts)[:255]
-    return session.title or "新建对话"
+    return " - ".join(parts)[:255]
+
+
+def _derive_session_title(session: DBChatSession) -> str:
+    """教师手动改过的标题优先，系统默认标题才按教学意图推导。"""
+    if session.title and session.title not in _DEFAULT_TITLES:
+        return session.title
+    return _title_from_intent(session.teaching_intent) or session.title or "新建对话"
+
+
+def refreshed_session_title(session: DBChatSession, new_intent: dict) -> Optional[str]:
+    """意图更新后需要写回的标题；手动改过的标题返回 None，自动生成的标题继续跟随意图。"""
+    generated = not session.title or session.title in _DEFAULT_TITLES \
+        or session.title == _title_from_intent(session.teaching_intent)
+    title = _title_from_intent(new_intent)
+    return title if generated and title and title != session.title else None
 
 async def get_or_create_session(
     db: AsyncSession, session_id: Optional[str] = None, user_id: Optional[_uuid.UUID] = None
@@ -169,6 +184,11 @@ async def extract_teaching_intent(
 async def get_session(db: AsyncSession, session_id: str, user_id: Optional[_uuid.UUID] = None) -> Optional[ChatSession]:
     """获取会话（转换为 Pydantic 模型）"""
     from app.agents.services.memory_service import get_bound_profile, list_active_memories
+
+    try:
+        _uuid.UUID(str(session_id))
+    except ValueError:
+        return None
 
     stmt = (
         select(DBChatSession)

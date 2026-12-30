@@ -20,7 +20,7 @@ from app.config import settings
 from app.database import AsyncSessionLocal
 from app.services.knowledge_selection import save_knowledge_selection
 from app.services.upload_utils import filter_owned_file_ids
-from app.agents.services.dialog_service import _derive_session_title, get_or_create_session
+from app.agents.services.dialog_service import get_or_create_session, refreshed_session_title
 from app.agents.services.llm_service import get_active_llm_configs_for_user
 
 logger = logging.getLogger(__name__)
@@ -406,10 +406,10 @@ def _session_updates(session, state: dict) -> dict:
     if state.get("blueprint"):
         values["blueprint"] = state["blueprint"]
     if state.get("teacher_intent"):
-        values["teaching_intent"] = session.teaching_intent = state["teacher_intent"]
-        title = _derive_session_title(session)
-        if title and title != session.title:
+        title = refreshed_session_title(session, state["teacher_intent"])
+        if title:
             values["title"] = title
+        values["teaching_intent"] = session.teaching_intent = state["teacher_intent"]
     return values
 
 

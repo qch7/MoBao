@@ -5,13 +5,14 @@ from fastapi import APIRouter, Depends, Header
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.routers.path_ids import reject_malformed_ids
 from app.database import get_db
 from app.entity import GenerateRequest
 from app.entity.db import DBGenerationTask, DBUser
 from app.services.auth_service import get_current_user
 from app.services.generation_tasks import get_owned_task, retry_task, serialize_task, submit_task
 
-router = APIRouter(prefix="/api/courseware/tasks", tags=["生成任务"])
+router = APIRouter(prefix="/api/courseware/tasks", tags=["生成任务"], dependencies=[Depends(reject_malformed_ids)])
 
 
 @router.post("", status_code=202)

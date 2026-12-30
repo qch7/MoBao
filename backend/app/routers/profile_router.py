@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, Depends, UploadFile, File
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.routers.path_ids import reject_malformed_ids
 from app.database import get_db
 from app.entity.db import DBUser, DBTeacherProfile
 from app.entity.schemas import (
@@ -37,7 +38,7 @@ async def _ensure_safe_base_url(base_url: str) -> None:
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/profile", tags=["个人中心"])
+router = APIRouter(prefix="/api/profile", tags=["个人中心"], dependencies=[Depends(reject_malformed_ids)])
 
 
 # ─── 辅助：DB → Pydantic ───────────────────────────────────

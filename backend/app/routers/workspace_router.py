@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc, func, case, union_all, literal, or_, text
 
+from app.routers.path_ids import reject_malformed_ids
 from app.agents.services import dialog_service
 from app.entity.db import (
     DBChatSession,
@@ -26,7 +27,7 @@ from app.entity.db import (
 from app.services.auth_service import get_current_user
 from app.database import get_db
 
-router = APIRouter(prefix="/api/workspace", tags=["工作台"])
+router = APIRouter(prefix="/api/workspace", tags=["工作台"], dependencies=[Depends(reject_malformed_ids)])
 
 
 # ─── 全局统计 ───────────────────────────────────────────────

@@ -2,6 +2,7 @@
 import logging
 from fastapi import APIRouter, HTTPException, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.routers.path_ids import reject_malformed_ids
 from app.entity import ChatRequest, ChatResponse, ChatSessionUpdateRequest
 from app.entity.db import DBUser
 from app.agents.services import graph_dialog_service, dialog_service
@@ -10,7 +11,7 @@ from app.database import get_db
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/chat", tags=["对话交互（已弃用）"])
+router = APIRouter(prefix="/api/chat", tags=["对话交互（已弃用）"], dependencies=[Depends(reject_malformed_ids)])
 
 
 @router.post("/send", response_model=ChatResponse, deprecated=True)

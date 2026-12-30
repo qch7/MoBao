@@ -33,7 +33,8 @@ const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
 
-const isLoginPage = computed(() => route.name === 'Login')
+// 路由尚未解析完成时也按登录页处理，避免未登录时侧边栏提前请求会话列表
+const isLoginPage = computed(() => !route.name || route.name === 'Login')
 
 const handleLogout = () => {
   authStore.logout()

@@ -15,6 +15,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
+from app.routers.path_ids import reject_malformed_ids
 from app.entity import UploadedFile
 from app.entity.db import DBUploadedFile, DBUser
 from app.agents.services.file_parser_service import file_parser_service
@@ -26,7 +27,7 @@ from app.services.minio_service import StorageUnavailableError, storage_unavaila
 from app.database import get_db
 from app.entity import FileType
 
-router = APIRouter(prefix="/api/files", tags=["文件管理"])
+router = APIRouter(prefix="/api/files", tags=["文件管理"], dependencies=[Depends(reject_malformed_ids)])
 logger = logging.getLogger(__name__)
 
 
@@ -111,6 +112,8 @@ async def upload_file(
     temp_paths: list[str] = []
     try:
         from app.services.minio_service import minio_service
+        if file_parser_service.detect_file_type(file.filename or "") == FileType.OTHER:
+            raise HTTPException(status_code=400, detail="不支持的文件类型")
         # 存储不可用时尽早返回，免得用户等文件解析完才看到错误
         if not await asyncio.to_thread(lambda: minio_service.available):
             raise StorageUnavailableError(storage_unavailable_message())
@@ -131,6 +134,8 @@ async def upload_file(
 
         # 读取文件内容（限制大小）
         content = await read_upload_limited(file)
+        if not content:
+            raise HTTPException(status_code=400, detail="文件内容为空")
         file_id = str(uuid.uuid4())
         ext = safe_ext(file.filename)
 

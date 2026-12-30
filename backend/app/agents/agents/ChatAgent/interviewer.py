@@ -11,6 +11,7 @@ from langchain_core.runnables import RunnableConfig
 from openai import AsyncOpenAI
 
 from app.agents.core.json_utils import LLMJSONError, parse_llm_json
+from app.agents.core.intent import find_missing_fields
 from app.agents.core.llm_factory import create_agent_llm
 from app.agents.core.openai_client import create_openai_client
 from app.agents.core.prompt_loader import load_prompt_section
@@ -21,15 +22,6 @@ from app.agents.memory.memory_formatter import format_memory_context
 from app.config import settings
 
 logger = logging.getLogger(__name__)
-
-REQUIRED_INTENT_FIELDS = {
-    "subject": "学科",
-    "topic": "主题",
-    "grade_level": "学段",
-    "duration": "课时",
-    "teaching_goals": "教学目标",
-    "knowledge_points": "知识点",
-}
 
 # 格式指令（全中文）
 FORMAT_INSTRUCTIONS = """
@@ -48,18 +40,6 @@ FORMAT_INSTRUCTIONS = """
   }
 }
 """
-
-def _find_missing_fields(intent: dict) -> list[str]:
-    missing_fields: list[str] = []
-    for key, label in REQUIRED_INTENT_FIELDS.items():
-        value = intent.get(key)
-        if isinstance(value, list):
-            if not value:
-                missing_fields.append(label)
-            continue
-        if not value:
-            missing_fields.append(label)
-    return missing_fields
 
 def _create_native_openai_client(state: dict, role: str) -> AsyncOpenAI:
     llm_configs = state.get("llm_configs", {})
@@ -306,7 +286,7 @@ async def interviewer_node(state: SystemState, config: RunnableConfig | None = N
             "tool_sources": tool_sources,
         }
 
-    missing_fields = _find_missing_fields(new_intent)
+    missing_fields = find_missing_fields(new_intent)
     plan_steps = [
         "继续补齐教学任务的关键信息" if missing_fields else "关键信息已齐备，可以进入蓝图设计",
         "结合附件、知识库、网页搜索与 PDF 检索结果完善方案" if (rag_context or tool_context) else "基于当前对话信息完善方案",

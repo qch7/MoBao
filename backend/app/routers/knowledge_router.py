@@ -10,6 +10,7 @@ from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Depends, Q
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, delete
 
+from app.routers.path_ids import reject_malformed_ids
 from app.entity.db import (
     DBUser,
     DBKnowledgeDocument,
@@ -28,7 +29,7 @@ from app.services.upload_utils import read_upload_limited, safe_ext
 from app.services.minio_service import StorageUnavailableError, storage_unavailable_message
 from app.database import get_db
 
-router = APIRouter(prefix="/api/knowledge", tags=["知识库管理"])
+router = APIRouter(prefix="/api/knowledge", tags=["知识库管理"], dependencies=[Depends(reject_malformed_ids)])
 
 
 def generate_share_code(length: int = 8) -> str:

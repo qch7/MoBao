@@ -4,6 +4,7 @@ import logging
 from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.routers.path_ids import reject_malformed_ids
 from app.entity import ChatRequest, ChatResponse, ChatSessionUpdateRequest
 from app.entity.db import DBUser
 from app.agents.services import graph_dialog_service, dialog_service
@@ -13,7 +14,7 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/agent/chat", tags=["多智能体分发交互"])
+router = APIRouter(prefix="/api/agent/chat", tags=["多智能体分发交互"], dependencies=[Depends(reject_malformed_ids)])
 
 @router.post("/send")
 async def send_graph_message(
