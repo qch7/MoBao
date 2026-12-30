@@ -129,7 +129,8 @@ class Settings(BaseSettings):
     # 请求限制
     MAX_UPLOAD_MB: int = 50          # 单个上传文件大小上限
     TTS_MAX_CHARS: int = 1000        # 单次语音合成的最大字数
-    GENERATION_DAILY_LIMIT_PER_USER: int = 20   # 每个用户 24 小时内可新建的生成任务数，0 表示不限
+    GENERATION_DAILY_LIMIT_PER_USER: int = 20   # 每个用户 24 小时内可新建的生成和修改任务数，0 表示不限
+    CHAT_DAILY_LIMIT_PER_USER: int = 200        # 每个用户 24 小时内可发送的对话消息数，0 表示不限
 
     # MinIO 配置
     MINIO_ENDPOINT: str = "localhost:9010"

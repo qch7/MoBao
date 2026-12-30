@@ -4,7 +4,7 @@ import json
 import logging
 import re
 import uuid as _uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional, AsyncGenerator
 
 from fastapi import HTTPException
@@ -133,6 +133,24 @@ async def _save_incomplete_reply(db, session_id, user_message_id, user_id, conte
             await recovery.commit()
 
 
+async def _enforce_daily_quota(db: AsyncSession, user_id: _uuid.UUID) -> None:
+    """限制每个用户 24 小时内发送的消息数，防止开放注册后被刷模型额度。"""
+    limit = settings.CHAT_DAILY_LIMIT_PER_USER
+    if limit <= 0:
+        return
+    used = await db.scalar(
+        select(func.count(DBChatMessage.id))
+        .join(DBChatSession, DBChatMessage.session_id == DBChatSession.id)
+        .where(
+            DBChatSession.user_id == user_id,
+            DBChatMessage.role == MessageRole.USER.value,
+            DBChatMessage.created_at >= datetime.now(timezone.utc) - timedelta(hours=24),
+        )
+    )
+    if used >= limit:
+        raise HTTPException(status_code=429, detail=f"24 小时内最多发送 {limit} 条消息，请稍后再试")
+
+
 async def validate_chat_request(db: AsyncSession, request: ChatRequest, user_id: _uuid.UUID) -> None:
     """开始生成前校验会话与知识库归属，并结束事务，避免生成期间占用请求的数据库连接。"""
     if request.library_id and request.knowledge_source in ("personal", "all"):
@@ -151,6 +169,7 @@ async def validate_chat_request(db: AsyncSession, request: ChatRequest, user_id:
         ))
         if owned is None:
             raise HTTPException(status_code=404, detail="会话不存在")
+    await _enforce_daily_quota(db, user_id)
     await db.commit()
 
 

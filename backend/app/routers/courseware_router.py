@@ -3,9 +3,6 @@ import asyncio
 import logging
 import os
 from pathlib import Path
-import shutil
-import subprocess
-import tempfile
 from typing import Optional
 import uuid as _uuid
 from fastapi import APIRouter, HTTPException, Depends
@@ -14,17 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.routers.path_ids import reject_malformed_ids
-from app.entity import GenerateRequest, ModifyRequest, CoursewareStatus, TeachingIntent, GenerationManifest
+from app.entity import GenerateRequest, CoursewareStatus
 from app.entity.db import DBChatSession, DBCoursewareResult, DBUser, DBOutputedFile
 from sqlalchemy import text
-from app.agents.services.llm_service import get_active_llm_configs_for_user
-from app.agents.services.ppt_engines import generate_ppt, get_user_ppt_engine, resolve_engine
-from app.agents.services.word_generator import word_generator_service
-from app.agents.services.game_generator import game_generator_service
-from app.agents.services.editor_ppt_generator import editor_ppt_generator_service
-from app.services.courseware_service import (
-    _collect_context, _register_generation_outputs, _serialize_output_file,
-)
+from app.services.courseware_service import _serialize_output_file
+from app.services.office_converter import convert_office_file
 from app.services.auth_service import get_current_user
 from app.database import get_db
 from app.config import settings
@@ -46,74 +37,19 @@ EXTENSION_KIND_MAP = {
 }
 
 
-def _resolve_soffice_path() -> str | None:
-    configured = os.getenv("SOFFICE_PATH")
-    if configured and os.path.exists(configured):
-        return configured
-
-    discovered = shutil.which("soffice") or shutil.which("soffice.exe") or shutil.which("soffice.com")
-    if discovered:
-        return discovered
-
-    common_windows_path = Path(r"C:\Program Files\LibreOffice\program\soffice.com")
-    if common_windows_path.exists():
-        return str(common_windows_path)
-
-    return None
-
-
 def _build_preview_pdf_path(source_path: str) -> Path:
     source = Path(source_path)
     return source.with_name(f"{source.stem}.preview.pdf")
 
 
 def _convert_office_to_pdf(source_path: str) -> str:
-    soffice_path = _resolve_soffice_path()
-    if not soffice_path:
-        raise RuntimeError("LibreOffice 未安装或未配置 SOFFICE_PATH，无法生成 PDF 预览")
-
     source = Path(source_path)
     if not source.exists():
         raise FileNotFoundError(f"源文件不存在: {source}")
-
     preview_pdf = _build_preview_pdf_path(source_path)
     if preview_pdf.exists() and preview_pdf.stat().st_mtime >= source.stat().st_mtime:
         return str(preview_pdf)
-
-    with tempfile.TemporaryDirectory(prefix="courseware-preview-") as temp_dir:
-        output_dir = Path(temp_dir)
-        command = [
-            soffice_path,
-            "--headless",
-            "--convert-to",
-            "pdf",
-            "--outdir",
-            str(output_dir),
-            str(source),
-        ]
-        completed = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=120,
-        )
-        if completed.returncode != 0:
-            raise RuntimeError(
-                "LibreOffice 转 PDF 失败: "
-                f"{completed.stderr.strip() or completed.stdout.strip() or 'unknown error'}"
-            )
-
-        generated_pdf = output_dir / f"{source.stem}.pdf"
-        if not generated_pdf.exists():
-            raise RuntimeError("LibreOffice 转换已执行，但未找到输出的 PDF 文件")
-
-        preview_pdf.parent.mkdir(parents=True, exist_ok=True)
-        if preview_pdf.exists():
-            preview_pdf.unlink()
-        shutil.move(str(generated_pdf), str(preview_pdf))
-
-    return str(preview_pdf)
+    return convert_office_file(source, preview_pdf)
 
 
 async def _ensure_preview_pdf(source_path: str) -> str:
@@ -557,265 +493,3 @@ async def preview_game(courseware_id: str, user: DBUser = Depends(get_current_us
     with open(record.file_path, "r", encoding="utf-8") as f:
         content = f.read()
     return {"html": content}
-
-
-# ─── 修改重新生成 ──────────────────────────────────────────
-
-@router.post("/modify")
-async def modify_courseware(request: ModifyRequest, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    """根据教师修改意见重新生成课件（整体重做）"""
-    db_result = await _get_courseware(db, request.courseware_id, user.id)
-    if not db_result:
-        raise HTTPException(status_code=404, detail="课件不存在")
-
-    session_result = await db.execute(
-        select(DBChatSession).where(DBChatSession.id == db_result.session_id)
-    )
-    session = session_result.scalar_one_or_none()
-    if not session or not session.teaching_intent:
-        raise HTTPException(status_code=400, detail="会话或意图不存在")
-
-    intent_data = dict(session.teaching_intent)
-    intent_data["additional_notes"] = (intent_data.get("additional_notes") or "") + f"\n【修改意见】{request.modification}"
-    intent = TeachingIntent(**intent_data)
-
-    reference_summary, rag_context = await _collect_context(db, session, intent)
-    llm_configs = await get_active_llm_configs_for_user(user.id, db)
-
-    # 查询该课件已有的文件类型
-    existing_files_result = await db.execute(
-        select(DBOutputedFile.kind)
-        .where(DBOutputedFile.courseware_id == db_result.id)
-    )
-    existing_kinds = set(existing_files_result.scalars().all())
-
-    # 解析父节点：优先前端传入，兼容旧调用 fallback 取最新
-    parent_inferred = False
-
-    async def _resolve_parent(target_file_id: str | None, kind: str) -> _uuid.UUID | None:
-        nonlocal parent_inferred
-        if target_file_id:
-            return _uuid.UUID(target_file_id)
-        # Fallback：取同 session+kind 最新主产物
-        r = await db.execute(
-            select(DBOutputedFile.id)
-            .where(
-                DBOutputedFile.session_id == db_result.session_id,
-                DBOutputedFile.kind == kind,
-                DBOutputedFile.primary_file_id.is_(None),  # 仅主产物
-            )
-            .order_by(DBOutputedFile.seq.desc())
-        )
-        fid = r.scalars().first()
-        if fid:
-            parent_inferred = True
-        return fid
-
-    try:
-        all_registered: list[DBOutputedFile] = []
-
-        if "ppt" in existing_kinds:
-            ppt_parent_id = await _resolve_parent(request.target_ppt_file_id, "ppt")
-            ppt_manifest = await generate_ppt(
-                resolve_engine(await get_user_ppt_engine(db, user.id)),
-                intent=intent,
-                session_id=str(db_result.session_id),
-                reference_summary=reference_summary,
-                rag_context=rag_context,
-                blueprint=session.blueprint,
-                llm_configs=llm_configs,
-            )
-            ppt_records = await _register_generation_outputs(
-                db, ppt_manifest,
-                user_id=user.id,
-                session_id=db_result.session_id,
-                courseware_id=db_result.id,
-                parent_file_id=ppt_parent_id,
-                user_prompt=request.modification,
-            )
-            all_registered.extend(ppt_records.values())
-
-        if "word" in existing_kinds:
-            word_parent_id = await _resolve_parent(request.target_word_file_id, "word")
-            word_manifest = await word_generator_service.generate(
-                intent=intent,
-                session_id=str(db_result.session_id),
-                reference_summary=reference_summary,
-                rag_context=rag_context,
-                llm_configs=llm_configs,
-            )
-            word_records = await _register_generation_outputs(
-                db, word_manifest,
-                user_id=user.id,
-                session_id=db_result.session_id,
-                courseware_id=db_result.id,
-                parent_file_id=word_parent_id,
-                user_prompt=request.modification,
-            )
-            all_registered.extend(word_records.values())
-
-        await db.flush()
-
-        return {
-            "id": str(db_result.id),
-            "status": "completed",
-            "files": [_serialize_output_file(f) for f in all_registered],
-            "parent_inferred": parent_inferred,
-            "message": "课件已根据修改意见重新生成",
-        }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"修改失败: {str(e)}")
-
-
-@router.post("/edit")
-async def edit_courseware_via_patch(request: ModifyRequest, user: DBUser = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
-    """基于补丁机制对已有课件进行对话式修改"""
-    # 1. 查找会话
-    session_result = await db.execute(
-        select(DBChatSession).where(
-            DBChatSession.id == request.session_id,
-            DBChatSession.user_id == user.id,
-        )
-    )
-    session = session_result.scalar_one_or_none()
-    if not session:
-        raise HTTPException(status_code=404, detail="会话不存在")
-
-    # 2. 解析目标文件（前端传 target_file_id，否则 fallback 取最新主产物）
-    parent_file: DBOutputedFile | None = None
-    if request.target_file_id:
-        pf_result = await db.execute(
-            select(DBOutputedFile).where(
-                DBOutputedFile.id == _uuid.UUID(request.target_file_id),
-                DBOutputedFile.session_id == session.id,
-                DBOutputedFile.user_id == user.id,
-            )
-        )
-        parent_file = pf_result.scalar_one_or_none()
-        if not parent_file:
-            raise HTTPException(status_code=403, detail="目标文件不存在或不属于当前会话")
-    else:
-        # Fallback: 取 target_kind 的最新主产物
-        fallback_kind = request.target_kind
-        pf_result = await db.execute(
-            select(DBOutputedFile)
-            .where(
-                DBOutputedFile.session_id == session.id,
-                DBOutputedFile.kind == fallback_kind,
-                DBOutputedFile.primary_file_id.is_(None),
-            )
-            .order_by(DBOutputedFile.seq.desc())
-        )
-        parent_file = pf_result.scalars().first()
-
-    edit_manifest: GenerationManifest | None = None
-
-    if request.target_kind == "ppt":
-        # 查找该 PPT 对应的 JS 脚本（通过 primary_file_id 反查，kind='script'）
-        js_file_path: str | None = None
-        if parent_file:
-            script_result = await db.execute(
-                select(DBOutputedFile).where(
-                    DBOutputedFile.primary_file_id == parent_file.id,
-                    DBOutputedFile.kind == "script",
-                )
-            )
-            script_file = script_result.scalar_one_or_none()
-            if script_file:
-                js_file_path = script_file.file_path
-
-        if not js_file_path:
-            # Fallback: 取最新 script
-            script_file_result = await db.execute(
-                select(DBOutputedFile).where(
-                    DBOutputedFile.session_id == session.id,
-                    DBOutputedFile.kind == "script",
-                ).order_by(DBOutputedFile.created_at.desc())
-            )
-            script_file = script_file_result.scalars().first()
-            if not script_file:
-                raise HTTPException(status_code=404, detail="找不到原生成PPT脚本，无法进行基于对话的修改，请先重新生成。")
-            js_file_path = script_file.file_path
-
-        if not os.path.exists(js_file_path):
-            raise HTTPException(status_code=404, detail="PPT脚本文件在系统中已丢失")
-
-        try:
-            edit_manifest = await editor_ppt_generator_service.generate_edit(
-                session_id=str(session.id),
-                original_js_path=js_file_path,
-                user_prompt=request.modification,
-                llm_configs=await get_active_llm_configs_for_user(user.id, db),
-            )
-        except Exception as e:
-            logger.error(f"PPT修补编辑生成失败: {e}", exc_info=True)
-            raise HTTPException(status_code=500, detail=f"PPT修补编辑生成失败: {str(e)}")
-
-    elif request.target_kind == "word":
-        if not parent_file:
-            raise HTTPException(status_code=404, detail="找不到原Word教案，无法进行基于对话的修改，请先重新生成。")
-        if not parent_file.metadata_json:
-            raise HTTPException(status_code=404, detail="未找到原始Word教案的大纲数据，无法修改。")
-
-        try:
-            edit_manifest = await word_generator_service.generate_edit(
-                session_id=str(session.id),
-                original_metadata_json=parent_file.metadata_json,
-                user_prompt=request.modification,
-                llm_configs=await get_active_llm_configs_for_user(user.id, db),
-            )
-        except Exception as e:
-            logger.error(f"Word重写编辑生成失败: {e}", exc_info=True)
-            raise HTTPException(status_code=500, detail=f"Word重写编辑生成失败: {str(e)}")
-    else:
-        raise HTTPException(status_code=400, detail="不支持的修改目标类型。")
-
-    # 3. courseware_id 校验与兜底
-    effective_courseware_id: _uuid.UUID
-    if request.courseware_id:
-        cw_check = await db.execute(
-            select(DBCoursewareResult)
-            .join(DBChatSession, DBCoursewareResult.session_id == DBChatSession.id)
-            .where(
-                DBCoursewareResult.id == _uuid.UUID(request.courseware_id),
-                DBChatSession.id == session.id,
-                DBChatSession.user_id == user.id,
-            )
-        )
-        cw_record = cw_check.scalar_one_or_none()
-        if not cw_record:
-            raise HTTPException(status_code=403, detail="课件不存在或不属于当前会话")
-        effective_courseware_id = cw_record.id
-    else:
-        cw_result = await db.execute(
-            select(DBCoursewareResult)
-            .where(DBCoursewareResult.session_id == session.id)
-            .order_by(DBCoursewareResult.created_at.desc())
-        )
-        latest_cw = cw_result.scalars().first()
-        if not latest_cw:
-            raise HTTPException(status_code=400, detail="当前会话尚未生成课件，无法编辑。")
-        effective_courseware_id = latest_cw.id
-
-    # 4. 注册新文件（parent_file_id 指向被编辑的文件）
-    records = await _register_generation_outputs(
-        db, edit_manifest,
-        user_id=user.id,
-        session_id=session.id,
-        courseware_id=effective_courseware_id,
-        parent_file_id=parent_file.id if parent_file else None,
-        user_prompt=request.modification,
-    )
-
-    await db.flush()
-    await db.commit()
-
-    primary = records.primary
-    return {
-        "id": str(primary.id),
-        "seq": primary.seq,
-        "file_id": str(primary.id),
-        "parent_file_id": str(primary.parent_file_id) if primary.parent_file_id else None,
-        "message": "已根据指示生成新版本",
-    }
-

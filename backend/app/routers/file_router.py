@@ -5,8 +5,6 @@ import uuid
 import tempfile
 import io
 import logging
-import shutil
-import subprocess
 from pathlib import Path
 from typing import Optional
 
@@ -16,12 +14,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.routers.path_ids import reject_malformed_ids
-from app.entity import UploadedFile
-from app.entity.db import DBUploadedFile, DBUser
+from app.entity.db import DBChatSession, DBUploadedFile, DBUser
 from app.agents.services.file_parser_service import file_parser_service
 from app.services.auth_service import get_current_user
 from app.agents.services.llm_service import get_active_llm_configs_for_user
 from app.config import settings
+from app.services.office_converter import convert_office_file
 from app.services.upload_utils import read_upload_limited, safe_ext
 from app.services.minio_service import StorageUnavailableError, storage_unavailable_message
 from app.database import get_db
@@ -31,74 +29,12 @@ router = APIRouter(prefix="/api/files", tags=["文件管理"], dependencies=[Dep
 logger = logging.getLogger(__name__)
 
 
-def _resolve_soffice_path() -> str | None:
-    configured = os.getenv("SOFFICE_PATH")
-    if configured and os.path.exists(configured):
-        return configured
-
-    discovered = shutil.which("soffice") or shutil.which("soffice.exe") or shutil.which("soffice.com")
-    if discovered:
-        return discovered
-
-    common_windows_path = Path(r"C:\Program Files\LibreOffice\program\soffice.com")
-    if common_windows_path.exists():
-        return str(common_windows_path)
-
-    return None
-
-
-def _convert_ppt_to_pptx(ppt_path: str) -> str:
-    """将.ppt文件转换为.pptx格式，返回转换后的文件路径"""
-    soffice_path = _resolve_soffice_path()
-    if not soffice_path:
-        raise RuntimeError("LibreOffice 未安装或未配置 SOFFICE_PATH，无法转换 PPT")
-
-    source = Path(ppt_path)
-    if not source.exists():
-        raise FileNotFoundError(f"源文件不存在: {ppt_path}")
-
-    with tempfile.TemporaryDirectory(prefix="ppt-convert-") as temp_dir:
-        output_dir = Path(temp_dir)
-        command = [
-            soffice_path,
-            "--headless",
-            "--convert-to",
-            "pptx",
-            "--outdir",
-            str(output_dir),
-            str(source),
-        ]
-        completed = subprocess.run(
-            command,
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=120,
-        )
-        if completed.returncode != 0:
-            raise RuntimeError(
-                "LibreOffice PPT 转 PPTX 失败: "
-                f"{completed.stderr.strip() or completed.stdout.strip() or 'unknown error'}"
-            )
-
-        generated_pptx = output_dir / f"{source.stem}.pptx"
-        if not generated_pptx.exists():
-            raise RuntimeError("LibreOffice 转换已执行，但未找到输出的 PPTX 文件")
-
-        output_path = source.with_suffix(".pptx")
-        shutil.move(str(generated_pptx), str(output_path))
-
-    return str(output_path)
-
 def _parse_uuid(value: str, *, field_name: str = "id") -> uuid.UUID:
     try:
         return uuid.UUID(value)
     except Exception:
         raise HTTPException(status_code=400, detail=f"无效的 {field_name}")
 
-
-from typing import Optional
-from app.entity.db import DBChatSession
 
 @router.post("/upload")
 async def upload_file(
@@ -148,7 +84,9 @@ async def upload_file(
         # 如果是 .ppt 文件，先转换为 .pptx
         if ext.lower() == ".ppt":
             try:
-                tmp_path = await asyncio.to_thread(_convert_ppt_to_pptx, tmp_path)
+                tmp_path = await asyncio.to_thread(
+                    convert_office_file, tmp_path, Path(tmp_path).with_suffix(".pptx"),
+                )
                 temp_paths.append(tmp_path)
                 ext = ".pptx"
                 logger.info("PPT 文件已转换为 PPTX: %s -> %s", file.filename, tmp_path)
@@ -355,20 +293,3 @@ async def _get_db_file(
         stmt
     )
     return result.scalar_one_or_none()
-
-
-async def get_uploaded_file(db: AsyncSession, file_id: str) -> Optional[UploadedFile]:
-    """获取上传的文件记录（供其他模块调用，返回 Pydantic 模型）"""
-    db_file = await _get_db_file(db, file_id)
-    if not db_file:
-        return None
-    return UploadedFile(
-        id=str(db_file.id),
-        session_id=str(db_file.session_id),
-        filename=db_file.filename,
-        file_type=db_file.file_type,
-        file_path=db_file.file_path,
-        file_size=db_file.file_size,
-        description=db_file.description,
-        extracted_content=db_file.extracted_content,
-    )

@@ -121,7 +121,7 @@ docker compose exec -T postgres pg_restore -U mobao -d edu_agent --clean --if-ex
 
 - [ ] `.env` 已备份；`docker compose logs api` 中没有“安全配置提醒”
 - [ ] 已启用 HTTPS，`ENABLE_API_DOCS=false`
-- [ ] 是否开放注册（`ALLOW_REGISTRATION`）与每日生成次数（`GENERATION_DAILY_LIMIT_PER_USER`）符合预期；未配置自己 Key 的用户会使用服务器的 `LLM_API_KEY`，请在模型服务商处设置用量上限
+- [ ] 是否开放注册（`ALLOW_REGISTRATION`）与每日生成次数（`GENERATION_DAILY_LIMIT_PER_USER`）、对话条数（`CHAT_DAILY_LIMIT_PER_USER`）符合预期；未配置自己 Key 的用户会使用服务器的 `LLM_API_KEY`，请在模型服务商处设置用量上限
 - [ ] 云服务器安全组只开放 80 / 443；数据库、Redis、MinIO 不对外（compose 默认未映射这些端口，MinIO 控制台只绑定 127.0.0.1:9001）
 - [ ] 用两个普通账号走一遍：注册 → 上传 PDF → 对话至教学意图完整 → 生成 PPT 与 Word → 预览 → 下载；并确认 A 账号看不到 B 的会话与文件
 

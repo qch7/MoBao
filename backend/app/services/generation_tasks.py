@@ -12,15 +12,16 @@ from app.services.knowledge_selection import selection_snapshot
 
 from app.config import settings
 from app.database import AsyncSessionLocal
-from app.entity import GenerateRequest, TeachingIntent
+from app.entity import EditRequest, GenerateRequest, TeachingIntent
 from app.entity.db import DBChatSession, DBCoursewareResult, DBGenerationTask, DBOutputedFile
+from app.services.artifacts import ARTIFACTS, EditSourceMissing
 from app.services.courseware_service import (
     _collect_context, _register_generation_outputs, _serialize_output_file,
 )
 
 logger = logging.getLogger(__name__)
 ACTIVE_STATUSES = ("queued", "running")
-OUTPUT_LABELS = {"ppt": "PPT 课件", "word": "Word 教案", "game": "互动游戏"}
+OUTPUT_LABELS = {kind: artifact.label for kind, artifact in ARTIFACTS.items()}
 HEARTBEAT_SECONDS = 5
 LEASE_SECONDS = 90
 
@@ -56,6 +57,7 @@ def serialize_task(task: DBGenerationTask) -> dict:
         "id": str(task.id),
         "session_id": str(task.session_id),
         "courseware_id": str(task.courseware_id),
+        "is_edit": bool(task.request_json.get("edit")),
         "status": task.status,
         "stage": task.stage,
         "steps": steps,
@@ -69,8 +71,45 @@ def serialize_task(task: DBGenerationTask) -> dict:
     }
 
 
-async def submit_task(db, request: GenerateRequest, user_id, task_id=None, retry_of=None):
-    if not any((request.generate_ppt, request.generate_word, request.generate_game)):
+def _request_payload(request: GenerateRequest, edit: dict | None) -> dict:
+    """任务的请求部分，也用来判断两次提交是否相同。"""
+    payload = request.model_dump(mode="json")
+    if edit:
+        payload["edit"] = edit
+    return payload
+
+
+def _payload_of(task: DBGenerationTask) -> dict:
+    return _request_payload(GenerateRequest(**task.request_json), task.request_json.get("edit"))
+
+
+async def submit_edit(db, request: EditRequest, user_id, task_id=None):
+    """把“按意见修改某一版产物”提交到生成队列，结果登记为该版本的子版本。"""
+    artifact = ARTIFACTS.get(request.target_kind)
+    if artifact is None or artifact.edit is None:
+        raise HTTPException(status_code=400, detail="不支持修改这种产物")
+    query = select(DBOutputedFile).where(
+        DBOutputedFile.session_id == request.session_id, DBOutputedFile.user_id == user_id,
+        DBOutputedFile.kind == request.target_kind, DBOutputedFile.primary_file_id.is_(None),
+    )
+    if request.target_file_id:
+        query = query.where(DBOutputedFile.id == request.target_file_id)
+    target = await db.scalar(query.order_by(DBOutputedFile.seq.desc()).limit(1))
+    if target is None:
+        raise HTTPException(status_code=404, detail="没有找到要修改的文件，请先生成")
+    try:
+        await artifact.load_edit_source(db, target)
+    except EditSourceMissing as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    generate = GenerateRequest(
+        session_id=request.session_id, **{f"generate_{kind}": kind == request.target_kind for kind in ARTIFACTS},
+    )
+    edit = {"file_id": str(target.id), "instruction": request.modification}
+    return await submit_task(db, generate, user_id, task_id=task_id, edit=edit)
+
+
+async def submit_task(db, request: GenerateRequest, user_id, task_id=None, retry_of=None, edit=None):
+    if not any(getattr(request, f"generate_{kind}") for kind in ARTIFACTS):
         raise HTTPException(status_code=422, detail="请至少选择一种生成内容")
 
     # 锁定所属会话，序列化重复提交和课件记录的创建。
@@ -85,12 +124,13 @@ async def submit_task(db, request: GenerateRequest, user_id, task_id=None, retry
         raise HTTPException(status_code=400, detail="教学意图未确定，请先完成对话")
     TeachingIntent(**session.teaching_intent)
 
-    payload = request.model_dump(mode="json")
+    if retry_of:
+        edit = retry_of.request_json.get("edit")
+    payload = _request_payload(request, edit)
     if task_id:
         previous = await db.get(DBGenerationTask, task_id)
         if previous:
-            previous_request = GenerateRequest(**previous.request_json).model_dump(mode="json")
-            if previous.user_id != user_id or previous_request != payload:
+            if previous.user_id != user_id or _payload_of(previous) != payload:
                 raise HTTPException(status_code=409, detail="请求标识已被使用，请重新提交")
             await db.commit()
             return previous
@@ -104,6 +144,10 @@ async def submit_task(db, request: GenerateRequest, user_id, task_id=None, retry
         DBGenerationTask.session_id == session.id, DBGenerationTask.status.in_(ACTIVE_STATUSES),
     ))
     if active:
+        # 重复提交返回同一个任务；涉及修改时内容不同就明确拒绝，避免修改意见被悄悄丢掉
+        if (edit or active.request_json.get("edit")) and _payload_of(active) != payload:
+            await db.rollback()
+            raise HTTPException(status_code=409, detail="当前会话有任务正在执行，请等它完成后再提交")
         await db.commit()
         return active
 
@@ -118,15 +162,16 @@ async def submit_task(db, request: GenerateRequest, user_id, task_id=None, retry
         courseware = DBCoursewareResult(session_id=session.id)
         db.add(courseware)
         await db.flush()
-    courseware.status = "pending"
-    courseware.error_message = None
+    if not edit:
+        courseware.status = "pending"
+        courseware.error_message = None
     payload["intent_snapshot"] = retry_of.request_json["intent_snapshot"] if retry_of else session.teaching_intent
     payload["blueprint_snapshot"] = retry_of.request_json.get("blueprint_snapshot") if retry_of else session.blueprint
     payload["knowledge_snapshot"] = retry_of.request_json.get("knowledge_snapshot", selection_snapshot(session)) if retry_of else selection_snapshot(session)
-    steps = {"context": {"label": "资料整理", "status": "pending"}}
+    steps = {} if edit else {"context": {"label": "资料整理", "status": "pending"}}
     for kind, label in OUTPUT_LABELS.items():
         if getattr(request, f"generate_{kind}"):
-            steps[kind] = {"label": label, "status": "pending"}
+            steps[kind] = {"label": f"修改 {label}" if edit else label, "status": "pending"}
     task = DBGenerationTask(
         id=task_id or uuid.uuid4(), user_id=user_id, session_id=session.id,
         courseware_id=courseware.id, request_json=payload, steps=steps,
@@ -137,8 +182,16 @@ async def submit_task(db, request: GenerateRequest, user_id, task_id=None, retry
     return task
 
 
+async def _set_courseware_status(db, task, status, error=None):
+    """修改任务不改课件状态：改失败了，原来的课件依然可用。"""
+    if not task.request_json.get("edit"):
+        await db.execute(update(DBCoursewareResult).where(
+            DBCoursewareResult.id == task.courseware_id,
+        ).values(status=status, error_message=error))
+
+
 async def _enforce_daily_quota(db, user_id):
-    """限制每个用户 24 小时内新建的生成任务数（失败项重试不计入），防止开放注册后被刷模型额度。"""
+    """限制每个用户 24 小时内新建的生成和修改任务数（失败项重试不计入），防止开放注册后被刷模型额度。"""
     limit = settings.GENERATION_DAILY_LIMIT_PER_USER
     if limit <= 0:
         return
@@ -149,7 +202,7 @@ async def _enforce_daily_quota(db, user_id):
     ))
     if used >= limit:
         await db.rollback()
-        raise HTTPException(status_code=429, detail=f"24 小时内最多生成 {limit} 次课件，请稍后再试")
+        raise HTTPException(status_code=429, detail=f"24 小时内最多生成或修改 {limit} 次课件，请稍后再试")
 
 
 async def get_owned_task(db, task_id, user_id):
@@ -184,13 +237,11 @@ async def claim_task(worker_id):
         if task is None:
             return None
         task.status = "running"
-        task.stage = "正在整理参考资料"
+        task.stage = "正在准备修改" if task.request_json.get("edit") else "正在整理参考资料"
         task.worker_id = worker_id
         task.heartbeat_at = utcnow()
         task.updated_at = utcnow()
-        await db.execute(update(DBCoursewareResult).where(
-            DBCoursewareResult.id == task.courseware_id,
-        ).values(status="generating"))
+        await _set_courseware_status(db, task, "generating")
         await db.commit()
         return task
 
@@ -215,9 +266,7 @@ async def save_progress(task_id, worker_id, steps, stage, status="running", erro
         task.updated_at = utcnow()
         if status != "running":
             task.finished_at = utcnow()
-            await db.execute(update(DBCoursewareResult).where(
-                DBCoursewareResult.id == task.courseware_id,
-            ).values(status=status, error_message=error))
+            await _set_courseware_status(db, task, status, error)
         await db.commit()
 
 
@@ -263,9 +312,7 @@ async def recover_tasks(worker_id=None, task_id=None):
             task.heartbeat_at = None
             task.updated_at = utcnow()
             task.finished_at = utcnow() if interrupted else None
-            await db.execute(update(DBCoursewareResult).where(
-                DBCoursewareResult.id == task.courseware_id,
-            ).values(status=task.status if interrupted else "pending", error_message=task.error_message))
+            await _set_courseware_status(db, task, task.status if interrupted else "pending", task.error_message)
         await db.commit()
 
 
@@ -307,27 +354,20 @@ async def _heartbeat(task_id, worker_id):
 
 
 async def _generate_output(kind, request, intent, context):
-    from app.agents.services.ppt_engines import generate_ppt
-    from app.agents.services.word_generator import word_generator_service
-    from app.agents.services.game_generator import game_generator_service
+    return await ARTIFACTS[kind].generate(request, intent, context)
 
-    if kind == "ppt":
-        return await generate_ppt(
-            context["engine"], intent=intent, session_id=str(request.session_id),
-            reference_summary=context["reference_summary"], rag_context=context["rag_context"],
-            blueprint=context["blueprint"], llm_configs=context["llm_configs"],
-            enable_web_search=request.enable_web_search, enable_ai_image=request.enable_ai_image,
-            progress_callback=context.get("progress_callback"),
-        )
-    if kind == "word":
-        return await word_generator_service.generate(
-            intent=intent, session_id=str(request.session_id),
-            reference_summary=context["reference_summary"], rag_context=context["rag_context"],
-            llm_configs=context["llm_configs"],
-        )
-    return await game_generator_service.generate(
-        intent, str(request.session_id), request.game_type, llm_configs=context["llm_configs"],
-    )
+
+async def _edit_output(kind, edit, task):
+    from app.agents.services.llm_service import get_active_llm_configs_for_user
+
+    artifact = ARTIFACTS[kind]
+    async with AsyncSessionLocal() as db:
+        target = await db.get(DBOutputedFile, uuid.UUID(edit["file_id"]))
+        if target is None:
+            raise EditSourceMissing("要修改的文件已被删除")
+        source = await artifact.load_edit_source(db, target)
+        llm_configs = await get_active_llm_configs_for_user(task.user_id, db)
+    return await artifact.edit(task.session_id, source, edit["instruction"], llm_configs)
 
 
 async def _prepare_context(task, intent):
@@ -354,8 +394,9 @@ async def _execute_task(task):
     request = GenerateRequest(**task.request_json)
     intent = TeachingIntent(**task.request_json["intent_snapshot"])
     steps = {kind: dict(step) for kind, step in task.steps.items()}
+    edit = task.request_json.get("edit")
     context = {}
-    if any(step["status"] == "pending" for kind, step in steps.items() if kind in OUTPUT_LABELS):
+    if not edit and any(step["status"] == "pending" for kind, step in steps.items() if kind in OUTPUT_LABELS):
         steps["context"]["status"] = "running"
         await save_progress(task.id, task.worker_id, steps, "正在整理参考资料")
         context = await _prepare_context(task, intent)
@@ -375,14 +416,19 @@ async def _execute_task(task):
             continue
         label = OUTPUT_LABELS[kind]
         steps[kind]["status"] = "running"
-        await save_progress(task.id, task.worker_id, steps, f"正在生成{label}")
+        await save_progress(task.id, task.worker_id, steps, f"正在{'修改' if edit else '生成'}{label}")
         try:
-            manifest = await _generate_output(kind, request, intent, context)
+            if edit:
+                manifest = await _edit_output(kind, edit, task)
+            else:
+                manifest = await _generate_output(kind, request, intent, context)
             async with AsyncSessionLocal() as db:
                 current = await _locked_task(db, task.id, task.worker_id)
                 records = await _register_generation_outputs(
                     db, manifest, user_id=task.user_id, session_id=task.session_id,
-                    courseware_id=task.courseware_id, user_prompt="失败项重试" if task.retry_of_id else "原始生成",
+                    courseware_id=task.courseware_id,
+                    parent_file_id=uuid.UUID(edit["file_id"]) if edit else None,
+                    user_prompt=edit["instruction"] if edit else "失败项重试" if task.retry_of_id else "原始生成",
                 )
                 steps[kind].update(status="completed", file_ids=[str(f.id) for f in records.values()])
                 steps[kind].pop("detail", None)
@@ -394,11 +440,13 @@ async def _execute_task(task):
             raise
         except Exception as exc:
             logger.exception("生成任务 %s 的 %s 失败", task.id, kind)
-            steps[kind].update(status="failed", error=str(exc)[:500] or f"{label}生成失败")
+            steps[kind].update(status="failed", error=str(exc)[:500] or f"{label}{'修改' if edit else '生成'}失败")
             steps[kind].pop("detail", None)
-            await save_progress(task.id, task.worker_id, steps, f"{label}生成失败")
+            await save_progress(task.id, task.worker_id, steps, f"{label}{'修改' if edit else '生成'}失败")
     status = _result_status(steps)
-    stages = {"completed": "课件生成完成", "partial_success": "部分产物失败，可单独重试", "failed": "课件生成失败"}
+    stages = {"completed": "修改完成", "failed": "修改失败，原版本不受影响"} if edit else {
+        "completed": "课件生成完成", "partial_success": "部分产物失败，可单独重试", "failed": "课件生成失败",
+    }
     errors = "；".join(step["error"] for step in steps.values() if step.get("error")) or None
     await save_progress(task.id, task.worker_id, steps, stages[status], status, errors)
 

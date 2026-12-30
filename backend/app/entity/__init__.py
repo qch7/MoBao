@@ -24,7 +24,7 @@ from app.entity.schemas import (  # noqa: F401
     ChatRequest,
     ChatResponse,
     GenerateRequest,
-    ModifyRequest,
+    EditRequest,
     GenerationManifest,
     KnowledgeUploadRequest,
     TeacherProfileCreate,

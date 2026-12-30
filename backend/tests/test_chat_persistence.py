@@ -159,6 +159,14 @@ class ChatPersistenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('final', events[-1])
         self.assertEqual((await self.messages())[1].status, 'completed')
 
+    async def test_daily_message_quota(self):
+        with patch.object(settings, 'CHAT_DAILY_LIMIT_PER_USER', 1), patch.object(service, 'get_graph', return_value=self.graph()):
+            body = {'session_id': str(self.case.session.id), 'message': 'synthetic', 'knowledge_source': 'none'}
+            first = await self.case.client.post('/api/agent/chat/send', headers=self.case.headers, json=body)
+            second = await self.case.client.post('/api/agent/chat/send', headers=self.case.headers, json=body)
+        self.assertEqual((first.status_code, second.status_code), (200, 429))
+        self.assertEqual(len(await self.messages()), 2)
+
     async def test_foreign_session_is_rejected_before_streaming(self):
         async with self.case.factory() as db:
             session = DBChatSession(user_id=self.case.other_user.id)

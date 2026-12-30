@@ -72,7 +72,7 @@ const router = useRouter()
 const controlPanelRef = ref(null)
 const {
   task: generationTask, busy: generating, connectionError: taskConnectionError,
-  restore: restoreGenerationTask, submit: submitGenerationTask, retry: retryGenerationTask,
+  restore: restoreGenerationTask, submit: submitGenerationTask, submitEdit: submitEditTask, retry: retryGenerationTask,
   stop: stopGenerationPolling,
 } = useGenerationTask((task) => {
   if (task.session_id === currentSessionId.value) {
@@ -81,7 +81,6 @@ const {
 })
 const hydratingCourseware = ref(false)
 const previewExpanded = ref(false)
-const editing = ref(false)
 
 const intentData = ref(null)
 const courseware = ref({})
@@ -114,10 +113,12 @@ const currentSessionId = computed(() => {
   return routeSessionId || resolvedSessionId.value || courseware.value.session_id || ''
 })
 
+const editing = computed(() => generating.value && Boolean(generationTask.value?.is_edit))
+
 const canGenerate = computed(() => {
   const params = controlPanelRef.value?.getGenerateParams?.() || {}
   const hasContent = params.generate_ppt || params.generate_word || params.generate_game
-  return Boolean(currentSessionId.value) && !generating.value && !editing.value && hasContent
+  return Boolean(currentSessionId.value) && !generating.value && hasContent
 })
 
 const statusText = computed(() => {
@@ -255,6 +256,7 @@ const clearGeneratedResult = () => {
 }
 
 const chooseFirstTab = () => {
+  if (filesByKind.value[activeTab.value]) return // 刷新产物时保持当前标签
   if (filesByKind.value.ppt) activeTab.value = 'ppt'
   else if (filesByKind.value.word) activeTab.value = 'word'
   else if (filesByKind.value.game) activeTab.value = 'game'
@@ -437,25 +439,17 @@ const retryGeneration = async () => {
 }
 
 const submitEdit = async (modification) => {
-  if (!modification || editing.value || generating.value) return
-  editing.value = true
-
+  if (!modification || generating.value) return
   try {
-    await coursewareApi.edit({
+    await submitEditTask({
       session_id: currentSessionId.value,
-      courseware_id: courseware.value.id,
       target_file_id: currentFileId.value || undefined,
       target_kind: activeTab.value,
       modification,
     })
-
-    ElMessage.success('局部补丁已应用，正在重载预览...')
     controlPanelRef.value?.clearEditPrompt?.()
-    await loadCourseware(courseware.value.id, { silent: true })
   } catch (error) {
-    ElMessage.error(error.response?.data?.detail || '对话修改失败，请重试。')
-  } finally {
-    editing.value = false
+    ElMessage.error(error.response?.data?.detail || '修改提交失败，请重试。')
   }
 }
 

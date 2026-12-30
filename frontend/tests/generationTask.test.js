@@ -110,6 +110,29 @@ test('late submission response does not overwrite another session', async () => 
   fixture.unmount()
 })
 
+test('edit is submitted as a queued task and polled until it finishes', async () => {
+  const submitted = []
+  const fixture = await createHook({
+    async latestTask() { return { data: null } },
+    async createEditTask(request, requestId) {
+      submitted.push([request, requestId])
+      return { data: runningTask('edit-task') }
+    },
+    async getTask(id) {
+      return { data: { id, session_id: 'session-a', status: 'completed', steps: { word: { file_ids: ['file-v2'] } } } }
+    },
+  })
+  await fixture.hook.restore('session-a')
+  await fixture.hook.submitEdit({ session_id: 'session-a', modification: '补充例题' })
+  assert.equal(submitted.length, 1)
+  assert.ok(submitted[0][1])
+  assert.equal(fixture.hook.busy.value, true)
+  await fixture.tick()
+  assert.equal(fixture.hook.busy.value, false)
+  assert.deepEqual(fixture.updatedFiles, ['edit-task'])
+  fixture.unmount()
+})
+
 test('unmount cancels automatic status restoration', async () => {
   let signal
   const fixture = await createHook({

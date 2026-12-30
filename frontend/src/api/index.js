@@ -95,12 +95,12 @@ export const fileApi = {
     getContent: (id) => api.get(`/files/${id}/content`),
 }
 
-// 课件生成：PPT（Agent 引擎默认最长 15 分钟，Codex 引擎最长 20 分钟）+ 教案 + 游戏串行生成，超时要留足
-const GENERATION_TIMEOUT_MS = 45 * 60 * 1000
-
 // 课件相关API
 export const coursewareApi = {
     createTask: (data, requestId) => api.post('/courseware/tasks', data, {
+        headers: { 'Idempotency-Key': requestId },
+    }),
+    createEditTask: (data, requestId) => api.post('/courseware/tasks/edit', data, {
         headers: { 'Idempotency-Key': requestId },
     }),
     getTask: (id, signal) => api.get(`/courseware/tasks/${id}`, { signal }),
@@ -108,11 +108,8 @@ export const coursewareApi = {
         params: { session_id: sessionId }, signal,
     }),
     retryTask: (id) => api.post(`/courseware/tasks/${id}/retry`),
-    generate: (data) => api.post('/courseware/generate', data, { timeout: GENERATION_TIMEOUT_MS }),
     get: (id) => api.get(`/courseware/${id}`),
     getBySessionId: (sessionId) => api.get(`/courseware/session/${sessionId}`),
-    modify: (data) => api.post('/courseware/modify', data, { timeout: GENERATION_TIMEOUT_MS }),
-    edit: (data) => api.post('/courseware/edit', data, { timeout: GENERATION_TIMEOUT_MS }),
     // 版本树 & 副产物
     getFileTree: (sessionId, kind) => api.get(`/courseware/session/${sessionId}/files/tree`, { params: { kind } }),
     getFileAssets: (fileId) => api.get(`/courseware/files/${fileId}/assets`),

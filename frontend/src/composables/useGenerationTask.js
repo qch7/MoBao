@@ -85,13 +85,13 @@ export function useGenerationTask(onFilesChanged) {
     }
   }
 
-  const submit = async (request) => {
+  const submitWith = async (create, request) => {
     if (busy.value) return
     const currentRevision = revision
     clearTimeout(timer)
     submitting.value = true
     try {
-      const response = await coursewareApi.createTask(request, crypto.randomUUID())
+      const response = await create(request, crypto.randomUUID())
       if (revision !== currentRevision) return
       fileSignature = ''
       applyTask(response.data, currentRevision)
@@ -103,6 +103,9 @@ export function useGenerationTask(onFilesChanged) {
       if (revision === currentRevision) submitting.value = false
     }
   }
+
+  const submit = (request) => submitWith(coursewareApi.createTask, request)
+  const submitEdit = (request) => submitWith(coursewareApi.createEditTask, request)
 
   const retry = async () => {
     if (busy.value || !task.value?.retryable) return
@@ -123,5 +126,5 @@ export function useGenerationTask(onFilesChanged) {
   }
 
   onUnmounted(stop)
-  return { task, busy, connectionError, restore, submit, retry, stop }
+  return { task, busy, connectionError, restore, submit, submitEdit, retry, stop }
 }

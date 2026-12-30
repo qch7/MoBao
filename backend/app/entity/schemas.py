@@ -211,15 +211,12 @@ class GenerateRequest(BaseModel):
     enable_ai_image: bool = False
 
 
-class ModifyRequest(BaseModel):
-    """修改请求"""
-    session_id: str
-    courseware_id: Optional[str] = None
-    target_file_id: Optional[str] = None             # edit 时指定基于哪个文件版本
-    target_ppt_file_id: Optional[str] = None         # modify 时指定 PPT 父节点
-    target_word_file_id: Optional[str] = None        # modify 时指定 Word 父节点
-    target_kind: str = "ppt"                         # 'ppt', 'word', 'game' 等
-    modification: str                                # 教师的修改意见
+class EditRequest(BaseModel):
+    """按修改意见生成某个产物的新版本"""
+    session_id: uuid.UUID
+    target_kind: str = "ppt"                         # 支持修改的产物见 app/services/artifacts.py
+    target_file_id: Optional[uuid.UUID] = None       # 基于哪个版本修改；为空取最新版本
+    modification: str = Field(min_length=1, max_length=4000)
 
 
 class GenerationManifest(BaseModel):

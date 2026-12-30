@@ -102,7 +102,7 @@
           :disabled="editing || generating || !editPrompt.trim()"
           @click="$emit('submit-edit', editPrompt.trim())"
         >
-          {{ editing ? '正在打补丁更新...' : '发送修改指令' }}
+          {{ editing ? '正在修改...' : '发送修改指令' }}
         </button>
       </div>
     </div>
@@ -126,7 +126,7 @@
       </section>
       <p v-if="taskConnectionError" class="task-error" role="status">{{ taskConnectionError }}</p>
       <button class="generate-btn" :disabled="!canGenerate" @click="$emit('generate')">
-        <span class="generate-btn-text">{{ generating ? '正在生成...' : '开始生成' }}</span>
+        <span class="generate-btn-text">{{ editing ? '正在修改...' : generating ? '正在生成...' : '开始生成' }}</span>
       </button>
       <p v-if="!currentSessionId" class="hint compact">当前没有可用会话，无法发起生成。</p>
       <p v-else-if="generating" class="hint compact generating-hint">任务在后台执行，刷新页面后可继续查看进度。已完成产物会自动加载。</p>

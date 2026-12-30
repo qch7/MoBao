@@ -484,7 +484,20 @@ Authorization: Bearer <access_token>
 - `400` — 教学意图未确定
 - `409` — `Idempotency-Key` 已用于不同的请求
 - `422` — 未选择任何生成内容
-- `429` — 超过每日生成次数（`GENERATION_DAILY_LIMIT_PER_USER`，默认 20 次 / 24 小时）
+- `429` — 超过每日生成和修改次数（`GENERATION_DAILY_LIMIT_PER_USER`，默认 20 次 / 24 小时）
+
+### `POST /api/courseware/tasks/edit` — 按意见修改某一版 PPT 或教案
+
+同样进入任务队列并计入每日次数，返回上面的任务对象（`is_edit` 为 `true`）。结果保存为被修改版本的子版本，失败不影响原版本。支持 `Idempotency-Key`。
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| `session_id` | `string` | **是** | 会话 ID |
+| `target_kind` | `string` | 否 | `ppt`（默认）或 `word` |
+| `target_file_id` | `string` | 否 | 基于哪个版本修改，默认最新版本 |
+| `modification` | `string` | **是** | 修改意见，最多 4000 字 |
+
+**错误**：`400` 不支持修改这种产物；`404` 找不到文件或它的可修改内容；`409` 会话里有其他任务正在执行；`429` 超过每日次数
 
 ### `GET /api/courseware/tasks/latest?session_id=...` — 会话最新任务
 
@@ -559,36 +572,6 @@ Authorization: Bearer <access_token>
 ```
 
 **错误**: `404` — 游戏文件不存在
-
----
-
-### `POST /api/courseware/modify` — 修改课件
-
-根据教师的修改意见重新生成课件。
-
-**请求体** `ModifyRequest`：
-
-| 字段 | 类型 | 必填 | 说明 |
-|------|------|------|------|
-| `courseware_id` | `string` | **是** | 课件 ID |
-| `modification` | `string` | **是** | 教师的修改意见 |
-
-**请求示例**：
-```json
-{
-  "courseware_id": "cw-9a8b7c6d-...",
-  "modification": "第三页增加一个分数比较的互动环节"
-}
-```
-
-**响应示例**：
-```json
-{
-  "id": "cw-9a8b7c6d-...",
-  "status": "completed",
-  "message": "课件已根据修改意见重新生成"
-}
-```
 
 ---
 
@@ -794,7 +777,8 @@ GET /api/knowledge/search?query=分数加减法&top_k=3
 | 课件 | `GET` | `/api/courseware/{courseware_id}/download/word` | ✔ | 下载 Word |
 | 课件 | `GET` | `/api/courseware/{courseware_id}/download/game` | ✔ | 下载游戏 |
 | 课件 | `GET` | `/api/courseware/{courseware_id}/preview/game` | ✔ | 预览游戏 |
-| 课件 | `POST` | `/api/courseware/modify` | ✔ | 修改课件 |
+| 课件 | `POST` | `/api/courseware/tasks` | ✔ | 提交生成任务 |
+| 课件 | `POST` | `/api/courseware/tasks/edit` | ✔ | 提交修改任务 |
 | 知识库 | `POST` | `/api/knowledge/upload` | ✔ | 上传资料 |
 | 知识库 | `GET` | `/api/knowledge/search` | ✔ | 搜索知识库 |
 | 知识库 | `GET` | `/api/knowledge/stats` | ✔ | 统计信息 |

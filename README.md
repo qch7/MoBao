@@ -259,7 +259,7 @@ PPT 生成引擎在前端「个人中心 → 模型配置 → PPT 生成引擎�
 **公网部署前请确认**（启动日志会对仍在使用默认值的配置给出提醒）：
 
 - 修改 MinIO / PostgreSQL 默认账号密码，备份 `data/.jwt_secret` 与 `data/.data_key`（用户 API Key 加密密钥，丢失后需重新填写）
-- 按需关闭开放注册 `ALLOW_REGISTRATION=false`，调整每日生成次数 `GENERATION_DAILY_LIMIT_PER_USER`；登录与注册已有进程内限流，多实例部署时还需在网关层限流
+- 按需关闭开放注册 `ALLOW_REGISTRATION=false`，调整每日生成次数 `GENERATION_DAILY_LIMIT_PER_USER` 和对话条数 `CHAT_DAILY_LIMIT_PER_USER`；登录与注册已有进程内限流，多实例部署时还需在网关层限流
 - 用户填写的模型地址默认只允许公网地址（`ALLOW_PRIVATE_MODEL_ENDPOINTS`）
 - Node.js 权限模型不能抵御恶意代码，生成 Worker 应运行在容器或低权限账号中，并限制出站网络
 - 生产环境设置 `ENABLE_API_DOCS=false`，并在 HTTPS 反向代理之后运行（此时开启 `TRUST_PROXY_HEADERS`）
@@ -291,6 +291,7 @@ PPT、Word、游戏分别提交产物，失败后可点击「仅重试失败项�
 `GET /api/courseware/tasks/latest?session_id=...`、
 `GET /api/courseware/tasks/{task_id}` 和 `POST /api/courseware/tasks/{task_id}/retry`。
 提交接口返回 HTTP 202，可通过 UUID 格式的 `Idempotency-Key` 请求头避免重复提交。
+对已有 PPT、教案的修改走 `POST /api/courseware/tasks/edit`，同样排队执行、可重试。
 原 `POST /api/courseware/generate` 继续返回同步生成结果。
 
 在 `backend` 目录运行 `venv/Scripts/python -m unittest discover -s tests -v` 可验证队列与恢复逻辑。

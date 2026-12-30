@@ -23,7 +23,7 @@ from app.database import Base, get_db
 from app.entity import GenerateRequest, GenerationManifest
 from app.entity.db import DBChatSession, DBCoursewareResult, DBGenerationTask, DBOutputedFile, DBUser
 from app.routers import courseware_router, generation_task_router
-from app.services import generation_tasks as tasks
+from app.services import artifacts, generation_tasks as tasks
 from app.services.auth_service import create_access_token
 from app.services.courseware_service import _register_generation_outputs
 
@@ -184,54 +184,93 @@ class GenerationTaskTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual((await self.execute(AsyncMock(side_effect=generate)))["status"], "completed")
 
-    async def test_edit_endpoints_pass_user_configuration(self):
-        task = await self.create_task()
-        courseware_id = uuid.UUID(task["courseware_id"])
-        configs = {"default": {"model": "teacher-model", "api_key": "test-key"}}
-        for kind, generator in [
-            ("word", courseware_router.word_generator_service),
-            ("ppt", courseware_router.editor_ppt_generator_service),
-        ]:
-            original = self.manifest(kind)
-            original.metadata = {"title": "原始课件"}
-            if kind == "ppt":
-                original.assets = {"script": [self.manifest("script").primary]}
-            async with self.factory() as db:
-                records = await _register_generation_outputs(
-                    db, original, user_id=self.user.id, session_id=self.session.id, courseware_id=courseware_id,
-                )
-                file_id = str(records.primary.id)
-                await db.commit()
-            with self.subTest(kind=kind), patch.object(
-                courseware_router, "get_active_llm_configs_for_user", AsyncMock(return_value=configs),
-            ), patch.object(generator, "generate_edit", AsyncMock(return_value=self.manifest(kind))) as generate:
-                response = await self.client.post("/api/courseware/edit", headers=self.headers, json={
-                    "session_id": str(self.session.id), "courseware_id": str(courseware_id),
-                    "target_file_id": file_id, "target_kind": kind, "modification": "补充例题",
-                })
-                self.assertEqual(response.status_code, 200, response.text)
-                self.assertIs(generate.call_args.kwargs["llm_configs"], configs)
-
-    async def test_word_regeneration_passes_user_configuration(self):
-        task = await self.create_task(dict(self.payload, generate_ppt=False))
-        courseware_id = uuid.UUID(task["courseware_id"])
+    async def add_output(self, courseware_id, kind):
+        original = self.manifest(kind)
+        original.metadata = {"title": "原始课件"}
+        if kind == "ppt":
+            original.assets = {"script": [self.manifest("script").primary]}
         async with self.factory() as db:
-            session = await db.get(DBChatSession, self.session.id)
-            session.teaching_intent = {**session.teaching_intent, "additional_notes": None}
-            await _register_generation_outputs(
-                db, self.manifest("word"), user_id=self.user.id,
-                session_id=self.session.id, courseware_id=courseware_id,
+            records = await _register_generation_outputs(
+                db, original, user_id=self.user.id, session_id=self.session.id, courseware_id=courseware_id,
             )
             await db.commit()
+        return records.primary
+
+    async def submit_edit(self, **body):
+        return await self.client.post("/api/courseware/tasks/edit", headers=self.headers, json={
+            "session_id": str(self.session.id), "modification": "补充例题", **body,
+        })
+
+    async def test_edit_runs_in_queue_and_creates_child_version(self):
+        await self.create_task()
+        finished = await self.execute(AsyncMock(side_effect=lambda kind, *args: self.manifest(kind)))
+        courseware_id = uuid.UUID(finished["courseware_id"])
         configs = {"default": {"model": "teacher-model", "api_key": "test-key"}}
-        with patch.object(courseware_router, "_collect_context", AsyncMock(return_value=("", ""))), patch.object(
-            courseware_router, "get_active_llm_configs_for_user", AsyncMock(return_value=configs),
-        ), patch.object(courseware_router.word_generator_service, "generate", AsyncMock(return_value=self.manifest("word"))) as generate:
-            response = await self.client.post("/api/courseware/modify", headers=self.headers, json={
-                "session_id": str(self.session.id), "courseware_id": str(courseware_id), "modification": "完善例题",
-            })
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertIs(generate.call_args.kwargs["llm_configs"], configs)
+        for kind, generator in [
+            ("word", artifacts.word_generator_service), ("ppt", artifacts.editor_ppt_generator_service),
+        ]:
+            original = await self.add_output(courseware_id, kind)
+            await self.add_output(courseware_id, kind)  # 更新的版本：修改仍须基于指定的旧版本
+            with self.subTest(kind=kind), patch(
+                "app.agents.services.llm_service.get_active_llm_configs_for_user", AsyncMock(return_value=configs),
+            ), patch.object(generator, "generate_edit", AsyncMock(return_value=self.manifest(kind))) as generate:
+                response = await self.submit_edit(target_kind=kind, target_file_id=str(original.id))
+                self.assertEqual(response.status_code, 202, response.text)
+                self.assertEqual((response.json()["status"], response.json()["is_edit"]), ("queued", True))
+                generate.assert_not_called()
+                await tasks.run_task(await tasks.claim_task(uuid.uuid4()))
+                result = await self.detail(response.json()["id"])
+                self.assertEqual(result["status"], "completed", result)
+                self.assertEqual(generate.call_args.kwargs["llm_configs"], configs)
+                async with self.factory() as db:
+                    created = await db.get(DBOutputedFile, uuid.UUID(result["steps"][kind]["file_ids"][0]))
+                    self.assertEqual((created.parent_file_id, created.user_prompt), (original.id, "补充例题"))
+                    if kind == "ppt":
+                        script = await db.scalar(select(DBOutputedFile).where(DBOutputedFile.primary_file_id == original.id))
+                        self.assertEqual(generate.call_args.kwargs["original_js_path"], script.file_path)
+
+    async def test_failed_edit_can_be_retried_and_keeps_courseware_usable(self):
+        await self.create_task(dict(self.payload, generate_ppt=False))
+        finished = await self.execute(AsyncMock(side_effect=lambda kind, *args: self.manifest(kind)))
+        courseware_id = uuid.UUID(finished["courseware_id"])
+        original = await self.add_output(courseware_id, "word")
+        task = (await self.submit_edit(target_kind="word")).json()
+        editor = AsyncMock(side_effect=RuntimeError("模拟模型失败"))
+        with patch.object(artifacts.word_generator_service, "generate_edit", editor):
+            await tasks.run_task(await tasks.claim_task(uuid.uuid4()))
+        result = await self.detail(task["id"])
+        self.assertEqual((result["status"], result["retryable"]), ("failed", True))
+        async with self.factory() as db:
+            self.assertEqual((await db.get(DBCoursewareResult, courseware_id)).status, "completed")
+        retry = await self.client.post(f'/api/courseware/tasks/{task["id"]}/retry', headers=self.headers)
+        self.assertTrue(retry.json()["is_edit"])
+        editor = AsyncMock(return_value=self.manifest("word"))
+        with patch.object(artifacts.word_generator_service, "generate_edit", editor):
+            await tasks.run_task(await tasks.claim_task(uuid.uuid4()))
+        result = await self.detail(retry.json()["id"])
+        self.assertEqual(result["status"], "completed")
+        async with self.factory() as db:
+            created = await db.get(DBOutputedFile, uuid.UUID(result["steps"]["word"]["file_ids"][0]))
+            self.assertEqual(created.parent_file_id, original.id)
+
+    async def test_edit_validation_and_conflicts(self):
+        self.assertEqual((await self.submit_edit(target_kind="word")).status_code, 404)
+        self.assertEqual((await self.submit_edit(target_kind="game")).status_code, 400)
+        self.assertEqual((await self.submit_edit(target_kind="word", modification="")).status_code, 422)
+        generating = await self.create_task()
+        await self.add_output(uuid.UUID(generating["courseware_id"]), "word")
+        # 正在生成时修改意见必须被明确拒绝，不能返回那个生成任务冒充成功
+        self.assertEqual((await self.submit_edit(target_kind="word")).status_code, 409)
+        await self.execute(AsyncMock(side_effect=lambda kind, *args: self.manifest(kind)))
+        await self.add_output(uuid.UUID(generating["courseware_id"]), "word")
+        first, repeated = await self.submit_edit(target_kind="word"), await self.submit_edit(target_kind="word")
+        self.assertEqual(first.json()["id"], repeated.json()["id"])
+        self.assertEqual((await self.submit_edit(target_kind="word", modification="换一种改法")).status_code, 409)
+        other = {"Authorization": "Bearer " + create_access_token(str(self.other_user.id), self.other_user.username)}
+        response = await self.client.post("/api/courseware/tasks/edit", headers=other, json={
+            "session_id": str(self.session.id), "target_kind": "word", "modification": "越权",
+        })
+        self.assertEqual(response.status_code, 404)
 
     async def test_interrupted_worker_resumes_after_completed_output(self):
         await self.create_task()
@@ -319,7 +358,7 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 from app.config import settings
 from app.entity import GenerationManifest
-from app.services import generation_tasks as tasks
+from app.services import artifacts, generation_tasks as tasks
 async def context(*args):
     return {}
 async def generate(kind, *args):
