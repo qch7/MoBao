@@ -2,6 +2,7 @@
 import asyncio
 import unittest
 import uuid
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from sqlalchemy import select, text
@@ -197,6 +198,29 @@ class AvatarAndSecretTests(unittest.IsolatedAsyncioTestCase):
             url = await service.upload_avatar("u1", disguised)
         self.assertTrue(url.startswith("/storage/avatars/u1/") and url.endswith(".png"))
         self.assertEqual(service.client.calls[0]["content_type"], "image/png")
+
+    async def test_avatar_with_oversized_dimensions_returns_400(self):
+        import importlib
+        import io as _io
+        import struct
+        import zlib
+        from fastapi import HTTPException, UploadFile
+        from app.routers import profile_router
+        storage = importlib.import_module("app.services.minio_service")
+
+        def chunk(kind, data):
+            return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+        # 文件只有几十字节，但声明了 30000x30000 像素
+        header = struct.pack(">IIBBBBB", 30000, 30000, 8, 2, 0, 0, 0)
+        bomb = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
+                + chunk(b"IDAT", zlib.compress(b"0")) + chunk(b"IEND", b""))
+        upload = UploadFile(file=_io.BytesIO(bomb), filename="big.png")
+        with patch.object(storage.MinioService, "available", new=True):
+            with self.assertRaises(HTTPException) as caught:
+                await profile_router.upload_avatar(file=upload, user=SimpleNamespace(id="u1"), db=None)
+        self.assertEqual(caught.exception.status_code, 400)
+        self.assertIn("尺寸过大", caught.exception.detail)
 
     def test_secret_file_created_once_across_racers(self):
         import tempfile

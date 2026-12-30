@@ -24,6 +24,8 @@ def _detect_avatar_image(content: bytes) -> tuple[str, str]:
         with Image.open(io.BytesIO(content)) as image:
             image_format = image.format
             image.verify()
+    except Image.DecompressionBombError:
+        raise ValueError("头像图片尺寸过大，请缩小后重试")
     except (UnidentifiedImageError, OSError, SyntaxError, ValueError):
         raise ValueError("头像只支持 JPG / PNG / GIF / WebP 图片")
     if image_format not in _AVATAR_FORMATS:
