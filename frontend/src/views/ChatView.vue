@@ -435,7 +435,11 @@ const handleSend = async ({ content, files, fileIds, knowledgeSource: ks, librar
     })
 
     if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`)
+      const body = await response.json().catch(() => null)
+      const error = new Error(`HTTP error! status: ${response.status}`)
+      // 422 的 detail 是数组，只显示后端给出的文字说明
+      if (typeof body?.detail === 'string') error.detail = body.detail
+      throw error
     }
 
     const contentType = response.headers.get('content-type') || ''
@@ -445,7 +449,7 @@ const handleSend = async ({ content, files, fileIds, knowledgeSource: ks, librar
       await handleJSONResponse(response, revision)
     }
   } catch (e) {
-    if (e.name !== 'AbortError' && revision === streamRevision) ElMessage.error('发送消息失败，请稍后重试')
+    if (e.name !== 'AbortError' && revision === streamRevision) ElMessage.error(e.detail || '发送消息失败，请稍后重试')
   } finally {
     if (revision === streamRevision) {
       loading.value.send = false

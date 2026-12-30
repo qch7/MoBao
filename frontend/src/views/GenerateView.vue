@@ -60,6 +60,7 @@
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { saveResponse } from '../utils/download'
 import { chatApi, coursewareApi } from '../api'
 import GenerateControlPanel from '../components/generate/GenerateControlPanel.vue'
 import GeneratePreview from '../components/generate/GeneratePreview.vue'
@@ -455,20 +456,8 @@ const submitEdit = async (modification) => {
 
 const downloadByFileId = async (fileId) => {
   try {
-    const response = await coursewareApi.downloadFileBlob(fileId)
-    const blob = response.data
-    const disposition = response.headers['content-disposition'] || ''
-    const match = disposition.match(/filename\*?=(?:UTF-8'')?([^;\n]+)/i)
-    const filename = match ? decodeURIComponent(match[1].replace(/"/g, '')) : 'download'
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = filename
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
-  } catch (error) {
+    saveResponse(await coursewareApi.downloadFileBlob(fileId))
+  } catch {
     ElMessage.error('文件下载失败，请重试。')
   }
 }

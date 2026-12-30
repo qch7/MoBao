@@ -393,6 +393,7 @@
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { saveBlob, saveResponse } from '../utils/download'
 import api, { workspaceApi, coursewareApi } from '../api'
 import { formatFileSize, getFileTypeLabel } from '../utils/fileDisplay'
 import FileIcon from '../components/FileIcon.vue'
@@ -595,15 +596,7 @@ const batchDownload = async () => {
   if (selectedFiles.value.length === 0) return
   try {
     const response = await workspaceApi.batchDownload(selectedFiles.value)
-    const blob = response.data
-    const blobUrl = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = blobUrl
-    a.download = 'batch_download.zip'
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(blobUrl)
+    saveBlob(response.data, 'batch_download.zip')
     selectedFiles.value = []
     ElMessage.success('批量下载完成')
   } catch {
@@ -679,28 +672,7 @@ const showContentSummary = async (file) => {
 
 const viewUploadedFile = async (file) => {
   try {
-    const response = await api.get(`/files/${file.id}/download`, { responseType: 'blob' })
-    const blob = response.data
-
-    // 从 Content-Disposition 头提取文件名
-    let downloadName = file.filename || 'download'
-    const disposition = response.headers?.['content-disposition'] || ''
-    const utf8Match = disposition.match(/filename\*=UTF-8''(.+)/i)
-    if (utf8Match) {
-      downloadName = decodeURIComponent(utf8Match[1])
-    } else {
-      const plainMatch = disposition.match(/filename="?([^";]+)"?/i)
-      if (plainMatch) downloadName = plainMatch[1]
-    }
-
-    const blobUrl = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = blobUrl
-    a.download = downloadName
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(blobUrl)
+    saveResponse(await api.get(`/files/${file.id}/download`, { responseType: 'blob' }), file.filename)
   } catch {
     ElMessage.error('文件下载失败，请重试。')
   }
@@ -739,19 +711,7 @@ const onDrawerFileSelect = async (fileId) => {
 
 const downloadProducedFileById = async (fileId) => {
   try {
-    const response = await coursewareApi.downloadFileBlob(fileId)
-    const blob = response.data
-    const disposition = response.headers?.['content-disposition'] || ''
-    const match = disposition.match(/filename\*?=(?:UTF-8'')?([^;\n]+)/i)
-    const filename = match ? decodeURIComponent(match[1].replace(/"/g, '')) : 'download'
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = filename
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
+    saveResponse(await coursewareApi.downloadFileBlob(fileId))
   } catch {
     ElMessage.error('文件下载失败，请重试。')
   }
@@ -761,28 +721,7 @@ const downloadProducedFile = async (file) => {
   try {
     // download_url from backend is "/api/workspace/..." but axios baseURL is "/api"
     const apiPath = file.download_url?.replace(/^\/api/, '') || `/workspace/outputed-files/${file.id}/download`
-    const response = await api.get(apiPath, { responseType: 'blob' })
-    const blob = response.data
-
-    // 从 Content-Disposition 头提取文件名（支持 RFC 5987 UTF-8 编码）
-    let downloadName = file.filename || 'download'
-    const disposition = response.headers?.['content-disposition'] || ''
-    const utf8Match = disposition.match(/filename\*=UTF-8''(.+)/i)
-    if (utf8Match) {
-      downloadName = decodeURIComponent(utf8Match[1])
-    } else {
-      const plainMatch = disposition.match(/filename="?([^";]+)"?/i)
-      if (plainMatch) downloadName = plainMatch[1]
-    }
-
-    const blobUrl = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = blobUrl
-    a.download = downloadName
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(blobUrl)
+    saveResponse(await api.get(apiPath, { responseType: 'blob' }), file.filename)
   } catch {
     ElMessage.error('文件下载失败，请重试。')
   }

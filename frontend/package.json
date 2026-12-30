@@ -6,7 +6,7 @@
     "scripts": {
         "dev": "vite",
         "build": "vite build",
-        "test:unit": "node --experimental-vm-modules --test tests/generationTask.test.js",
+        "test:unit": "node --experimental-vm-modules --test tests/generationTask.test.js tests/elementComponents.test.js tests/download.test.js",
         "preview": "vite preview"
     },
     "dependencies": {
