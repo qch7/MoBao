@@ -2,13 +2,16 @@
 记忆系统集成服务
 
 将 Redis 记忆系统集成到现有的对话流程中。
+
+需要调用大模型的函数都把 llm_configs 设为必填：使用用户自己配置的模型，未配置时才用服务器默认模型。
 """
 import logging
+from functools import partial
 from typing import Optional, List, Dict, Any
 
 from app.services.redis_service import get_redis
 from app.agents.memory import MemoryManager, RedisMemoryBackend
-from app.agents.services.llm_service import llm_service
+from app.agents.services.llm_service import use_llm_service
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -71,6 +74,8 @@ async def add_message_to_memory(
     role: str,
     content: str,
     metadata: Optional[Dict[str, Any]] = None,
+    *,
+    llm_configs: Optional[Dict[str, Any]],
 ) -> int:
     """
     添加消息到记忆系统
@@ -90,7 +95,7 @@ async def add_message_to_memory(
         role=role,
         content=content,
         metadata=metadata,
-        summary_generator=_generate_llm_summary,
+        summary_generator=partial(_generate_llm_summary, llm_configs=llm_configs),
     )
     if summary_info:
         logger.info(
@@ -167,7 +172,9 @@ async def store_explicit_active_memory(
     return {"stored": True, "items": [stored], "duplicate": False}
 
 
-async def extract_active_memory_items(user_text: str) -> Dict[str, Any]:
+async def extract_active_memory_items(
+    user_text: str, *, llm_configs: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
     """
     使用大模型从用户显式“记住”指令中提取真正值得保存的主动记忆。
 
@@ -195,7 +202,8 @@ async def extract_active_memory_items(user_text: str) -> Dict[str, Any]:
     ]
 
     try:
-        result = await llm_service.extract_json(prompt_messages, temperature=0.1)
+        async with use_llm_service(llm_configs) as llm:
+            result = await llm.extract_json(prompt_messages, temperature=0.1)
     except Exception as exc:
         logger.warning("Active memory extraction failed, skip storing | error=%s", exc)
         return {"should_store": False, "reason": "extract_failed", "items": []}
@@ -235,11 +243,13 @@ async def remember_user_explicit_memory(
 async def silently_extract_active_memories(
     session_id: str,
     user_text: str,
+    *,
+    llm_configs: Optional[Dict[str, Any]],
 ) -> Dict[str, Any]:
     """
     对非显式“记住”用户输入进行静默提取，只在包含稳定重要信息时保存。
     """
-    extraction = await extract_active_memory_items(user_text)
+    extraction = await extract_active_memory_items(user_text, llm_configs=llm_configs)
     if not extraction.get("should_store"):
         return {
             "stored": False,
@@ -304,7 +314,9 @@ async def get_long_term_profile(user_id: str) -> Dict[str, Any]:
     return await manager.get_long_term_profile(user_id)
 
 
-async def extract_long_term_profile_update(user_text: str) -> Dict[str, Any]:
+async def extract_long_term_profile_update(
+    user_text: str, *, llm_configs: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
     prompt_messages = [
         {
             "role": "system",
@@ -320,7 +332,8 @@ async def extract_long_term_profile_update(user_text: str) -> Dict[str, Any]:
         {"role": "user", "content": user_text},
     ]
     try:
-        result = await llm_service.extract_json(prompt_messages, temperature=0.1)
+        async with use_llm_service(llm_configs) as llm:
+            result = await llm.extract_json(prompt_messages, temperature=0.1)
     except Exception as exc:
         logger.warning("Long-term profile extraction failed: %s", exc)
         return {}
@@ -330,10 +343,12 @@ async def extract_long_term_profile_update(user_text: str) -> Dict[str, Any]:
 async def silently_update_long_term_profile(
     user_id: Optional[str],
     user_text: str,
+    *,
+    llm_configs: Optional[Dict[str, Any]],
 ) -> Dict[str, Any]:
     if not user_id:
         return {}
-    updates = await extract_long_term_profile_update(user_text)
+    updates = await extract_long_term_profile_update(user_text, llm_configs=llm_configs)
     meaningful = {k: v for k, v in updates.items() if isinstance(v, dict) and v}
     if not meaningful:
         return {}
@@ -341,7 +356,9 @@ async def silently_update_long_term_profile(
     return await manager.update_long_term_profile(user_id, meaningful)
 
 
-async def extract_long_term_rag_memory(user_text: str, assistant_text: str) -> Dict[str, Any]:
+async def extract_long_term_rag_memory(
+    user_text: str, assistant_text: str, *, llm_configs: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
     """
     从单轮对话中提炼可跨会话复用的高价值结论/需求/任务。
     不保存原始聊天，只保存抽象后的长期记忆片段。
@@ -368,7 +385,8 @@ async def extract_long_term_rag_memory(user_text: str, assistant_text: str) -> D
         },
     ]
     try:
-        result = await llm_service.extract_json(prompt_messages, temperature=0.1)
+        async with use_llm_service(llm_configs) as llm:
+            result = await llm.extract_json(prompt_messages, temperature=0.1)
     except Exception as exc:
         logger.warning("Long-term RAG extraction failed: %s", exc)
         return {"should_store": False}
@@ -410,6 +428,8 @@ async def get_messages_for_llm(
 async def check_and_summarize(
     session_id: str,
     summary_generator: Optional[callable] = None,
+    *,
+    llm_configs: Optional[Dict[str, Any]],
 ) -> Optional[str]:
     """
     检查是否需要摘要，如果需要则生成摘要
@@ -435,7 +455,7 @@ async def check_and_summarize(
     if not messages_to_summarize:
         return None
 
-    generator = summary_generator or _generate_llm_summary
+    generator = summary_generator or partial(_generate_llm_summary, llm_configs=llm_configs)
     summary_info = await manager.summarize_messages(
         session_id=session_id,
         messages_to_summarize=messages_to_summarize,
@@ -458,6 +478,8 @@ async def check_and_summarize(
 async def _generate_llm_summary(
     previous_summary: str,
     messages: List[Dict[str, Any]],
+    *,
+    llm_configs: Optional[Dict[str, Any]],
 ) -> str:
     """优先使用 LLM 生成滚动摘要：旧摘要 + 新滑出消息 => 新摘要。"""
     if not messages:
@@ -488,7 +510,8 @@ async def _generate_llm_summary(
     ]
 
     try:
-        summary = await llm_service.chat(prompt_messages, temperature=0.2, max_tokens=300)
+        async with use_llm_service(llm_configs) as llm:
+            summary = await llm.chat(prompt_messages, temperature=0.2, max_tokens=300)
         summary = (summary or "").strip()
         if summary:
             return summary

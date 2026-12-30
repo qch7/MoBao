@@ -1,4 +1,5 @@
 """流式对话的提交、断线与历史表升级回归。"""
+import asyncio
 import json
 import unittest
 from contextlib import ExitStack
@@ -24,7 +25,7 @@ class ChatPersistenceTests(unittest.IsolatedAsyncioTestCase):
         self.stack.enter_context(patch.object(service, 'AsyncSessionLocal', self.case.factory))
         for name in ('ensure_session_exists', 'add_message_to_memory', 'check_and_summarize',
                      'bind_profile_to_session', 'get_bound_profile', 'extract_long_term_rag_memory',
-                     'silently_extract_active_memories', 'get_memory_context', 'remember_user_explicit_memory'):
+                     'silently_extract_active_memories', 'silently_update_long_term_profile', 'get_memory_context', 'remember_user_explicit_memory'):
             self.stack.enter_context(patch.object(memory_service, name, AsyncMock(return_value={})))
         self.stack.enter_context(patch.object(memory_service, 'list_active_memories', AsyncMock(return_value=[])))
         self.stack.enter_context(patch.object(memory_service, 'get_bound_profile', AsyncMock(return_value=None)))
@@ -97,6 +98,68 @@ class ChatPersistenceTests(unittest.IsolatedAsyncioTestCase):
             sessions = (await db.scalars(select(DBChatSession))).all()
             self.assertEqual(len(sessions), 2)
 
+    async def test_streaming_updates_profile_and_passes_user_model_to_memory(self):
+        configs = {'default': {'api_key': 'user-key', 'base_url': 'https://user.example/v1', 'model': 'user-model'}}
+        with patch.object(service, 'get_graph', return_value=self.graph()), \
+                patch.object(service, 'get_active_llm_configs_for_user', AsyncMock(return_value=configs)):
+            events = [event async for event in service.stream_graph_chat(self.request(), self.case.user.id)]
+        self.assertIn('final', events[-1])
+        user_id = str(self.case.user.id)
+        self.assertEqual(memory_service.silently_update_long_term_profile.call_args.kwargs['user_id'], user_id)
+        self.assertEqual(memory_service.get_memory_context.call_args.kwargs['user_id'], user_id)
+        for name in ('silently_update_long_term_profile', 'silently_extract_active_memories',
+                     'extract_long_term_rag_memory', 'add_message_to_memory', 'check_and_summarize'):
+            for call in getattr(memory_service, name).call_args_list:
+                self.assertEqual(call.kwargs['llm_configs'], configs, name)
+            getattr(memory_service, name).assert_awaited()
+
+    async def test_non_streaming_runs_the_same_turn(self):
+        with patch.object(settings, 'ENABLE_STREAMING', False), patch.object(service, 'get_graph', return_value=self.graph()):
+            response = await self.case.client.post('/api/agent/chat/send', headers=self.case.headers,
+                json={'session_id': str(self.case.session.id), 'message': 'synthetic', 'knowledge_source': 'none'})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['message'], 'saved reply')
+        memory_service.silently_update_long_term_profile.assert_awaited_once()
+        self.assertEqual([row.status for row in await self.messages()], ['completed', 'completed'])
+
+    async def test_non_streaming_failure_returns_500_and_keeps_partial_reply(self):
+        with patch.object(settings, 'ENABLE_STREAMING', False), \
+                patch.object(service, 'get_graph', return_value=self.graph(fail=True)):
+            response = await self.case.client.post('/api/agent/chat/send', headers=self.case.headers,
+                json={'session_id': str(self.case.session.id), 'message': 'synthetic', 'knowledge_source': 'none'})
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual((await self.messages())[1].status, 'failed')
+
+    async def test_disconnect_during_memory_indexing_keeps_completed_reply(self):
+        started = asyncio.Event()
+
+        async def slow_summary(*args, **kwargs):
+            started.set()
+            await asyncio.Event().wait()
+
+        async def consume():
+            async for _ in service.stream_graph_chat(self.request(), self.case.user.id):
+                pass
+
+        with patch.object(service, 'get_graph', return_value=self.graph()), \
+                patch.object(memory_service, 'check_and_summarize', slow_summary):
+            job = asyncio.create_task(consume())
+            await asyncio.wait_for(started.wait(), timeout=10)
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
+        rows = await self.messages()
+        self.assertEqual(len(rows), 2)
+        self.assertEqual((rows[1].status, rows[1].content), ('completed', 'saved reply'))
+
+    async def test_memory_failure_does_not_break_the_reply(self):
+        with patch.object(service, 'get_graph', return_value=self.graph()), \
+                patch.object(memory_service, 'silently_update_long_term_profile', AsyncMock(side_effect=RuntimeError('synthetic'))), \
+                patch.object(memory_service, 'get_memory_context', AsyncMock(side_effect=ConnectionError('synthetic'))), \
+                patch.object(service.rag_service, 'add_session_turn', AsyncMock(side_effect=RuntimeError('synthetic'))):
+            events = [event async for event in service.stream_graph_chat(self.request(), self.case.user.id)]
+        self.assertIn('final', events[-1])
+        self.assertEqual((await self.messages())[1].status, 'completed')
+
     async def test_foreign_session_is_rejected_before_streaming(self):
         async with self.case.factory() as db:
             session = DBChatSession(user_id=self.case.other_user.id)
@@ -117,3 +180,12 @@ class ChatPersistenceTests(unittest.IsolatedAsyncioTestCase):
         async with self.case.factory() as db:
             db.add(DBChatMessage(session_id=self.case.session.id, role='user', content='legacy compatible'))
             await db.commit()
+
+
+class ReplyExtractorTests(unittest.TestCase):
+    def test_split_escapes_and_latex_are_streamed_once(self):
+        reply = '设 $\\frac{1}{2}$\n"引号" 😀 完'
+        raw = json.dumps({'reply_to_user': reply, 'updated_intent': {'topic': '分数'}})
+        extractor = service._ReplyExtractor()
+        self.assertEqual(''.join(extractor.feed('run', char) for char in raw), reply)
+        self.assertEqual(extractor.feed('other', raw), reply)

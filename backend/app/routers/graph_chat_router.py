@@ -4,10 +4,8 @@ import logging
 from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
-import uuid
 from app.entity import ChatRequest, ChatResponse, ChatSessionUpdateRequest
-from app.entity.db import DBUser, DBChatSession, DBPersonalLibrary
+from app.entity.db import DBUser
 from app.agents.services import graph_dialog_service, dialog_service
 from app.services.auth_service import get_current_user
 from app.database import get_db
@@ -28,30 +26,13 @@ async def send_graph_message(
     系统自带 Supervisor 动态意图路由、自动多轮提问、自动RAG以及课件自动生成的图分发逻辑。
     """
     try:
-        if getattr(settings, "ENABLE_STREAMING", False):
-            if request.library_id and request.knowledge_source in ('personal', 'all'):
-                library = await db.scalar(select(DBPersonalLibrary.id).where(
-                    DBPersonalLibrary.id == request.library_id, DBPersonalLibrary.user_id == user.id,
-                ))
-                if library is None:
-                    raise HTTPException(status_code=404, detail="知识库不存在")
-            if request.session_id:
-                try:
-                    session_id = uuid.UUID(request.session_id)
-                except ValueError:
-                    raise HTTPException(status_code=400, detail="无效的会话 ID")
-                owned = await db.scalar(select(DBChatSession.id).where(
-                    DBChatSession.id == session_id, DBChatSession.user_id == user.id,
-                ))
-                if owned is None:
-                    raise HTTPException(status_code=404, detail="会话不存在")
+        await graph_dialog_service.validate_chat_request(db, request, user.id)
+        if settings.ENABLE_STREAMING:
             return StreamingResponse(
                 graph_dialog_service.stream_graph_chat(request, user_id=user.id),
                 media_type="text/event-stream",
             )
-        else:
-            response = await graph_dialog_service.process_graph_chat(db, request, user_id=user.id)
-            return response
+        return await graph_dialog_service.process_graph_chat(request, user_id=user.id)
     except HTTPException:
         raise
     except Exception as e:

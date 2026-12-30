@@ -25,8 +25,10 @@ async def send_message(
         "请前端切换至 /api/agent/chat/send"
     )
     try:
-        response = await graph_dialog_service.process_graph_chat(db, request, user_id=user.id)
-        return response
+        await graph_dialog_service.validate_chat_request(db, request, user.id)
+        return await graph_dialog_service.process_graph_chat(request, user_id=user.id)
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"对话处理失败: {str(e)}")
 
