@@ -63,7 +63,7 @@ export const chatApi = {
     send: (data) => api.post('/agent/chat/send', data),
     getSessions: () => api.get('/agent/chat/sessions'),
     getSession: (id) => api.get(`/agent/chat/sessions/${id}`),
-    getIntent: (id) => api.get(`/chat/sessions/${id}/intent`),
+    getIntent: (id) => api.get(`/agent/chat/sessions/${id}/intent`),
     updateSession: (id, data) => api.patch(`/agent/chat/sessions/${id}`, data),
     deleteSession: (id) => api.delete(`/agent/chat/sessions/${id}`),
 }

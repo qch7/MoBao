@@ -40,7 +40,7 @@ async def send_graph_message(
         logger.error("多智能体系统处理失败", exc_info=True)
         raise HTTPException(status_code=500, detail=f"多智能体系统处理失败: {str(e)}")
 
-# 此处重用现存逻辑来读取 DB，因为底层存取的表还是同一张表 (DBChatSession)
+
 @router.get("/sessions")
 async def list_sessions(
     user: DBUser = Depends(get_current_user),
@@ -61,6 +61,19 @@ async def get_session(
     if not session:
         raise HTTPException(status_code=404, detail="会话不存在")
     return session
+
+
+@router.get("/sessions/{session_id}/intent")
+async def get_intent(
+    session_id: str,
+    user: DBUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """获取会话的教学意图"""
+    session = await dialog_service.get_session(db, session_id, user_id=user.id)
+    if not session:
+        raise HTTPException(status_code=404, detail="会话不存在")
+    return session.teaching_intent
 
 
 @router.patch("/sessions/{session_id}")

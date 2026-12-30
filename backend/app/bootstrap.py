@@ -17,7 +17,6 @@ from app.routers import (
     auth_router,
     generation_task_router,
     output_router,
-    chat_router,
     courseware_router,
     file_router,
     graph_chat_router,
@@ -271,7 +270,6 @@ def register_routes(app: FastAPI) -> None:
     app.include_router(generation_task_router.router)
     app.include_router(auth_router.router)
     app.include_router(profile_router.router)
-    app.include_router(chat_router.router)
     app.include_router(graph_chat_router.router)
     app.include_router(file_router.router)
     app.include_router(courseware_router.router)

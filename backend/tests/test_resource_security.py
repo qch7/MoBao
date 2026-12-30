@@ -1,15 +1,18 @@
 """资源鉴权、页面图片白名单及共享对象生命周期的集成回归。"""
 import unittest
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, PropertyMock, patch
 
 from PIL import Image
-from sqlalchemy import select, func
+from sqlalchemy import func, select, update
 
 import test_generation_tasks
 from app.config import settings
-from app.entity.db import DBPersonalLibrary, DBPersonalLibraryDocument, DBRAGDocument, DBRAGPage, DBStorageCleanup
-from app.routers import output_router, knowledge_router
+from app.entity.db import DBPersonalLibrary, DBPersonalLibraryDocument, DBRAGDocument, DBRAGPage, DBStorageCleanup, DBUploadedFile
+from app.agents.services import dialog_service
+from app.routers import graph_chat_router, knowledge_router, output_router
 from app.agents.tools import pdf_page_tools
 from app.services import storage_cleanup
 
@@ -118,3 +121,37 @@ class ResourceSecurityTests(unittest.IsolatedAsyncioTestCase):
             job = await db.scalar(select(DBStorageCleanup))
             self.assertEqual(job.attempts, 1)
             self.assertIsNotNone(job.error_message)
+
+    async def test_deleting_session_removes_uploads_and_generated_folders(self):
+        root = Path(self.case.temp_dir.name)
+        session_id, other_id = str(self.case.session.id), str(uuid.uuid4())
+        engine_root = root / "runtime" / "output"
+        mine = [root / session_id, engine_root / session_id, engine_root / f"{session_id}_run1"]
+        others = [root / other_id, engine_root / f"{other_id}_run1"]
+        for folder in mine + others:
+            folder.mkdir(parents=True)
+            (folder / "deck.pptx").write_text("synthetic", encoding="utf-8")
+        async with self.case.factory() as db:
+            db.add(DBUploadedFile(
+                user_id=self.case.user.id, session_id=self.case.session.id,
+                filename="a.pdf", file_type="pdf", file_path="synthetic/upload.pdf",
+            ))
+            await db.commit()
+        self.case.client._transport.app.include_router(graph_chat_router.router)
+        with patch.object(dialog_service, "destroy_session_memory", AsyncMock(return_value=True)):
+            response = await self.case.client.delete(f"/api/agent/chat/sessions/{session_id}", headers=self.case.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        with patch.object(settings, "PPT_RUNTIME_DIR", str(root / "runtime")), \
+                patch.object(storage_cleanup.minio_service, "delete_file", Mock()) as remove, \
+                patch.object(type(storage_cleanup.minio_service), "available", new_callable=PropertyMock, return_value=True):
+            await storage_cleanup.process_storage_cleanup()
+            remove.assert_called_once_with(settings.MINIO_BUCKET_FILES, "synthetic/upload.pdf")
+            self.assertTrue(all(folder.exists() for folder in mine))  # 生成目录延迟清理
+            async with self.case.factory() as db:
+                await db.execute(update(DBStorageCleanup).values(next_attempt_at=datetime.now(timezone.utc)))
+                await db.commit()
+            await storage_cleanup.process_storage_cleanup()
+        self.assertFalse(any(folder.exists() for folder in mine))
+        self.assertTrue(all(folder.exists() for folder in others))
+        async with self.case.factory() as db:
+            self.assertEqual(await db.scalar(select(func.count()).select_from(DBStorageCleanup)), 0)

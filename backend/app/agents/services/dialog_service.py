@@ -1,4 +1,4 @@
-"""对话管理服务 - 多轮对话与教学意图提取（PostgreSQL 持久化版）"""
+"""会话的查询、更新与删除（对话流程见 graph_dialog_service）"""
 import logging
 import uuid as _uuid
 from datetime import datetime, timezone
@@ -7,14 +7,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update
 from sqlalchemy.orm import selectinload
 
-from app.entity import (
-    ChatSession, ChatMessage, MessageRole,
-    TeachingIntent, ChatRequest, ChatResponse
-)
+from app.entity import ChatMessage, ChatSession, MessageRole, TeachingIntent
 from app.entity.db import DBChatSession, DBChatMessage,DBUploadedFile
-from app.agents.services.llm_service import llm_service
-from app.agents.core.prompt_loader import load_prompt_section
 from app.agents.services.memory_service import destroy_session_memory
+from app.services.storage_cleanup import schedule_session_cleanup
 
 logger = logging.getLogger(__name__)
 
@@ -67,118 +63,6 @@ async def get_or_create_session(
     db.add(session)
     await db.flush()  # 获取 ID
     return session
-
-
-async def process_chat(db: AsyncSession, request: ChatRequest, user_id: Optional[_uuid.UUID] = None) -> ChatResponse:
-    """处理对话请求"""
-    # 获取或创建会话
-    session = await get_or_create_session(db, request.session_id, user_id=user_id)
-    # 只接受当前用户自己上传的附件
-    from app.services.upload_utils import filter_owned_file_ids
-    request.file_ids = await filter_owned_file_ids(db, user_id, request.file_ids)
-
-    # 添加用户消息到数据库
-    user_msg = DBChatMessage(
-        session_id=session.id,
-        role=MessageRole.USER.value,
-        content=request.message,
-        attachments=request.file_ids or [],
-    )
-    db.add(user_msg)
-    await db.flush()
-
-    # 更新会话更新时间（子表插入不会自动触发 onupdate）
-    await db.execute(
-        update(DBChatSession)
-        .where(DBChatSession.id == session.id)
-        .values(updated_at=_utcnow())
-    )
-
-    # 构建LLM消息列表（从数据库加载历史消息）
-    result = await db.execute(
-        select(DBChatMessage)
-        .where(DBChatMessage.session_id == session.id)
-        .order_by(DBChatMessage.created_at)
-    )
-    db_messages = result.scalars().all()
-
-    llm_messages = [{"role": "system", "content": load_prompt_section("dialog.system")}]
-    for msg in db_messages:
-        llm_messages.append({
-            "role": msg.role,
-            "content": msg.content,
-        })
-
-    # 调用LLM获取回复
-    response_text = await llm_service.chat(llm_messages)
-
-    # 添加助手消息到数据库
-    assistant_msg = DBChatMessage(
-        session_id=session.id,
-        role=MessageRole.ASSISTANT.value,
-        content=response_text,
-    )
-    db.add(assistant_msg)
-
-    # 提取教学意图
-    intent = await extract_teaching_intent(db, session)
-
-    # 更新会话的教学意图
-    await db.execute(
-        update(DBChatSession)
-        .where(DBChatSession.id == session.id)
-        .values(teaching_intent=intent.model_dump() if intent else None)
-    )
-
-    # 判断是否可以生成
-    suggested_actions = []
-    if intent and intent.is_complete:
-        suggested_actions = ["generate_ppt", "generate_word", "generate_game"]
-
-    return ChatResponse(
-        session_id=str(session.id),
-        message=response_text,
-        teaching_intent=intent,
-        is_intent_complete=intent.is_complete if intent else False,
-        suggested_actions=suggested_actions,
-    )
-
-
-async def extract_teaching_intent(
-    db: AsyncSession, session: DBChatSession
-) -> TeachingIntent:
-    """从对话历史中提取教学意图"""
-    # 加载消息
-    result = await db.execute(
-        select(DBChatMessage)
-        .where(DBChatMessage.session_id == session.id)
-        .order_by(DBChatMessage.created_at)
-    )
-    db_messages = result.scalars().all()
-
-    if len(db_messages) < 2:
-        return TeachingIntent()
-
-    # 构建对话历史字符串
-    history = ""
-    for msg in db_messages:
-        role_name = "教师" if msg.role == MessageRole.USER.value else "助手"
-        history += f"{role_name}: {msg.content}\n\n"
-
-    messages = [
-        {"role": "system", "content": "你是一个信息提取专家，只返回JSON格式数据。"},
-        {"role": "user", "content": load_prompt_section("dialog.intent_extraction") + history},
-    ]
-
-    try:
-        result_json = await llm_service.extract_json(messages)
-        return TeachingIntent(**result_json)
-    except Exception as e:
-        logger.warning(f"意图提取失败: {e}")
-        # 尝试从已有的意图恢复
-        if session.teaching_intent:
-            return TeachingIntent(**session.teaching_intent)
-        return TeachingIntent()
 
 
 async def get_session(db: AsyncSession, session_id: str, user_id: Optional[_uuid.UUID] = None) -> Optional[ChatSession]:
@@ -333,7 +217,7 @@ async def delete_session(
     *,
     user_id: _uuid.UUID,
 ) -> None:
-    """删除会话，同时清理数据库与 Redis 中的会话记忆。"""
+    """删除会话，同时清理会话记忆，并登记上传文件与生成目录的后台清理。"""
     try:
         parsed_id = _uuid.UUID(session_id)
     except Exception:
@@ -349,6 +233,7 @@ async def delete_session(
     if not session:
         raise LookupError("session_not_found")
 
+    await schedule_session_cleanup(db, session.id)
     await db.delete(session)
     await db.flush()
 
