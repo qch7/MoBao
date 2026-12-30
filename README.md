@@ -358,7 +358,6 @@ mobao/
 │   │   │   └── schemas.py          # Pydantic 请求/响应模型
 │   │   ├── routers/                # API 路由
 │   │   │   ├── auth_router.py          # 认证 (注册/登录)
-│   │   │   ├── chat_router.py          # 基础对话
 │   │   │   ├── graph_chat_router.py    # LangGraph 对话 (SSE)
 │   │   │   ├── courseware_router.py     # 课件生成/版本/下载/编辑
 │   │   │   ├── file_router.py          # 文件上传/解析
@@ -472,8 +471,7 @@ mobao/
 |------|------|------|
 | 认证 | `POST /api/auth/register` · `POST /api/auth/login` · `GET /api/auth/me` | 部分 |
 | 个人中心 | `GET/PUT /api/profile/me` · `CRUD /api/profile/cards` · `CRUD /api/profile/api-keys` | ✔️ |
-| 对话（已弃用） | `POST /api/chat/send` · `GET /api/chat/sessions` | ✔️ |
-| Graph 对话 | `POST /api/agent/chat/send` (SSE Streaming) · `GET /api/agent/chat/sessions` | ✔️ |
+| 对话 | `POST /api/agent/chat/send` (SSE Streaming) · `GET /api/agent/chat/sessions` | ✔️ |
 | 文件 | `POST /api/files/upload` · `GET /api/files/{id}` | ✔️ |
 | 课件 | `POST /api/courseware/tasks`（异步任务）· `POST /api/courseware/generate` · 版本管理 · 下载 · 编辑 | ✔️ |
 | 知识库 | `POST /api/knowledge/system/upload` · `GET /api/knowledge/search` · 个人知识库 CRUD | ✔️ |
@@ -511,6 +509,7 @@ mobao/
 - **系统知识库**：全局共享，管理员上传
 - **个人知识库**：用户自建，支持分享码共享
 - 对话的系统库、个人库、混合或关闭选择会随会话保存。生成任务入队时固定资料范围，失败项重试沿用原任务范围，历史会话默认使用系统库。
+- 上传后立即返回，向量由生成 Worker 在后台分批建立（Worker 未运行时会一直显示“正在建立索引”）。
 - 文档显示索引状态及已完成的向量块数量。索引失败保留文本，可由个人文档拥有者或系统库管理员重建，同模型重试只补齐失败块，模型配置变更需完整重建。历史索引按实际向量数量回填状态，完整的旧索引继续可用。
 - **会话 RAG**：当前对话上下文向量化检索
 - **跨会话 RAG**：长期记忆，带时间衰减权重

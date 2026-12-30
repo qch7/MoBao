@@ -8,18 +8,15 @@ from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.callbacks.manager import adispatch_custom_event
 from langchain_core.runnables import RunnableConfig
-from openai import AsyncOpenAI
 
 from app.agents.core.json_utils import LLMJSONError, parse_llm_json
 from app.agents.core.intent import find_missing_fields
-from app.agents.core.llm_factory import create_agent_llm
-from app.agents.core.openai_client import create_openai_client
+from app.agents.core.llm_factory import create_agent_llm, create_native_client
 from app.agents.core.prompt_loader import load_prompt_section
 from app.agents.core.state import SystemState
 from app.agents.debug.prompt_debug import render_agent_prompt
 from .tool.interviewer_tools import collect_interviewer_tool_context
 from app.agents.memory.memory_formatter import format_memory_context
-from app.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -40,21 +37,6 @@ FORMAT_INSTRUCTIONS = """
   }
 }
 """
-
-def _create_native_openai_client(state: dict, role: str) -> AsyncOpenAI:
-    llm_configs = state.get("llm_configs", {})
-    llm_config = llm_configs.get(role) or llm_configs.get("default") or {}
-    return create_openai_client(
-        api_key=llm_config.get("api_key", settings.LLM_API_KEY),
-        base_url=llm_config.get("base_url", settings.LLM_BASE_URL),
-    )
-
-
-def _get_model_name(state: dict, role: str) -> str:
-    llm_configs = state.get("llm_configs", {})
-    llm_config = llm_configs.get(role) or llm_configs.get("default") or {}
-    return llm_config.get("model", settings.LLM_MODEL)
-
 
 def _normalize_openai_delta_text(value: Any) -> str:
     if not value:
@@ -91,8 +73,7 @@ async def interviewer_node(state: SystemState, config: RunnableConfig | None = N
     )
 
     llm = create_agent_llm(state, "interviewer")
-    client = _create_native_openai_client(state, "interviewer")
-    model_name = _get_model_name(state, "interviewer")
+    client, model_name = create_native_client(state, "interviewer")
 
     # 工具上下文获取
     tool_context = ""

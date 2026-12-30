@@ -11,20 +11,11 @@ import logging
 from difflib import get_close_matches
 from typing import List
 
+from app.agents.core.model_config import as_model_config
 from app.agents.core.openai_client import create_openai_client
 from app.config import settings
 
 logger = logging.getLogger(__name__)
-
-
-def _resolve_llm_config(llm_config: dict | None = None) -> dict:
-    """从传入配置或项目全局 settings 中解析 LLM 连接参数。"""
-    cfg = llm_config or {}
-    return {
-        "api_key": cfg.get("api_key") or settings.LLM_API_KEY,
-        "base_url": cfg.get("base_url") or settings.LLM_BASE_URL,
-        "model": cfg.get("model") or settings.LLM_MODEL,
-    }
 
 
 # ── 纯函数 ──────────────────────────────────────────────────
@@ -94,10 +85,10 @@ async def chat_once(
     llm_config: dict | None = None,
 ) -> str:
     """单次 LLM 对话调用。"""
-    cfg = _resolve_llm_config(llm_config)
-    client = create_openai_client(cfg["api_key"], cfg["base_url"])
+    config = as_model_config(llm_config)
+    client = create_openai_client(config.api_key, config.base_url)
     response = await client.chat.completions.create(
-        model=cfg["model"],
+        model=config.model,
         messages=[
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},

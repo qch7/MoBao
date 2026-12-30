@@ -6,17 +6,14 @@ from typing import Literal, AsyncGenerator
 from langchain_core.messages import AIMessage
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
-from openai import AsyncOpenAI
 
 from app.agents.core.json_utils import LLMJSONError, parse_llm_json
 from app.agents.core.intent import find_missing_fields
-from app.agents.core.llm_factory import create_agent_llm
-from app.agents.core.openai_client import create_openai_client
+from app.agents.core.llm_factory import create_agent_llm, create_native_client
 from app.agents.core.prompt_loader import load_prompt_section
 from app.agents.core.state import SystemState
 from app.agents.debug.prompt_debug import render_agent_prompt
 from app.agents.memory.memory_formatter import format_memory_context
-from app.config import settings
 
 logger = logging.getLogger(__name__)
 
@@ -30,23 +27,6 @@ JSON结构必须严格如下：
   "next_node": "interviewer/architect/generate/finish 选一个"
 }
 """
-
-def _create_native_openai_client(state: dict, role: str) -> AsyncOpenAI:
-    llm_configs = state.get("llm_configs", {})
-    llm_config = llm_configs.get(role) or llm_configs.get("default") or {}
-    
-    api_key = llm_config.get("api_key", settings.LLM_API_KEY)
-    base_url = llm_config.get("base_url", settings.LLM_BASE_URL)
-    
-    return create_openai_client(
-        api_key=api_key,
-        base_url=base_url,
-    )
-
-def _get_model_name(state: dict, role: str) -> str:
-    llm_configs = state.get("llm_configs", {})
-    llm_config = llm_configs.get(role) or llm_configs.get("default") or {}
-    return llm_config.get("model", settings.LLM_MODEL)
 
 async def _repair_supervisor_json(
     llm,
@@ -115,8 +95,7 @@ async def supervisor_node(state: SystemState) -> dict:
             "user_confirmation_required": False,
         }
 
-    client = _create_native_openai_client(state, "supervisor")
-    model_name = _get_model_name(state, "supervisor")
+    client, model_name = create_native_client(state, "supervisor")
     has_blueprint = bool(blueprint)
     intent_complete = bool(teacher_intent.get("is_complete"))
 

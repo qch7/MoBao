@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from typing import List, Dict, Optional, AsyncGenerator, Tuple
 from openai import NotFoundError
 from app.agents.core.json_utils import LLMJSONError, parse_llm_json
+from app.agents.core.model_config import resolve_model_config
 from app.agents.core.openai_client import create_openai_client
 from app.config import settings
 
@@ -247,14 +248,12 @@ llm_service = LLMService()
 @asynccontextmanager
 async def use_llm_service(llm_configs=None, role="default"):
     """按用户配置创建本次调用的客户端，调用结束后释放连接。"""
-    configs = llm_configs or {}
-    config = configs.get(role) or configs.get("default")
-    if not config:
+    config = resolve_model_config(llm_configs, role)
+    if not config.is_user_config:
         yield llm_service
         return
     service = LLMService(
-        api_key=config.get("api_key"), base_url=config.get("base_url"),
-        model=config.get("model"), provider=config.get("provider"),
+        api_key=config.api_key, base_url=config.base_url, model=config.model, provider=config.provider,
     )
     try:
         yield service

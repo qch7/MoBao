@@ -17,6 +17,7 @@ from typing import Any, Dict, Optional
 
 from langchain_core.tools import StructuredTool
 
+from app.agents.core.model_config import select_user_config
 from app.agents.skills.loader import build_args_model
 from app.agents.skills.registry import skill_registry
 
@@ -46,10 +47,7 @@ def _make_tool(skill, session_id, file_ids, llm_configs) -> StructuredTool:
     async def _invoke(**kwargs) -> str:
         kwargs["_session_id"] = session_id
         kwargs["_file_ids"] = file_ids or []
-        kwargs["_llm_config"] = (
-            (llm_configs or {}).get("interviewer")
-            or (llm_configs or {}).get("default")
-        )
+        kwargs["_llm_config"] = select_user_config(llm_configs, "interviewer")
         try:
             result = await skill.execute(state={}, **kwargs)
         except Exception as exc:

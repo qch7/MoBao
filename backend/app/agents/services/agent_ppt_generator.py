@@ -24,6 +24,7 @@ from typing import Any, Optional
 
 from openai import AsyncOpenAI, BadRequestError
 
+from app.agents.core.model_config import resolve_model_config
 from app.agents.core.openai_client import create_openai_client
 from app.agents.agents.ReviewerAgent.reviewer import review_deck_content
 from app.agents.core.prompt_loader import load_prompt_section
@@ -163,15 +164,6 @@ def _format_report(report: dict) -> str:
         lines.append("所有页面构建成功，没有发现布局问题。")
     lines.append("页面清单：" + "；".join(f"{s['index']}. {s.get('title') or s['file']}" for s in slides))
     return "\n".join(lines)
-
-
-def _resolve_llm(llm_configs: Optional[dict]) -> tuple[str, str, str]:
-    """优先用户为 ppt_agent / default 激活的模型配置，否则用服务器配置。"""
-    configs = llm_configs or {}
-    cfg = configs.get("ppt_agent") or configs.get("default")
-    if cfg and cfg.get("api_key") and cfg.get("model"):
-        return cfg["api_key"], cfg.get("base_url") or settings.LLM_BASE_URL, cfg["model"]
-    return settings.LLM_API_KEY, settings.LLM_BASE_URL, settings.PPT_AGENT_MODEL or settings.LLM_MODEL
 
 
 class _DeckAgent:
@@ -578,11 +570,12 @@ class AgentPptGeneratorService:
             encoding="utf-8",
         )
 
-        api_key, base_url, model = _resolve_llm(llm_configs)
+        config = resolve_model_config(llm_configs, "ppt_agent", server_model=settings.PPT_AGENT_MODEL)
+        model = config.model
         agent = _DeckAgent(
             workdir=workdir,
             runtime=self._runtime,
-            client=create_openai_client(api_key, base_url, timeout=300),
+            client=create_openai_client(config.api_key, config.base_url, timeout=300),
             model=model,
             task_message=self._task_message(intent, blueprint, rag_context, reference_summary, enable_web_search),
             intent_dict=intent.model_dump(),

@@ -15,7 +15,7 @@
 - [系统接口](#系统接口)
 - [认证 /api/auth](#认证-apiauth)
 - [个人中心 /api/profile](#个人中心-apiprofile)
-- [对话交互 /api/chat](#对话交互-apichat)
+- [对话交互 /api/agent/chat](#对话交互-apiagentchat)
 - [文件管理 /api/files](#文件管理-apifiles)
 - [课件生成 /api/courseware](#课件生成-apicourseware)
 - [知识库管理 /api/knowledge](#知识库管理-apiknowledge)
@@ -274,11 +274,11 @@ Authorization: Bearer <access_token>
 
 ---
 
-## 对话交互 `/api/chat`
+## 对话交互 `/api/agent/chat`
 
 教师与 AI 的多轮对话交互，用于引导和确定教学意图。
 
-### `POST /api/chat/send` — 发送对话消息
+### `POST /api/agent/chat/send` — 发送对话消息
 
 **请求体** `ChatRequest`：
 
@@ -295,6 +295,8 @@ Authorization: Bearer <access_token>
   "file_ids": []
 }
 ```
+
+默认以 SSE（`text/event-stream`）返回：依次为 `session`、若干 `reasoning` / `chunk`，最后是携带 `ChatResponse` 的 `final`，失败时为 `error`。`ENABLE_STREAMING=false` 时直接返回 `ChatResponse`。超过每日条数（`CHAT_DAILY_LIMIT_PER_USER`，默认 200 条 / 24 小时）返回 `429`。
 
 **响应** `ChatResponse`：
 
@@ -324,7 +326,7 @@ Authorization: Bearer <access_token>
 
 ---
 
-### `GET /api/chat/sessions` — 获取会话列表
+### `GET /api/agent/chat/sessions` — 获取会话列表
 
 返回当前用户的对话会话列表。
 
@@ -332,7 +334,7 @@ Authorization: Bearer <access_token>
 
 ---
 
-### `GET /api/chat/sessions/{session_id}` — 获取会话详情
+### `GET /api/agent/chat/sessions/{session_id}` — 获取会话详情
 
 | 参数 | 位置 | 类型 | 说明 |
 |------|------|------|------|
@@ -344,7 +346,7 @@ Authorization: Bearer <access_token>
 
 ---
 
-### `GET /api/chat/sessions/{session_id}/intent` — 获取教学意图
+### `GET /api/agent/chat/sessions/{session_id}/intent` — 获取教学意图
 
 | 参数 | 位置 | 类型 | 说明 |
 |------|------|------|------|
@@ -763,10 +765,10 @@ GET /api/knowledge/search?query=分数加减法&top_k=3
 | 个人中心 | `PUT` | `/api/profile/cards/{card_id}` | ✔ | 更新身份卡 |
 | 个人中心 | `DELETE` | `/api/profile/cards/{card_id}` | ✔ | 删除身份卡 |
 | 个人中心 | `PUT` | `/api/profile/cards/{card_id}/default` | ✔ | 设为默认 |
-| 对话 | `POST` | `/api/chat/send` | ✔ | 发送消息 |
-| 对话 | `GET` | `/api/chat/sessions` | ✔ | 会话列表 |
-| 对话 | `GET` | `/api/chat/sessions/{session_id}` | ✔ | 会话详情 |
-| 对话 | `GET` | `/api/chat/sessions/{session_id}/intent` | ✔ | 教学意图 |
+| 对话 | `POST` | `/api/agent/chat/send` | ✔ | 发送消息 |
+| 对话 | `GET` | `/api/agent/chat/sessions` | ✔ | 会话列表 |
+| 对话 | `GET` | `/api/agent/chat/sessions/{session_id}` | ✔ | 会话详情 |
+| 对话 | `GET` | `/api/agent/chat/sessions/{session_id}/intent` | ✔ | 教学意图 |
 | 文件 | `POST` | `/api/files/upload` | ✔ | 上传文件 |
 | 文件 | `GET` | `/api/files/{file_id}` | ✔ | 文件信息 |
 | 文件 | `GET` | `/api/files/{file_id}/content` | ✔ | 文件内容 |
