@@ -12,7 +12,7 @@ from app.entity.db import DBKnowledgeDocument, DBKnowledgeChunk, DBPersonalLibra
 from app.routers import knowledge_router
 from app.services.minio_service import minio_service
 from app.services.knowledge_index import embedding_signature, index_state
-from app.services.schema_migrations import apply_migrations
+from app.services.schema_migrations import upgrade_schema
 
 
 class KnowledgeIndexTests(unittest.IsolatedAsyncioTestCase):
@@ -129,8 +129,8 @@ class KnowledgeIndexTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await connection.scalar(text('SELECT current_schema()')), self.case.schema)
             for table in ('knowledge_documents', 'personal_library_documents'):
                 await connection.execute(text(f'ALTER TABLE {table} DROP COLUMN indexed_chunk_count, DROP COLUMN index_status, DROP COLUMN index_error, DROP COLUMN embedding_model'))
-            await apply_migrations(connection)
-            await apply_migrations(connection)
+            await connection.run_sync(upgrade_schema)
+            await connection.run_sync(upgrade_schema)
         async with self.case.factory() as db:
             stored = await db.get(DBKnowledgeDocument, document.id)
             self.assertEqual(stored.index_status, 'failed')

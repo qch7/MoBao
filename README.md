@@ -200,14 +200,16 @@ MINIO_SECRET_KEY=12345678
 ```sql
 -- 创建数据库
 CREATE DATABASE edu_agent;
-
--- 执行初始化脚本
-\i init_db.sql
 ```
 
-或启动后端时自动建表（SQLAlchemy `create_all`）。
+表结构由 Alembic 管理，启动后端时自动升级到最新版本，空库和旧版本留下的库都适用。也可在 `backend` 下手动执行：
 
-本轮起新增的迁移在启动时按版本自动执行，历史迁移仍按 `backend/migrations/` 下脚本说明执行。
+```bash
+python -m alembic upgrade head                              # 升级
+python -m alembic revision --autogenerate -m "add xxx"      # 修改 app/entity/db.py 后生成新迁移
+```
+
+`backend/migrations/legacy/` 是改用 Alembic 之前的 SQL 脚本，由基线迁移按需执行，不要再往里面加文件。
 
 **安装 pgvector：**
 
@@ -283,7 +285,7 @@ PPT、Word、游戏分别提交产物，失败后可点击「仅重试失败项�
 
 需要单独部署 Worker 时，在 `.env` 设置 `GENERATION_WORKER_ENABLED=false`，
 先启动 API 创建任务表，再在 `backend` 下运行 `python -m app.workers.courseware`。
-也可先执行 `backend/migrations/2026_11_10_generation_tasks.sql` 创建任务表。
+也可先执行 `python -m alembic upgrade head` 创建任务表。
 
 新增任务接口包括 `POST /api/courseware/tasks`、
 `GET /api/courseware/tasks/latest?session_id=...`、
@@ -372,9 +374,9 @@ mobao/
 │   │   ├── bootstrap.py            # 应用初始化
 │   │   └── main.py                 # FastAPI 入口
 │   ├── data/                       # 运行时数据 (uploads/outputs/knowledge)
-│   ├── migrations/                 # 数据库迁移脚本
+│   ├── migrations/                 # Alembic 迁移（versions/）与历史 SQL（legacy/）
 │   ├── pptxgenjs/                  # Agent / Codex PPT 引擎运行时 (pptxgenjs + 构建框架 deck_runner)
-│   ├── init_db.sql                 # 数据库建表脚本
+│   ├── alembic.ini                 # Alembic 配置
 │   └── requirements.txt
 │
 ├── frontend/                       # 前端应用

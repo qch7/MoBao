@@ -1,8 +1,8 @@
 """SQLAlchemy ORM 模型 — 对应 PostgreSQL 数据表"""
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import String, Text, Integer, Boolean, DateTime, ForeignKey, Index, text
-from sqlalchemy.dialects.postgresql import UUID, JSONB
+from sqlalchemy import String, Text, Integer, Boolean, Computed, DateTime, ForeignKey, Index, text
+from sqlalchemy.dialects.postgresql import UUID, JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from pgvector.sqlalchemy import Vector
 from app.database import Base
@@ -251,6 +251,12 @@ class DBChatSession(Base):
         order_by="DBLongTermRAGChunk.created_at",
     )
 
+    __table_args__ = (
+        Index("idx_sessions_user", "user_id"),
+        Index("idx_sessions_updated", text("updated_at DESC")),
+        Index("idx_sessions_pinned", "is_pinned", text("pinned_at DESC"), text("updated_at DESC")),
+    )
+
 
 # ─── 2. 对话消息 ───────────────────────────────────────────
 
@@ -279,7 +285,10 @@ class DBChatMessage(Base):
 
     # 关系
     session: Mapped["DBChatSession"] = relationship(back_populates="messages")
-    __table_args__ = (Index("uq_chat_messages_reply", "reply_to_id", unique=True),)
+    __table_args__ = (
+        Index("idx_messages_session_time", "session_id", "created_at"),
+        Index("uq_chat_messages_reply", "reply_to_id", unique=True),
+    )
 
 
 # ─── 3. 上传文件 ───────────────────────────────────────────
@@ -312,6 +321,11 @@ class DBUploadedFile(Base):
 
     # 关系
     user: Mapped["DBUser | None"] = relationship(back_populates="uploaded_files")
+
+    __table_args__ = (
+        Index("idx_uploaded_files_user", "user_id"),
+        Index("idx_uploaded_files_session", "session_id"),
+    )
 
 
 # ─── 3.5 产出文件 ─────────────────────────────────────────
@@ -372,6 +386,13 @@ class DBOutputedFile(Base):
     )
 
     __table_args__ = (
+        Index("idx_outputed_files_user", "user_id"),
+        Index("idx_outputed_files_session_time", "session_id", text("created_at DESC")),
+        # 同一主产物最多绑定一个脚本；主产物的 seq 在同会话、同类型内唯一
+        Index("uq_outputed_files_primary_script", "primary_file_id", unique=True,
+              postgresql_where=text("primary_file_id IS NOT NULL AND kind = 'script'")),
+        Index("uq_outputed_files_seq", "session_id", "kind", "seq", unique=True,
+              postgresql_where=text("primary_file_id IS NULL AND seq > 0")),
         Index("idx_outputed_files_parent", "parent_file_id"),
         Index("idx_outputed_files_primary", "primary_file_id"),
         Index("idx_outputed_files_session_kind", "session_id", "kind", "created_at"),
@@ -405,6 +426,10 @@ class DBCoursewareResult(Base):
         back_populates="courseware",
         cascade="all, delete-orphan",
         order_by="DBOutputedFile.created_at",
+    )
+
+    __table_args__ = (
+        Index("idx_courseware_session", "session_id"),
     )
 
 
@@ -729,6 +754,8 @@ class DBRAGDocument(Base):
     file_path: Mapped[str] = mapped_column(
         String(512), nullable=False, unique=True
     )
+    grade: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    subject: Mapped[str | None] = mapped_column(String(50), nullable=True)
     total_pages: Mapped[int | None] = mapped_column(
         Integer, nullable=True
     )
@@ -762,6 +789,10 @@ class DBRAGPage(Base):
     ocr_text: Mapped[str | None] = mapped_column(
         Text, nullable=True
     )
+    # 关键词检索用；由数据库根据 ocr_text 自动维护
+    tsv = mapped_column(
+        TSVECTOR, Computed("to_tsvector('simple', coalesce(ocr_text, ''))", persisted=True), deferred=True,
+    )
     create_time: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow
     )
@@ -779,6 +810,7 @@ class DBRAGPage(Base):
     # 索引：每个文档内页码唯一
     __table_args__ = (
         Index("idx_pages_doc_id_page_num", "doc_id", "page_num", unique=True),
+        Index("idx_pages_tsv", "tsv", postgresql_using="gin"),
     )
 
 
@@ -807,5 +839,8 @@ class DBRAGPagePatch(Base):
     # 索引：每个页面内图像块索引唯一
     __table_args__ = (
         Index("idx_page_patches_page_id_patch_idx", "page_id", "patch_idx", unique=True),
-        Index("idx_page_patches_embedding", "embedding", postgresql_using="ivfflat"),
+        Index(
+            "idx_page_patches_embedding", "embedding", postgresql_using="hnsw",
+            postgresql_ops={"embedding": "vector_l2_ops"},
+        ),
     )

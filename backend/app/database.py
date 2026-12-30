@@ -41,7 +41,7 @@ async def get_db():
 
 
 async def init_db():
-    """启动时创建 pgvector 扩展和所有表"""
+    """启动时创建 pgvector 扩展，并把表结构升级到最新版本"""
     import app.entity.db  # noqa: F401 — 确保模型已加载
 
     try:
@@ -49,14 +49,12 @@ async def init_db():
             await conn.execute(text("SELECT pg_advisory_xact_lock(hashtextextended('mobao-schema:' || current_schema(), 0))"))
             # 启用 pgvector 扩展
             await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-            # 创建所有表
-            await conn.run_sync(Base.metadata.create_all)
-            from app.services.schema_migrations import apply_migrations
-            await apply_migrations(conn)
+            from app.services.schema_migrations import upgrade_schema
+            await conn.run_sync(upgrade_schema)
             from app.services.secret_box import encrypt_legacy_api_keys
             await encrypt_legacy_api_keys(conn)
 
-        logger.info("数据库初始化完成（pgvector 扩展 + 所有表）")
+        logger.info("数据库初始化完成（pgvector 扩展 + 表结构）")
     except Exception as e:
         import os
         logger.error(f"数据库连接或初始化失败！请检查 PostgreSQL 是否启动及连接配置。错误概要: {e}")

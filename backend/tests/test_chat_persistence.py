@@ -5,7 +5,7 @@ import unittest
 from contextlib import ExitStack
 from unittest.mock import AsyncMock, patch
 
-from sqlalchemy import select, text
+from sqlalchemy import select
 
 import test_generation_tasks
 from app.agents.services import graph_dialog_service as service, memory_service
@@ -13,7 +13,6 @@ from app.config import settings
 from app.entity import ChatRequest
 from app.entity.db import DBChatMessage, DBChatSession
 from app.routers import graph_chat_router
-from app.services.schema_migrations import apply_migrations, MIGRATIONS
 
 
 class ChatPersistenceTests(unittest.IsolatedAsyncioTestCase):
@@ -169,17 +168,6 @@ class ChatPersistenceTests(unittest.IsolatedAsyncioTestCase):
             response = await self.case.client.post('/api/agent/chat/send', headers=self.case.headers,
                 json={'session_id': str(session.id), 'message': 'synthetic'})
         self.assertEqual(response.status_code, 404)
-
-    async def test_legacy_schema_migration_is_idempotent(self):
-        async with self.case.engine.begin() as connection:
-            self.assertEqual(await connection.scalar(text('SELECT current_schema()')), self.case.schema)
-            await connection.execute(text('ALTER TABLE chat_messages DROP COLUMN status, DROP COLUMN reply_to_id CASCADE'))
-            await apply_migrations(connection)
-            await apply_migrations(connection)
-            self.assertEqual(await connection.scalar(text('SELECT COUNT(*) FROM mobao_schema_migrations')), len(MIGRATIONS))
-        async with self.case.factory() as db:
-            db.add(DBChatMessage(session_id=self.case.session.id, role='user', content='legacy compatible'))
-            await db.commit()
 
 
 class ReplyExtractorTests(unittest.TestCase):
