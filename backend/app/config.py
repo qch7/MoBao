@@ -69,7 +69,8 @@ class Settings(BaseSettings):
     CHUNK_SIZE: int = 512
     CHUNK_OVERLAP: int = 50
     RAG_TOP_K: int = 5
-    PDF_SEARCH_MODEL_PATH: Optional[str] = None
+    PDF_SEARCH_MODEL_PATH: Optional[str] = None      # ColQwen2 模型目录，默认 app/models/colqwen2-v1.0-merged
+    TEXTBOOK_DIR: str = "./data/textbooks"           # scripts/import_textbooks.py 生成的页面截图
     SERPAPI_API_KEY: Optional[str] = None
     TAVILY_API_KEY: Optional[str] = None
     TAVILY_SEARCH_DEPTH: str = "basic"

@@ -19,7 +19,7 @@
 | `redis` | 记忆缓存，带密码 |
 | `minio` | 对象存储。官方已不发布 MinIO 镜像，这里从官方源码最后一个发布版编译；可换成已有存储 |
 
-后端镜像已包含 Node.js 26（PPT 引擎沙箱需要 ≥ 25）、pptxgenjs 运行时、LibreOffice、中文字体（“微软雅黑”映射到思源黑体）、ffmpeg 与 CPU 版 PyTorch。
+后端镜像已包含 Node.js 26（PPT 引擎沙箱需要 ≥ 25）、pptxgenjs 运行时、LibreOffice、中文字体（“微软雅黑”映射到思源黑体）与 ffmpeg；教材视觉检索所需的 PyTorch 默认不装（`INSTALL_TEXTBOOK_SEARCH=true` 开启）。
 
 ## 服务器要求
 
@@ -38,7 +38,7 @@ docker compose up -d --build
 docker compose ps         # 全部为 running / healthy
 ```
 
-首次构建需要 15–30 分钟（LibreOffice、PyTorch、编译 MinIO）。完成后：
+首次构建需要 10–20 分钟（LibreOffice、编译 MinIO）。完成后：
 
 ```bash
 curl -s http://127.0.0.1/api/health | python3 -m json.tool   # 各组件状态

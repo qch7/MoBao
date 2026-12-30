@@ -163,7 +163,7 @@ conda create -n eduAgent python=3.12
 conda activate eduAgent
 
 # 安装依赖
-pip install -r requirements.txt
+pip install -r requirements.txt -c constraints.txt
 
 # 配置环境变量
 cp .env.example .env
@@ -377,7 +377,10 @@ mobao/
 │   ├── migrations/                 # Alembic 迁移（versions/）与历史 SQL（legacy/）
 │   ├── pptxgenjs/                  # Agent / Codex PPT 引擎运行时 (pptxgenjs + 构建框架 deck_runner)
 │   ├── alembic.ini                 # Alembic 配置
-│   └── requirements.txt
+│   ├── scripts/                    # 教材导入脚本
+│   ├── requirements.txt            # 直接依赖
+│   ├── requirements-textbook.txt   # 可选：教材视觉检索
+│   └── constraints.txt             # 锁定的完整依赖版本
 │
 ├── frontend/                       # 前端应用
 │   ├── src/
@@ -513,7 +516,7 @@ mobao/
 - 文档显示索引状态及已完成的向量块数量。索引失败保留文本，可由个人文档拥有者或系统库管理员重建，同模型重试只补齐失败块，模型配置变更需完整重建。历史索引按实际向量数量回填状态，完整的旧索引继续可用。
 - **会话 RAG**：当前对话上下文向量化检索
 - **跨会话 RAG**：长期记忆，带时间衰减权重
-- **多模态 RAG**：ColPALI 引擎，PDF 页面级视觉向量检索（仓库只包含检索端；页面库 `documents` / `pages` 表与页面截图需另行导入，未导入时该工具返回空结果）
+- **多模态 RAG**：ColPALI 引擎，PDF 页面级视觉向量检索。页面库用 `python scripts/import_textbooks.py 教材目录 --grade 初二 --subject 数学` 导入，默认按关键词检索 PDF 文字层；视觉向量需另装 `requirements-textbook.txt` 并下载 ColQwen2 权重，再加 `--embed` 导入。未导入时该工具返回空结果
 
 ---
 

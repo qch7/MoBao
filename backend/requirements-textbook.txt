@@ -1,0 +1,5 @@
+# 可选：教材页面的视觉向量检索（ColQwen2）。体积约数 GB，不安装时教材按关键词检索。
+# 还需下载模型权重到 app/models/colqwen2-v1.0-merged（或设置 PDF_SEARCH_MODEL_PATH）。
+torch
+colpali-engine==0.3.18
+transformers>=5,<6

@@ -1,14 +1,13 @@
 import asyncio
+import importlib.util
 import json
 import logging
-import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import psycopg2
-import torch
 from pgvector.psycopg2 import register_vector
 from sqlalchemy.engine import make_url
 from sqlalchemy import select
@@ -82,6 +81,21 @@ def _count_file_token_matches(file_name: str, file_tokens: list[str]) -> int:
     return sum(1 for token in file_tokens if _normalize_match_text(token) in normalized_file_name)
 
 
+def _escape_like(value: str) -> str:
+    return re.sub(r"([\\%_])", r"\\\1", value)
+
+
+def _keyword_terms(query: str, limit: int = 24) -> list[str]:
+    """拆出检索片段：英文和数字按单词，较长的中文按相邻两字切分。"""
+    terms: list[str] = []
+    for word in re.findall(r"[A-Za-z0-9]+|[\u4e00-\u9fff]+", query):
+        if len(word) <= 4 or word.isascii():
+            terms.append(word)
+        else:
+            terms.extend(word[i:i + 2] for i in range(len(word) - 1))
+    return list(dict.fromkeys(term for term in terms if len(term) > 1 or not term.isascii()))[:limit]
+
+
 def _rerank_results(
     results: list[PDFPageSearchResult],
     constraints: PDFQueryConstraints,
@@ -122,8 +136,6 @@ class PDFPageToolset:
     def __init__(self) -> None:
         self._model_cache: dict[str, Any] = {}
         self._processor_cache: dict[str, Any] = {}
-        self._preload_attempted = False
-        self._preload_error: str | None = None
 
     def _build_sync_db_config(self) -> dict[str, Any]:
         url = make_url(settings.DATABASE_URL)
@@ -145,10 +157,23 @@ class PDFPageToolset:
         register_vector(conn)
         return conn
 
+    def vector_search_available(self) -> bool:
+        """视觉检索是可选功能：需要安装 requirements-textbook.txt 并下载 ColQwen2 模型权重。"""
+        path = Path(self._get_model_path())
+        has_weights = path.is_dir() and any(next(path.glob(pattern), None) for pattern in ("*.safetensors", "*.bin"))
+        return has_weights and all(importlib.util.find_spec(name) for name in ("torch", "colpali_engine"))
+
+    @staticmethod
+    def _device() -> str:
+        import torch
+
+        return "cuda" if torch.cuda.is_available() else "cpu"
+
     def _load_model(self, model_path: str, device: str):
         cache_key = f"{model_path}:{device}"
         if cache_key in self._model_cache:
             return self._model_cache[cache_key], self._processor_cache[cache_key]
+        import torch
         from colpali_engine.models import ColQwen2, ColQwen2Processor
 
         model = ColQwen2.from_pretrained(
@@ -165,26 +190,10 @@ class PDFPageToolset:
         self._processor_cache[cache_key] = processor
         return model, processor
 
-    def _preload_model_sync(self) -> None:
-        model_path = self._get_model_path()
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        self._load_model(model_path=model_path, device=device)
-
-    async def preload_model(self) -> None:
-        if self._preload_attempted and not self._preload_error:
-            return
-        self._preload_attempted = True
-        logger.info("PDF page search model preload started")
-        try:
-            await asyncio.to_thread(self._preload_model_sync)
-            self._preload_error = None
-            logger.info("PDF page search model preload finished")
-        except Exception as exc:
-            self._preload_error = str(exc)
-            logger.warning("PDF page search model preload skipped: %s", exc)
-
     def _encode_query(self, query: str, model_path: str) -> list[float]:
-        device = "cuda" if torch.cuda.is_available() else "cpu"
+        import torch
+
+        device = self._device()
         model, processor = self._load_model(model_path=model_path, device=device)
         inputs = processor.process_queries([query]).to(device)
         with torch.no_grad():
@@ -196,6 +205,18 @@ class PDFPageToolset:
         else:
             raise ValueError(f"Unexpected token_embeddings shape: {token_embeddings.shape}")
         return query_vector.cpu().float().numpy().tolist()
+
+    def encode_page_image(self, image_path: str) -> list[list[float]]:
+        """页面截图的图像块向量，供教材导入脚本使用。"""
+        import torch
+        from PIL import Image
+
+        device = self._device()
+        model, processor = self._load_model(model_path=self._get_model_path(), device=device)
+        with Image.open(image_path) as image:
+            inputs = processor.process_images([image.convert("RGB")]).to(device)
+        with torch.no_grad():
+            return model(**inputs)[0].cpu().float().numpy().tolist()
 
     def _vector_search_sync(
         self,
@@ -262,36 +283,27 @@ class PDFPageToolset:
         subject: str | None,
     ) -> list[PDFPageSearchResult]:
         with self._connect() as conn, conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT EXISTS (
-                    SELECT 1 FROM information_schema.columns
-                    WHERE table_name='pages' AND column_name='tsv'
-                );
-                """
-            )
-            has_tsv = cur.fetchone()[0]
-            if not has_tsv:
-                raise RuntimeError("pages.tsv column is missing")
-            sql = """
-                SELECT
-                    d.file_name,
-                    p.page_num,
-                    p.image_path,
-                    ts_rank(p.tsv, query) AS rank
-                FROM pages p
-                JOIN documents d ON p.doc_id = d.id,
-                plainto_tsquery('simple', %s) AS query
-                WHERE p.tsv @@ query
+            # 中文没有空格分词，PostgreSQL 的 simple 分词会把整句当成一个词，因此按关键词片段做子串匹配
+            terms = _keyword_terms(query)
+            if not terms:
+                return []
+            patterns = [f"%{_escape_like(term)}%" for term in terms]
+            hits = " + ".join(["(p.ocr_text ILIKE %s)::int"] * len(patterns))
+            sql = f"""
+                SELECT * FROM (
+                    SELECT d.file_name, p.page_num, p.image_path, ({hits})::float / {len(patterns)} AS rank
+                    FROM pages p
+                    JOIN documents d ON p.doc_id = d.id
+                    WHERE p.ocr_text <> ''
             """
-            params: list[Any] = [query]
+            params: list[Any] = list(patterns)
             if grade:
                 sql += " AND d.grade = %s"
                 params.append(grade)
             if subject:
                 sql += " AND d.subject = %s"
                 params.append(subject)
-            sql += " ORDER BY rank DESC LIMIT %s"
+            sql += ") ranked WHERE rank > 0 ORDER BY rank DESC, file_name, page_num LIMIT %s"
             params.append(top_k)
             cur.execute(sql, tuple(params))
             rows = cur.fetchall()
@@ -408,7 +420,7 @@ class PDFPageToolset:
         vector_error = None
         results: list[PDFPageSearchResult] = []
         candidate_top_k = max(top_k, 20) if constraints.file_tokens or constraints.page_num is not None else top_k
-        if prefer_vector:
+        if prefer_vector and self.vector_search_available():
             try:
                 results = await asyncio.to_thread(
                     self._vector_search_sync,
@@ -474,10 +486,13 @@ class PDFPageToolset:
             return "Image inspection failed: page image is not registered."
         path = Path(registered)
         if not path.is_absolute():
-            images_root = (BASE_DIR / "app/test/rag").resolve()
-            path = (images_root / path).resolve()
-            if not path.is_relative_to(images_root):
-                return "Image inspection failed: invalid page image."
+            # 新导入的截图在 TEXTBOOK_DIR 下；app/test/rag 是早期导入数据的位置
+            for root in ((BASE_DIR / settings.TEXTBOOK_DIR).resolve(), (BASE_DIR / "app/test/rag").resolve()):
+                path = (root / registered).resolve()
+                if not path.is_relative_to(root):
+                    return "Image inspection failed: invalid page image."
+                if path.is_file():
+                    break
         try:
             await asyncio.to_thread(self._validate_page_image, path)
         except (OSError, ValueError):

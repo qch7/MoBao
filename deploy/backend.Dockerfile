@@ -17,7 +17,8 @@ FROM ${NODE_IMAGE} AS node
 FROM ${PYTHON_IMAGE}
 ARG APT_MIRROR=
 ARG PIP_INDEX_URL=https://pypi.org/simple
-# 服务器通常没有 GPU：先装 CPU 版 torch，避免下载数 GB 的 CUDA 依赖
+# 教材视觉检索（ColQwen2）默认不装；设为 true 时先装 CPU 版 torch，避免下载数 GB 的 CUDA 依赖
+ARG INSTALL_TEXTBOOK_SEARCH=false
 ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
 
 ENV PYTHONUNBUFFERED=1 \
@@ -46,9 +47,12 @@ RUN fc-cache -f
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 
 WORKDIR /app/backend
-COPY backend/requirements.txt ./
-RUN pip install --index-url "${TORCH_INDEX_URL}" torch \
- && pip install --index-url "${PIP_INDEX_URL}" -r requirements.txt
+COPY backend/requirements.txt backend/requirements-textbook.txt backend/constraints.txt ./
+RUN pip install --index-url "${PIP_INDEX_URL}" -r requirements.txt -c constraints.txt \
+ && if [ "$INSTALL_TEXTBOOK_SEARCH" = "true" ]; then \
+        pip install --index-url "${TORCH_INDEX_URL}" --extra-index-url "${PIP_INDEX_URL}" torch -c constraints.txt \
+     && pip install --index-url "${PIP_INDEX_URL}" -r requirements-textbook.txt -c constraints.txt; \
+    fi
 
 COPY backend/ ./
 COPY --from=pptx-runtime /runtime/node_modules ./pptxgenjs/node_modules
