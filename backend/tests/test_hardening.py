@@ -157,6 +157,7 @@ class WorkerStabilityTests(unittest.IsolatedAsyncioTestCase):
 
         with patch.object(worker, "recover_tasks", AsyncMock()), \
                 patch.object(worker, "process_storage_cleanup", AsyncMock()), \
+                patch.object(worker, "index_next_document", AsyncMock(return_value=False)), \
                 patch.object(worker, "claim_task", AsyncMock(side_effect=lambda _id: claimed.pop(0) if claimed else None)), \
                 patch.object(worker, "run_task", run), \
                 patch.object(worker, "engine", Mock(dispose=AsyncMock())):

@@ -93,7 +93,7 @@
                   </div>
                   <div v-if="doc.index_error" class="doc-meta">{{ doc.index_error }}</div>
                 </div>
-                <button v-if="auth.user?.is_admin && doc.index_status !== 'ready'" class="doc-delete-btn"
+                <button v-if="auth.user?.is_admin && canReindex(doc)" class="doc-delete-btn"
                   :disabled="reindexing[doc.id]" @click="reindexDocument(doc, 'system')">
                   {{ reindexing[doc.id] ? '重建中…' : '重建索引' }}
                 </button>
@@ -193,7 +193,7 @@
                     </div>
                     <div v-if="doc.index_error" class="doc-meta">{{ doc.index_error }}</div>
                   </div>
-                  <button v-if="doc.index_status !== 'ready'" class="doc-delete-btn"
+                  <button v-if="canReindex(doc)" class="doc-delete-btn"
                     :disabled="reindexing[doc.id]" @click="reindexDocument(doc, 'personal')">
                     {{ reindexing[doc.id] ? '重建中…' : '重建索引' }}
                   </button>
@@ -471,7 +471,7 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { knowledgeApi } from '../api'
 import { useAuthStore } from '../stores/auth'
@@ -483,7 +483,8 @@ onMounted(() => {
   if (auth.user?.is_admin === undefined) auth.fetchMe()
 })
 const reindexing = ref({})
-const indexLabel = (status) => ({ ready: '索引可用', failed: '索引未完成', needs_rebuild: '需要重建', pending: '待索引' }[status] || '待索引')
+const indexLabel = (status) => ({ ready: '索引可用', failed: '索引未完成', needs_rebuild: '需要重建', pending: '正在建立索引' }[status] || '待索引')
+const canReindex = (doc) => ['failed', 'needs_rebuild'].includes(doc.index_status)
 
 const reindexDocument = async (document, kind) => {
   reindexing.value[document.id] = true
@@ -492,7 +493,8 @@ const reindexDocument = async (document, kind) => {
       ? await knowledgeApi.reindexSystem(document.id)
       : await knowledgeApi.reindexPersonal(document.id)
     Object.assign(document, response.data)
-    if (document.index_status === 'ready') ElMessage.success('索引已恢复')
+    if (document.index_status === 'pending') ElMessage.success('已开始重建索引')
+    else if (document.index_status === 'ready') ElMessage.success('索引已恢复')
     else ElMessage.warning(document.index_error || '索引未完成，请检查向量服务配置')
   } catch (error) {
     ElMessage.error(error.response?.data?.detail || '索引重建失败')
@@ -571,7 +573,7 @@ const handleSystemUploadSubmit = async () => {
       fd.append('description', systemUploadDescription.value.trim())
     }
     const response = await knowledgeApi.uploadSystem(fd)
-    if (response.data.index_status === 'ready') ElMessage.success(response.data.message)
+    if (['ready', 'pending'].includes(response.data.index_status)) ElMessage.success(response.data.message)
     else ElMessage.warning(response.data.message)
     systemUploadFile.value = null
     systemUploadDescription.value = ''
@@ -595,6 +597,35 @@ const fetchSystemDocuments = async () => {
     loadingSystemDocs.value = false
   }
 }
+
+// 有文档正在建立索引时定时刷新进度；不显示加载状态，避免列表闪烁
+const refreshPendingDocuments = async () => {
+  const isPending = (doc) => doc.index_status === 'pending'
+  const merge = (target, fresh) => {
+    const byId = new Map(fresh.map((doc) => [doc.id, doc]))
+    target.forEach((doc) => Object.assign(doc, byId.get(doc.id) || {}))
+  }
+  try {
+    if (systemDocuments.value.some(isPending)) {
+      const res = await knowledgeApi.getSystemDocuments()
+      merge(systemDocuments.value, res.data?.documents || [])
+    }
+    const library = selectedLibrary.value
+    if (library && personalDocuments.value.some(isPending)) {
+      const res = await knowledgeApi.getPersonalDocuments(library.id)
+      if (selectedLibrary.value?.id === library.id) merge(personalDocuments.value, res.data?.documents || [])
+    }
+  } catch {
+    // 下次继续
+  }
+  if (!unmounted) indexTimer = setTimeout(refreshPendingDocuments, 3000)
+}
+let unmounted = false
+let indexTimer = setTimeout(refreshPendingDocuments, 3000)
+onUnmounted(() => {
+  unmounted = true
+  clearTimeout(indexTimer)
+})
 
 const deleteSystemDoc = async (docId) => {
   try {
@@ -718,7 +749,7 @@ const handlePersonalUploadSubmit = async () => {
       fd.append('description', personalUploadDescription.value.trim())
     }
     const response = await knowledgeApi.uploadPersonalDocument(uploadTargetLibrary.value.id, fd)
-    if (response.data.index_status === 'ready') ElMessage.success(response.data.message)
+    if (['ready', 'pending'].includes(response.data.index_status)) ElMessage.success(response.data.message)
     else ElMessage.warning(response.data.message)
     uploadDialogVisible.value = false
     personalUploadFile.value = null

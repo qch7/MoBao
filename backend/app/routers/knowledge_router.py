@@ -1,5 +1,6 @@
 """知识库管理 API（pgvector 版 + MinIO 存储）"""
 import asyncio
+import logging
 import os
 import uuid
 import tempfile
@@ -14,7 +15,6 @@ from app.routers.path_ids import reject_malformed_ids
 from app.entity.db import (
     DBUser,
     DBKnowledgeDocument,
-    DBKnowledgeChunk,
     DBPersonalLibrary,
     DBPersonalLibraryDocument,
     DBPersonalLibraryChunk,
@@ -23,18 +23,76 @@ from app.agents.services.rag_service import rag_service
 from app.agents.services.file_parser_service import file_parser_service
 from app.services.auth_service import get_current_user
 from app.services.storage_cleanup import lock_storage_object, schedule_cleanup
-from app.services.knowledge_index import index_state
+from app.services.knowledge_index import add_document_text, index_state, queue_index
 from app.config import settings
 from app.services.upload_utils import read_upload_limited, safe_ext
 from app.services.minio_service import StorageUnavailableError, storage_unavailable_message
 from app.database import get_db
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/knowledge", tags=["知识库管理"], dependencies=[Depends(reject_malformed_ids)])
 
 
 def generate_share_code(length: int = 8) -> str:
     chars = string.ascii_uppercase + string.digits
     return ''.join(secrets.choice(chars) for _ in range(length))
+
+
+async def _store_document(db: AsyncSession, file: UploadFile, description: str, *, object_prefix: str, metadata: dict, create) -> dict:
+    """解析并保存上传的文档。向量索引由 Worker 在后台建立，接口不等待。"""
+    from app.services.minio_service import minio_service
+
+    doc_id = uuid.uuid4()
+    ext = safe_ext(file.filename)
+    object_name = None
+    tmp_path = os.path.join(tempfile.gettempdir(), f"{doc_id}{ext}")
+    try:
+        # 解析可能持续数分钟：先结束事务，把连接还给连接池
+        await db.commit()
+        # 存储不可用时尽早返回，免得用户等文件解析完才看到错误
+        if not await asyncio.to_thread(lambda: minio_service.available):
+            raise StorageUnavailableError(storage_unavailable_message())
+
+        content = await read_upload_limited(file)
+        with open(tmp_path, "wb") as f:
+            f.write(content)
+        text_content = await file_parser_service.parse_file(tmp_path, file_parser_service.detect_file_type(file.filename))
+
+        object_name = f"{object_prefix}/{doc_id}{ext}"
+        await asyncio.to_thread(
+            minio_service.upload_file,
+            bucket=minio_service.knowledge_bucket,
+            object_name=object_name,
+            content=content,
+            content_type=file.content_type or "application/octet-stream",
+        )
+        document = create(id=doc_id, filename=file.filename, description=description, file_path=object_name)
+        db.add(document)
+        await db.flush()
+        await add_document_text(db, document, text_content, {"filename": file.filename, "description": description, **metadata})
+        return {
+            "doc_id": str(doc_id),
+            "filename": file.filename,
+            "chunk_count": document.chunk_count,
+            "text_preview": text_content[:300] + "..." if len(text_content) > 300 else text_content,
+            **index_state(document),
+            "message": "文档已保存，正在后台建立索引" if document.index_status == "pending" else document.index_error,
+        }
+    except HTTPException:
+        raise
+    except StorageUnavailableError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except Exception as e:
+        logger.exception("知识库文档上传失败")
+        if object_name:  # 例如解析期间知识库被删除：不留下无人引用的文件
+            try:
+                await asyncio.to_thread(minio_service.delete_file, minio_service.knowledge_bucket, object_name)
+            except Exception:
+                logger.warning("清理未登记的上传文件失败 | object=%s", object_name)
+        raise HTTPException(status_code=500, detail=f"上传失败: {str(e)}")
+    finally:
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
 
 
 # ─── 系统知识库 API ─────────────────────────────────────────
@@ -50,68 +108,10 @@ async def upload_system_document(
     if not user.is_admin:
         raise HTTPException(status_code=403, detail="只有管理员可以上传系统知识库")
 
-    try:
-        from app.services.minio_service import minio_service
-        # 存储不可用时尽早返回，免得用户等文件解析完才看到错误
-        if not await asyncio.to_thread(lambda: minio_service.available):
-            raise StorageUnavailableError(storage_unavailable_message())
-
-        content = await read_upload_limited(file)
-        doc_id = str(uuid.uuid4())
-        ext = safe_ext(file.filename)
-
-        tmp_path = os.path.join(tempfile.gettempdir(), f"{doc_id}{ext}")
-        with open(tmp_path, "wb") as f:
-            f.write(content)
-
-        file_type = file_parser_service.detect_file_type(file.filename)
-        text_content = await file_parser_service.parse_file(tmp_path, file_type)
-
-        object_name = f"system/{doc_id}{ext}"
-        await asyncio.to_thread(
-            minio_service.upload_file,
-            bucket=minio_service.knowledge_bucket,
-            object_name=object_name,
-            content=content,
-            content_type=file.content_type or "application/octet-stream",
-        )
-
-        if os.path.exists(tmp_path):
-            os.remove(tmp_path)
-
-        db_doc = DBKnowledgeDocument(
-            id=uuid.UUID(doc_id),
-            filename=file.filename,
-            description=description,
-            file_path=object_name,
-        )
-        db.add(db_doc)
-        await db.flush()
-
-        chunk_count = await rag_service.add_system_document(
-            db=db,
-            doc_id=doc_id,
-            text_content=text_content,
-            metadata={"filename": file.filename, "description": description},
-        )
-
-        db_doc.chunk_count = chunk_count
-        await db.flush()
-
-        return {
-            "doc_id": doc_id,
-            "filename": file.filename,
-            "chunk_count": chunk_count,
-            "text_preview": text_content[:300] + "..." if len(text_content) > 300 else text_content,
-            **index_state(db_doc),
-            "message": "文档与索引已保存" if db_doc.index_status == 'ready' else "文档已保存，向量索引未完成，请重建索引",
-        }
-    except HTTPException:
-        raise
-    except StorageUnavailableError as e:
-        raise HTTPException(status_code=503, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"上传失败: {str(e)}")
+    return await _store_document(
+        db, file, description, object_prefix="system", metadata={},
+        create=lambda **fields: DBKnowledgeDocument(**fields),
+    )
 
 
 @router.get("/system/documents")
@@ -150,8 +150,6 @@ async def delete_system_document(
     if not user.is_admin:
         raise HTTPException(status_code=403, detail="只有管理员可以删除系统知识库")
 
-    from app.services.minio_service import minio_service
-
     result = await db.execute(
         select(DBKnowledgeDocument).where(DBKnowledgeDocument.id == doc_id)
     )
@@ -178,7 +176,7 @@ async def reindex_system_document(
     document = await db.scalar(select(DBKnowledgeDocument).where(DBKnowledgeDocument.id == doc_id).with_for_update())
     if document is None:
         raise HTTPException(status_code=404, detail="文档不存在")
-    await rag_service.reindex_document(db, document, DBKnowledgeChunk)
+    await queue_index(db, document)
     return {"doc_id": str(document.id), **index_state(document)}
 
 
@@ -191,7 +189,7 @@ async def reindex_personal_document(
     ).with_for_update())
     if document is None:
         raise HTTPException(status_code=404, detail="文档不存在")
-    await rag_service.reindex_document(db, document, DBPersonalLibraryChunk)
+    await queue_index(db, document)
     return {"doc_id": str(document.id), **index_state(document)}
 
 
@@ -334,75 +332,12 @@ async def upload_personal_document(
     if not library:
         raise HTTPException(status_code=404, detail="知识库不存在")
 
-    try:
-        from app.services.minio_service import minio_service
-        # 存储不可用时尽早返回，免得用户等文件解析完才看到错误
-        if not await asyncio.to_thread(lambda: minio_service.available):
-            raise StorageUnavailableError(storage_unavailable_message())
-
-        content = await read_upload_limited(file)
-        doc_id = str(uuid.uuid4())
-        ext = safe_ext(file.filename)
-
-        tmp_path = os.path.join(tempfile.gettempdir(), f"{doc_id}{ext}")
-        with open(tmp_path, "wb") as f:
-            f.write(content)
-
-        file_type = file_parser_service.detect_file_type(file.filename)
-        text_content = await file_parser_service.parse_file(tmp_path, file_type)
-
-        object_name = f"personal/{user.id}/{library_id}/{doc_id}{ext}"
-        await asyncio.to_thread(
-            minio_service.upload_file,
-            bucket=minio_service.knowledge_bucket,
-            object_name=object_name,
-            content=content,
-            content_type=file.content_type or "application/octet-stream",
-        )
-
-        if os.path.exists(tmp_path):
-            os.remove(tmp_path)
-
-        db_doc = DBPersonalLibraryDocument(
-            id=uuid.UUID(doc_id),
-            library_id=library.id,
-            user_id=user.id,
-            filename=file.filename,
-            description=description,
-            file_path=object_name,
-        )
-        db.add(db_doc)
-        await db.flush()
-
-        chunk_count = await rag_service.add_personal_document(
-            db=db,
-            doc_id=doc_id,
-            text_content=text_content,
-            metadata={
-                "filename": file.filename,
-                "description": description,
-                "library_id": library_id,
-                "library_name": library.name,
-            },
-        )
-
-        db_doc.chunk_count = chunk_count
-        await db.flush()
-
-        return {
-            "doc_id": doc_id,
-            "filename": file.filename,
-            "chunk_count": chunk_count,
-            "text_preview": text_content[:300] + "..." if len(text_content) > 300 else text_content,
-            **index_state(db_doc),
-            "message": "文档与索引已保存" if db_doc.index_status == 'ready' else "文档已保存，向量索引未完成，请重建索引",
-        }
-    except HTTPException:
-        raise
-    except StorageUnavailableError as e:
-        raise HTTPException(status_code=503, detail=str(e))
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"上传失败: {str(e)}")
+    library_uuid, user_id = library.id, user.id
+    return await _store_document(
+        db, file, description, object_prefix=f"personal/{user_id}/{library_id}",
+        metadata={"library_id": library_id, "library_name": library.name},
+        create=lambda **fields: DBPersonalLibraryDocument(library_id=library_uuid, user_id=user_id, **fields),
+    )
 
 
 @router.get("/personal/libraries/{library_id}/documents")
@@ -452,8 +387,6 @@ async def delete_personal_document(
     db: AsyncSession = Depends(get_db),
 ):
     """删除个人知识库文档"""
-    from app.services.minio_service import minio_service
-
     result = await db.execute(
         select(DBPersonalLibraryDocument).where(
             DBPersonalLibraryDocument.id == doc_id,

@@ -2,13 +2,14 @@
 import logging
 import math
 import uuid
+from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import List, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, delete, or_
+from sqlalchemy import select, func, or_
 
 from app.config import settings
-from app.services.knowledge_index import embedding_signature
+from app.services.embedding_model import embedding_signature
 from app.agents.services.llm_service import llm_service
 from app.entity.db import (
     DBKnowledgeChunk,
@@ -22,6 +23,9 @@ from app.entity.db import (
 
 logger = logging.getLogger(__name__)
 
+EMBEDDING_BATCH_SIZE = 10  # 通义千问 text-embedding-v3/v4 单次最多 10 段
+QUERY_CACHE_SIZE = 256
+
 
 class RAGService:
     """RAG 检索增强服务（pgvector 版）"""
@@ -29,6 +33,7 @@ class RAGService:
     def __init__(self):
         self.chunk_size = settings.CHUNK_SIZE
         self.chunk_overlap = settings.CHUNK_OVERLAP
+        self._query_cache: OrderedDict[tuple[str, str], List[float]] = OrderedDict()
 
     def split_text(self, text_content: str) -> List[str]:
         """将文本分割为固定大小的块"""
@@ -68,58 +73,49 @@ class RAGService:
 
         return chunks
 
-    async def _get_embedding(self, text_content: str) -> List[float]:
-        vector = await llm_service.get_embedding(text_content)
+    @staticmethod
+    def _checked(vector: List[float]) -> List[float]:
         if len(vector) != settings.EMBEDDING_DIMENSIONS or not all(math.isfinite(value) for value in vector) or not any(vector):
             raise ValueError("向量维度或数值无效")
         return vector
 
-    async def _add_document(self, db, doc_id, text_content, metadata, document_model, chunk_model):
-        document = await db.get(document_model, uuid.UUID(str(doc_id)))
-        if document is None:
-            raise ValueError("文档不存在")
-        chunks = self.split_text(text_content)
-        db.add_all([chunk_model(doc_id=document.id, chunk_index=index, content=content, metadata_=metadata)
-                    for index, content in enumerate(chunks)])
-        await db.flush()
-        await self.reindex_document(db, document, chunk_model)
-        return len(chunks)
+    async def embed_query(self, query: str) -> List[float]:
+        """检索用向量。一轮对话会用同一句话检索多个来源，缓存后只请求一次。"""
+        key = (embedding_signature(), query)
+        vector = self._query_cache.get(key)
+        if vector is None:
+            vector = self._checked((await llm_service.get_embeddings([query]))[0])
+            self._query_cache[key] = vector
+            while len(self._query_cache) > QUERY_CACHE_SIZE:
+                self._query_cache.popitem(last=False)
+        else:
+            self._query_cache.move_to_end(key)
+        return vector
 
-    async def add_system_document(self, db: AsyncSession, doc_id: str, text_content: str, metadata: dict = None) -> int:
-        return await self._add_document(db, doc_id, text_content, metadata, DBKnowledgeDocument, DBKnowledgeChunk)
-
-    async def add_personal_document(self, db: AsyncSession, doc_id: str, text_content: str, metadata: dict = None) -> int:
-        return await self._add_document(db, doc_id, text_content, metadata, DBPersonalLibraryDocument, DBPersonalLibraryChunk)
-
-    async def reindex_document(self, db, document, chunk_model):
-        """调用方锁定文档。复用同模型有效向量，失败块保留原文供下次恢复。"""
-        chunks = list((await db.scalars(select(chunk_model).where(
-            chunk_model.doc_id == document.id,
-        ).order_by(chunk_model.chunk_index))).all())
-        signature = embedding_signature()
-        compatible = document.embedding_model == signature
-        llm_service.reset_embedding_availability()
-        indexed = 0
-        for chunk in chunks:
-            if compatible and chunk.embedding is not None:
-                indexed += 1
-                continue
+    async def embed_texts(self, texts: List[str]) -> List[Optional[List[float]]]:
+        """分批生成入库向量，失败的位置返回 None。整批失败时逐段重试，避免一段异常文本拖累整批。"""
+        vectors: List[Optional[List[float]]] = []
+        for start in range(0, len(texts), EMBEDDING_BATCH_SIZE):
+            batch = texts[start:start + EMBEDDING_BATCH_SIZE]
             try:
-                chunk.embedding = await self._get_embedding(chunk.content)
-                indexed += 1
-            except Exception:
-                chunk.embedding = None
-                logger.warning("文档向量生成失败 | doc=%s | chunk=%s", document.id, chunk.chunk_index, exc_info=True)
-        document.chunk_count = len(chunks)
-        document.indexed_chunk_count = indexed
-        document.embedding_model = signature
-        document.index_status = 'ready' if chunks and indexed == len(chunks) else 'failed'
-        document.index_error = None
-        if not chunks:
-            document.index_error = '未提取到可索引文本，请重新上传可读取的文档'
-        elif indexed != len(chunks):
-            document.index_error = f'已建立 {indexed}/{len(chunks)} 个向量块，请检查向量服务配置后重建索引'
-        await db.flush()
+                vectors.extend([self._checked(v) for v in await llm_service.get_embeddings(batch)])
+                continue
+            except Exception as exc:
+                logger.warning("批量生成向量失败，逐段重试 | count=%s | error=%s", len(batch), exc)
+            failures = 0
+            for text_content in batch:
+                # 连续两段都失败基本是服务不可用，不再逐段空等
+                if failures >= 2:
+                    vectors.append(None)
+                    continue
+                try:
+                    vectors.append(self._checked((await llm_service.get_embeddings([text_content]))[0]))
+                    failures = 0
+                except Exception as exc:
+                    failures += 1
+                    vectors.append(None)
+                    logger.warning("文本向量生成失败: %s", exc)
+        return vectors
 
     async def search_system(
         self, db: AsyncSession, query: str, top_k: int = None
@@ -127,7 +123,7 @@ class RAGService:
         """搜索系统知识库"""
         k = top_k or settings.RAG_TOP_K
         try:
-            query_embedding = await self._get_embedding(query)
+            query_embedding = await self.embed_query(query)
 
             results = await db.execute(
                 select(
@@ -172,7 +168,7 @@ class RAGService:
         """搜索个人知识库"""
         k = top_k or settings.RAG_TOP_K
         try:
-            query_embedding = await self._get_embedding(query)
+            query_embedding = await self.embed_query(query)
             parsed_user_id = uuid.UUID(str(user_id))
 
             stmt = (
@@ -289,13 +285,8 @@ class RAGService:
             logger.warning("Session RAG add aborted: invalid session_id=%s", session_id)
             return 0
 
-        for idx, chunk_text in enumerate(chunks):
-            try:
-                embedding = await self._get_embedding(chunk_text)
-            except Exception as e:
-                logger.warning("Session RAG embedding failed (turn %s chunk %s): %s", turn_index, idx, e)
-                embedding = None
-
+        embeddings = await self.embed_texts(chunks)
+        for idx, (chunk_text, embedding) in enumerate(zip(chunks, embeddings)):
             db.add(
                 DBSessionRAGChunk(
                     session_id=parsed_session_id,
@@ -341,11 +332,7 @@ class RAGService:
             )
             return False
 
-        try:
-            embedding = await self._get_embedding(normalized_content)
-        except Exception as e:
-            logger.warning("Long-term RAG embedding failed | error=%s", e)
-            embedding = None
+        embedding = (await self.embed_texts([normalized_content]))[0]
 
         db.add(
             DBLongTermRAGChunk(
@@ -392,7 +379,7 @@ class RAGService:
 
         k = top_k or settings.SESSION_RAG_TOP_K
         try:
-            query_embedding = await self._get_embedding(query)
+            query_embedding = await self.embed_query(query)
             candidate_limit = max(k * max(settings.SESSION_RAG_CANDIDATE_MULTIPLIER, 1), k)
             results = await db.execute(
                 select(
@@ -472,7 +459,7 @@ class RAGService:
 
         k = top_k or settings.CROSS_SESSION_RAG_TOP_K
         try:
-            query_embedding = await self._get_embedding(query)
+            query_embedding = await self.embed_query(query)
             candidate_limit = max(k * max(settings.SESSION_RAG_CANDIDATE_MULTIPLIER, 1), k)
             stmt = (
                 select(
@@ -581,22 +568,6 @@ class RAGService:
             "total_documents": doc_count,
             "total_chunks": chunk_count,
         }
-
-    async def delete_system_document(self, db: AsyncSession, doc_id: str):
-        """删除系统知识库中的文档所有块"""
-        result = await db.execute(
-            delete(DBKnowledgeChunk).where(DBKnowledgeChunk.doc_id == doc_id)
-        )
-        await db.flush()
-        logger.info(f"已删除系统知识库文档 {doc_id} 的向量块")
-
-    async def delete_personal_document(self, db: AsyncSession, doc_id: str):
-        """删除个人知识库中的文档所有块"""
-        result = await db.execute(
-            delete(DBPersonalLibraryChunk).where(DBPersonalLibraryChunk.doc_id == doc_id)
-        )
-        await db.flush()
-        logger.info(f"已删除个人知识库文档 {doc_id} 的向量块")
 
 
 rag_service = RAGService()

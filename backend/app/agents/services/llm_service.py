@@ -39,16 +39,23 @@ class LLMService:
         actual_key = api_key or settings.LLM_API_KEY
         actual_url = base_url or settings.LLM_BASE_URL
 
-        if not actual_key:
-            logger.error("LLM_API_KEY 未配置！请在 .env 文件中设置 LLM_API_KEY")
-            raise ValueError("LLM_API_KEY 未配置，请检查 .env 文件")
-        self.client = create_openai_client(actual_key, actual_url)
+        self._api_key, self._base_url = actual_key, actual_url
+        self._client = None
         self.model = model or settings.LLM_MODEL
         self._embedding_unavailable: Optional[str] = None
         logger.info(
             f"LLM服务初始化完成 | 供应商: {self.provider} | 模型: {self.model} | "
             f"Base URL: {actual_url}"
         )
+
+    @property
+    def client(self):
+        """首次调用模型时才创建，未配置 LLM_API_KEY 时应用仍可启动（用户可使用自己的 Key）。"""
+        if self._client is None:
+            if not self._api_key:
+                raise ValueError("服务器未配置 LLM_API_KEY，请在 .env 中设置，或在个人中心配置自己的模型")
+            self._client = create_openai_client(self._api_key, self._base_url)
+        return self._client
 
     def _supports_json_mode(self) -> bool:
         """检查当前模型是否支持 response_format=json_object"""
@@ -201,8 +208,8 @@ class LLMService:
         """显式重建索引时允许重新探测此前失败的接口。"""
         self._embedding_unavailable = None
 
-    async def get_embedding(self, text: str) -> List[float]:
-        """获取文本的向量嵌入"""
+    async def get_embeddings(self, texts: List[str]) -> List[List[float]]:
+        """一次请求获取多段文本的向量，返回顺序与输入一致"""
         if self._embedding_unavailable:
             raise RuntimeError(self._embedding_unavailable)
         try:
@@ -212,9 +219,12 @@ class LLMService:
             ) as client:
                 response = await client.embeddings.create(
                     model=settings.EMBEDDING_MODEL,
-                    input=text,
+                    input=texts,
                 )
-            return response.data[0].embedding
+            vectors = [item.embedding for item in sorted(response.data, key=lambda item: item.index)]
+            if len(vectors) != len(texts):
+                raise ValueError(f"向量接口返回数量不符：请求 {len(texts)} 段，返回 {len(vectors)} 段")
+            return vectors
         except NotFoundError as e:
             # 供应商没有 embedding 接口（如 DeepSeek），后续调用直接跳过，避免每次请求都报错
             base_url = settings.EMBEDDING_BASE_URL or settings.LLM_BASE_URL
