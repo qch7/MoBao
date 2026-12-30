@@ -2,6 +2,7 @@
 import asyncio
 
 from alembic import context
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
 import app.entity.db  # noqa: F401 — 注册全部模型
@@ -10,7 +11,11 @@ from app.database import Base
 
 
 def run(connection) -> None:
-    context.configure(connection=connection, target_metadata=Base.metadata, compare_type=True)
+    # 版本记录固定在当前 schema，避免 search_path 含多个 schema 时读到别人的版本而跳过迁移
+    schema = connection.scalar(text("SELECT current_schema()"))
+    context.configure(
+        connection=connection, target_metadata=Base.metadata, compare_type=True, version_table_schema=schema,
+    )
     with context.begin_transaction():
         context.run_migrations()
 
