@@ -101,3 +101,7 @@ _run_frontend.bat
 
 test/
 .VSCodeCounter/
+
+# 部署：本地证书与备份
+deploy/certs/
+deploy/backups/

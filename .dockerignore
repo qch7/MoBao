@@ -1,0 +1,23 @@
+# 构建上下文为仓库根目录；只把镜像需要的源码送进 Docker
+.git
+**/.git
+**/node_modules
+**/__pycache__
+**/*.pyc
+**/.env
+**/.env.*
+!**/.env.example
+backend/venv
+backend/.venv
+backend/data
+backend/app/test
+backend/pptxgenjs/output
+frontend/dist
+logs
+docs
+tmp
+deploy/.env
+deploy/certs
+deploy/backups
+*.log
+*.zip

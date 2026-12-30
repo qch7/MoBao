@@ -1,0 +1,5 @@
+# Shell scripts and Nginx configs run on Linux servers
+deploy/*.sh text eol=lf
+deploy/nginx/** text eol=lf
+deploy/fontconfig/** text eol=lf
+deploy/*.Dockerfile text eol=lf

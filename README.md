@@ -310,6 +310,10 @@ Codex 修复后的脚本需要再次审查，审查持续不通过会回退到�
 课件元数据中保存审查状态、布局提示数量和构建失败的页面。
 在 `frontend` 下运行 `npm run test:unit` 可验证任务断线重连和切换会话的行为。
 
+### 服务器部署
+
+生产环境请使用 Docker Compose 部署套件（Nginx + API + 生成 Worker + PostgreSQL/pgvector + Redis + MinIO），步骤、HTTPS、备份与上线检查清单见 [deploy/README.md](deploy/README.md)。
+
 ### 6. 一键启动（可选）
 
 项目根目录提供启动脚本：
