@@ -10,6 +10,7 @@ from openai import AsyncOpenAI
 
 from app.agents.core.json_utils import LLMJSONError, parse_llm_json
 from app.agents.core.llm_factory import create_agent_llm
+from app.agents.core.openai_client import create_openai_client
 from app.agents.core.prompt_loader import load_prompt_section
 from app.agents.core.state import SystemState
 from app.agents.debug.prompt_debug import render_agent_prompt
@@ -36,7 +37,7 @@ def _create_native_openai_client(state: dict, role: str) -> AsyncOpenAI:
     api_key = llm_config.get("api_key", settings.LLM_API_KEY)
     base_url = llm_config.get("base_url", settings.LLM_BASE_URL)
     
-    return AsyncOpenAI(
+    return create_openai_client(
         api_key=api_key,
         base_url=base_url,
     )

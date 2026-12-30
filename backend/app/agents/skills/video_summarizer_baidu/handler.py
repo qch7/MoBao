@@ -20,6 +20,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from app.agents.core.openai_client import shared_ssl_context
 from app.agents.skills.base import SkillBase
 from app.agents.skills.llm_utils import summarize_with_llm
 from app.config import settings
@@ -279,7 +280,7 @@ class VideoSummarizerBaiduSkill(SkillBase):
             "client_id": settings.BAIDU_SPEECH_API_KEY,
             "client_secret": settings.BAIDU_SPEECH_SECRET_KEY,
         }
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with httpx.AsyncClient(timeout=30, verify=shared_ssl_context()) as client:
             response = await client.post(_BAIDU_TOKEN_URL, params=params)
             response.raise_for_status()
             payload = response.json()
@@ -305,7 +306,7 @@ class VideoSummarizerBaiduSkill(SkillBase):
             "speech": base64.b64encode(speech_bytes).decode("utf-8"),
             "len": len(speech_bytes),
         }
-        async with httpx.AsyncClient(timeout=90) as client:
+        async with httpx.AsyncClient(timeout=90, verify=shared_ssl_context()) as client:
             response = await client.post(
                 _BAIDU_ASR_URL,
                 json=payload,

@@ -7,6 +7,7 @@ import httpx
 from langchain_community.utilities import SerpAPIWrapper
 from sqlalchemy import select
 
+from app.agents.core.openai_client import shared_ssl_context
 from app.config import settings
 from app.database import AsyncSessionLocal
 from app.entity.db import DBUploadedFile
@@ -148,7 +149,7 @@ class AgentRetrievalToolset:
             "include_raw_content": False,
         }
         try:
-            async with httpx.AsyncClient(timeout=30.0) as client:
+            async with httpx.AsyncClient(timeout=30.0, verify=shared_ssl_context()) as client:
                 response = await client.post("https://api.tavily.com/search", json=payload)
                 response.raise_for_status()
                 data = response.json()

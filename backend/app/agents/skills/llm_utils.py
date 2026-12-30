@@ -11,8 +11,7 @@ import logging
 from difflib import get_close_matches
 from typing import List
 
-from openai import AsyncOpenAI
-
+from app.agents.core.openai_client import create_openai_client
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -96,7 +95,7 @@ async def chat_once(
 ) -> str:
     """单次 LLM 对话调用。"""
     cfg = _resolve_llm_config(llm_config)
-    client = AsyncOpenAI(api_key=cfg["api_key"], base_url=cfg["base_url"])
+    client = create_openai_client(cfg["api_key"], cfg["base_url"])
     response = await client.chat.completions.create(
         model=cfg["model"],
         messages=[

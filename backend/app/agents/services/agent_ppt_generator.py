@@ -24,6 +24,7 @@ from typing import Any, Optional
 
 from openai import AsyncOpenAI, BadRequestError
 
+from app.agents.core.openai_client import create_openai_client
 from app.agents.agents.ReviewerAgent.reviewer import review_deck_content
 from app.agents.core.prompt_loader import load_prompt_section
 from app.agents.services.filename_utils import sanitize_filename
@@ -581,7 +582,7 @@ class AgentPptGeneratorService:
         agent = _DeckAgent(
             workdir=workdir,
             runtime=self._runtime,
-            client=AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=300),
+            client=create_openai_client(api_key, base_url, timeout=300),
             model=model,
             task_message=self._task_message(intent, blueprint, rag_context, reference_summary, enable_web_search),
             intent_dict=intent.model_dump(),

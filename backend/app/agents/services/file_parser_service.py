@@ -4,8 +4,7 @@ import os
 import logging
 from typing import Any, Optional
 
-from openai import AsyncOpenAI
-
+from app.agents.core.openai_client import create_openai_client
 from app.config import settings
 from app.entity import FileType
 
@@ -294,7 +293,7 @@ class FileParserService:
                 base_url,
             )
 
-            client = AsyncOpenAI(api_key=api_key, base_url=base_url)
+            client = create_openai_client(api_key, base_url)
             messages = [
                 {
                     "role": "user",

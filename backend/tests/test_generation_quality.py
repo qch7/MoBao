@@ -51,7 +51,7 @@ class ModelConfigurationTests(unittest.IsolatedAsyncioTestCase):
         response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="ok"), finish_reason="stop")])
         create = AsyncMock(return_value=response)
         client = SimpleNamespace(base_url="http://model.invalid/v1", chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-        with patch.object(llm_module, "AsyncOpenAI", return_value=client):
+        with patch.object(llm_module, "create_openai_client", return_value=client):
             service = llm_module.LLMService(api_key="test-key", model="test-model")
             self.assertEqual(await service.chat([{"role": "user", "content": "test"}], temperature=0), "ok")
         self.assertEqual(create.call_args.kwargs["temperature"], 0)

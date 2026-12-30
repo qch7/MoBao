@@ -1,5 +1,7 @@
 from langchain_openai import ChatOpenAI
+from openai import DefaultHttpxClient
 
+from app.agents.core.openai_client import SharedCertAsyncClient, shared_ssl_context
 from app.config import settings
 
 
@@ -12,4 +14,6 @@ def create_agent_llm(state: dict, role: str) -> ChatOpenAI:
         api_key=llm_config.get("api_key", settings.LLM_API_KEY),
         base_url=llm_config.get("base_url", settings.LLM_BASE_URL),
         streaming=settings.ENABLE_STREAMING,
+        http_client=DefaultHttpxClient(verify=shared_ssl_context()),
+        http_async_client=SharedCertAsyncClient(),
     )

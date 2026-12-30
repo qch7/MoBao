@@ -3,8 +3,9 @@ import json
 import logging
 from contextlib import asynccontextmanager
 from typing import List, Dict, Optional, AsyncGenerator, Tuple
-from openai import AsyncOpenAI, NotFoundError
+from openai import NotFoundError
 from app.agents.core.json_utils import LLMJSONError, parse_llm_json
+from app.agents.core.openai_client import create_openai_client
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -41,10 +42,7 @@ class LLMService:
         if not actual_key:
             logger.error("LLM_API_KEY 未配置！请在 .env 文件中设置 LLM_API_KEY")
             raise ValueError("LLM_API_KEY 未配置，请检查 .env 文件")
-        self.client = AsyncOpenAI(
-            api_key=actual_key,
-            base_url=actual_url,
-        )
+        self.client = create_openai_client(actual_key, actual_url)
         self.model = model or settings.LLM_MODEL
         self._embedding_unavailable: Optional[str] = None
         logger.info(
@@ -208,9 +206,9 @@ class LLMService:
         if self._embedding_unavailable:
             raise RuntimeError(self._embedding_unavailable)
         try:
-            async with AsyncOpenAI(
-                api_key=settings.EMBEDDING_API_KEY or settings.LLM_API_KEY,
-                base_url=settings.EMBEDDING_BASE_URL or settings.LLM_BASE_URL,
+            async with create_openai_client(
+                settings.EMBEDDING_API_KEY or settings.LLM_API_KEY,
+                settings.EMBEDDING_BASE_URL or settings.LLM_BASE_URL,
             ) as client:
                 response = await client.embeddings.create(
                     model=settings.EMBEDDING_MODEL,
