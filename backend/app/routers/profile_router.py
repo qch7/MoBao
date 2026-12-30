@@ -130,7 +130,10 @@ async def upload_avatar(
     """上传用户头像"""
     from app.services.minio_service import minio_service
     
-    avatar_url = await minio_service.upload_avatar(str(user.id), file)
+    try:
+        avatar_url = await minio_service.upload_avatar(str(user.id), file)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
     if not avatar_url:
         raise HTTPException(status_code=500, detail="头像上传失败")
         

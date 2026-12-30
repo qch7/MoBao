@@ -11,6 +11,33 @@ from fastapi import UploadFile
 
 from app.config import settings
 
+_AVATAR_MAX_BYTES = 5 * 1024 * 1024
+_AVATAR_FORMATS = {"JPEG": ("jpg", "image/jpeg"), "PNG": ("png", "image/png"),
+                   "GIF": ("gif", "image/gif"), "WEBP": ("webp", "image/webp")}
+
+
+def _detect_avatar_image(content: bytes) -> tuple[str, str]:
+    """按图片实际内容（而不是文件名或客户端声明的类型）确定扩展名和 Content-Type。"""
+    from PIL import Image, UnidentifiedImageError
+
+    try:
+        with Image.open(io.BytesIO(content)) as image:
+            image_format = image.format
+            image.verify()
+    except (UnidentifiedImageError, OSError, SyntaxError, ValueError):
+        raise ValueError("头像只支持 JPG / PNG / GIF / WebP 图片")
+    if image_format not in _AVATAR_FORMATS:
+        raise ValueError("头像只支持 JPG / PNG / GIF / WebP 图片")
+    return _AVATAR_FORMATS[image_format]
+
+
+def public_storage_base() -> str:
+    """浏览器访问公开桶（头像）的地址前缀；反向代理部署时配置为 /storage 之类的同源路径。"""
+    if settings.MINIO_PUBLIC_BASE_URL:
+        return settings.MINIO_PUBLIC_BASE_URL.rstrip("/")
+    protocol = "https" if settings.MINIO_SECURE else "http"
+    return f"{protocol}://{settings.MINIO_ENDPOINT}"
+
 logger = logging.getLogger(__name__)
 
 
@@ -142,24 +169,23 @@ class MinioService:
             logger.warning("MinIO not available, avatar upload skipped")
             return None
 
-        try:
-            content = await file.read()
-            file_size = len(content)
+        # 头像桶公开可读，若允许任意类型就能借同源地址托管 HTML/SVG 脚本，必须只收真实图片
+        content = await file.read(_AVATAR_MAX_BYTES + 1)
+        if len(content) > _AVATAR_MAX_BYTES:
+            raise ValueError("头像图片不能超过 5 MB")
+        ext, content_type = _detect_avatar_image(content)
 
-            ext = file.filename.split('.')[-1] if '.' in file.filename else 'jpg'
+        try:
             object_name = f"{user_id}/{uuid.uuid4().hex}.{ext}"
 
             self.client.put_object(
                 bucket_name=self.avatar_bucket,
                 object_name=object_name,
                 data=io.BytesIO(content),
-                length=file_size,
-                content_type=file.content_type
+                length=len(content),
+                content_type=content_type,
             )
-
-            protocol = "https" if settings.MINIO_SECURE else "http"
-            url = f"{protocol}://{settings.MINIO_ENDPOINT}/{self.avatar_bucket}/{object_name}"
-            return url
+            return f"{public_storage_base()}/{self.avatar_bucket}/{object_name}"
         except Exception as e:
             logger.error(f"Error uploading avatar to MinIO: {e}")
             return None

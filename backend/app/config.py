@@ -136,6 +136,8 @@ class Settings(BaseSettings):
     MINIO_ACCESS_KEY: str = "admin"
     MINIO_SECRET_KEY: str = "12345678"
     MINIO_SECURE: bool = False
+    # 浏览器访问公开头像的前缀，例如反向代理下的 "/storage"；为空时直接使用 MINIO_ENDPOINT
+    MINIO_PUBLIC_BASE_URL: Optional[str] = None
     MINIO_BUCKET_AVATAR: str = "avatars"
     MINIO_BUCKET_FILES: str = "uploads"
     MINIO_BUCKET_KNOWLEDGE: str = "knowledge"
@@ -204,6 +206,25 @@ settings = Settings()
 _LEGACY_JWT_SECRETS = {"ink-scholar-secret-key-change-in-production", "your-secret-key-here"}
 
 
+def create_secret_file_once(path: Path, candidate: str) -> str:
+    """原子地创建密钥文件并返回其中的值；已有其他进程先写入时沿用对方的值。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        import time
+
+        for _ in range(50):  # 等待对方写完
+            stored = path.read_text(encoding="utf-8").strip()
+            if stored:
+                return stored
+            time.sleep(0.1)
+        raise RuntimeError(f"密钥文件 {path} 为空，请删除后重启")
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(candidate)
+    return candidate
+
+
 def _ensure_jwt_secret() -> None:
     """JWT 密钥未配置（或仍是公开的默认值）时，生成随机密钥并持久化，重启后保持不变。"""
     if settings.JWT_SECRET_KEY and settings.JWT_SECRET_KEY not in _LEGACY_JWT_SECRETS:
@@ -218,14 +239,7 @@ def _ensure_jwt_secret() -> None:
 
     import secrets
 
-    secret_file.parent.mkdir(parents=True, exist_ok=True)
-    new_secret = secrets.token_urlsafe(48)
-    secret_file.write_text(new_secret, encoding="utf-8")
-    try:
-        os.chmod(secret_file, 0o600)
-    except OSError:
-        pass
-    settings.JWT_SECRET_KEY = new_secret
+    settings.JWT_SECRET_KEY = create_secret_file_once(secret_file, secrets.token_urlsafe(48))
 
 
 _ensure_jwt_secret()

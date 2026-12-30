@@ -168,3 +168,45 @@ class WorkerStabilityTests(unittest.IsolatedAsyncioTestCase):
             release.set()
             serving.cancel()
             await asyncio.gather(serving, return_exceptions=True)
+
+
+class AvatarAndSecretTests(unittest.IsolatedAsyncioTestCase):
+    async def test_avatar_accepts_only_real_images_with_fixed_type(self):
+        import io as _io
+        from PIL import Image
+        from fastapi import UploadFile
+        import importlib
+        storage = importlib.import_module("app.services.minio_service")
+
+        class FakeClient:
+            def __init__(self):
+                self.calls = []
+
+            def put_object(self, **kwargs):
+                self.calls.append(kwargs)
+
+        service = storage.MinioService.__new__(storage.MinioService)
+        service.client, service.avatar_bucket = FakeClient(), "avatars"
+        with patch.object(storage.MinioService, "available", new=True),                 patch.object(settings, "MINIO_PUBLIC_BASE_URL", "/storage"):
+            evil = UploadFile(file=_io.BytesIO(b"<script>alert(1)</script>"), filename="a.html")
+            with self.assertRaises(ValueError):
+                await service.upload_avatar("u1", evil)
+            buffer = _io.BytesIO()
+            Image.new("RGB", (4, 4), "red").save(buffer, format="PNG")
+            disguised = UploadFile(file=_io.BytesIO(buffer.getvalue()), filename="a.html")
+            url = await service.upload_avatar("u1", disguised)
+        self.assertTrue(url.startswith("/storage/avatars/u1/") and url.endswith(".png"))
+        self.assertEqual(service.client.calls[0]["content_type"], "image/png")
+
+    def test_secret_file_created_once_across_racers(self):
+        import tempfile
+        from concurrent.futures import ThreadPoolExecutor
+        from pathlib import Path
+        from app.config import create_secret_file_once
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "data" / ".secret"
+            with ThreadPoolExecutor(8) as pool:
+                values = set(pool.map(lambda i: create_secret_file_once(path, f"candidate-{i}"), range(8)))
+            self.assertEqual(len(values), 1)
+            self.assertEqual(path.read_text(encoding="utf-8"), values.pop())

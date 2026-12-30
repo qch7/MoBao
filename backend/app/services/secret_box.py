@@ -5,14 +5,13 @@
 from __future__ import annotations
 
 import logging
-import os
 from functools import lru_cache
 
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import String, text
 from sqlalchemy.types import TypeDecorator
 
-from app.config import BASE_DIR, settings
+from app.config import BASE_DIR, create_secret_file_once, settings
 
 logger = logging.getLogger(__name__)
 
@@ -28,15 +27,11 @@ def _fernet() -> Fernet:
         stored = key_file.read_text(encoding="ascii").strip()
         if stored:
             return Fernet(stored.encode("ascii"))
-    key_file.parent.mkdir(parents=True, exist_ok=True)
-    key = Fernet.generate_key()
-    key_file.write_bytes(key)
-    try:
-        os.chmod(key_file, 0o600)
-    except OSError:
-        pass
-    logger.warning("已生成数据加密密钥 %s，请妥善备份：丢失后已保存的 API Key 无法解密", key_file)
-    return Fernet(key)
+    candidate = Fernet.generate_key().decode("ascii")
+    key = create_secret_file_once(key_file, candidate)
+    if key == candidate:
+        logger.warning("已生成数据加密密钥 %s，请妥善备份：丢失后已保存的 API Key 无法解密", key_file)
+    return Fernet(key.encode("ascii"))
 
 
 def encrypt(value: str) -> str:
