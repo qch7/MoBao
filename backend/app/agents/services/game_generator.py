@@ -13,6 +13,27 @@ logger = logging.getLogger(__name__)
 
 
 
+def extract_html(raw: str) -> str:
+    """从模型回复中取出完整的 HTML 文档，去掉代码块标记和前后的说明文字。"""
+    text = raw.strip()
+    start = re.search(r"<!doctype\s+html|<html[\s>]", text, re.IGNORECASE)
+    if start:
+        text = text[start.start():]
+    else:
+        text = re.sub(r"^```[a-zA-Z]*\s*\n?", "", text)
+
+    end = text.lower().rfind("</html>")
+    if end >= 0:
+        text = text[:end + len("</html>")]
+    else:
+        text = re.sub(r"\n?```\s*$", "", text).rstrip() + "\n</html>"
+        logger.warning("Game HTML was missing </html> closing tag, appended automatically")
+
+    if not text.lower().startswith("<!doctype"):
+        text = "<!DOCTYPE html>\n" + text
+    return text
+
+
 class GameGeneratorService:
     """互动小游戏生成服务"""
 
@@ -37,22 +58,9 @@ class GameGeneratorService:
         ]
 
         async with use_llm_service(llm_configs) as llm:
-            html_content = await llm.chat(messages, max_tokens=16384, temperature=0.7)
+            html_content = await llm.chat_untruncated(messages, max_tokens=16384, temperature=0.7)
 
-        # 清理 markdown 代码块标记（兼容 ```html / ```HTML / ``` 等变体）
-        html_content = html_content.strip()
-        html_content = re.sub(r"^```[a-zA-Z]*\s*\n?", "", html_content)
-        html_content = re.sub(r"\n?```\s*$", "", html_content)
-        html_content = html_content.strip()
-
-        # 确保以 DOCTYPE 开头
-        if not html_content.lower().startswith("<!doctype"):
-            html_content = "<!DOCTYPE html>\n" + html_content
-
-        # 确保 HTML 闭合完整
-        if "</html>" not in html_content.lower():
-            html_content += "\n</html>"
-            logger.warning("Game HTML was missing </html> closing tag, appended automatically")
+        html_content = extract_html(html_content)
 
         # 保存文件
         output_dir = os.path.join(settings.OUTPUT_DIR, session_id)

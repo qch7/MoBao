@@ -60,7 +60,7 @@ class ModelConfigurationTests(unittest.IsolatedAsyncioTestCase):
         custom = SimpleNamespace(
             client=SimpleNamespace(close=AsyncMock()),
             extract_json=AsyncMock(return_value={"title": "测试课件", "slides": [{"slide_number": 1, "title": "分数"}]}),
-            chat=AsyncMock(return_value="<!doctype html><html><body>测试游戏</body></html>"),
+            chat_untruncated=AsyncMock(return_value="<!doctype html><html><body>测试游戏</body></html>"),
         )
         with tempfile.TemporaryDirectory(prefix="mobao-model-test-") as directory:
             with patch.object(settings, "OUTPUT_DIR", directory), patch.object(llm_module, "LLMService", return_value=custom) as factory:

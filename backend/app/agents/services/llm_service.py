@@ -127,6 +127,24 @@ class LLMService:
             logger.error(f"LLM调用失败 [{self.provider}/{self.model}]: {e}")
             raise
 
+    async def chat_untruncated(
+        self,
+        messages: List[Dict[str, str]],
+        temperature: float = None,
+        max_tokens: int = None,
+    ) -> str:
+        """生成必须完整的长文本。推理模型的思考过程也占输出额度，被截断时加大 max_tokens 重试，仍截断则抛错。"""
+        max_tokens = max_tokens or settings.LLM_MAX_TOKENS
+        while True:
+            content, finish_reason = await self._complete(messages, temperature, max_tokens)
+            if finish_reason != "length":
+                return content
+            next_tokens = min(max_tokens * 2, settings.LLM_MAX_TOKENS_RETRY_CAP)
+            if next_tokens <= max_tokens:
+                raise ValueError(f"模型输出超过 {max_tokens} tokens 被截断，可调大 LLM_MAX_TOKENS_RETRY_CAP")
+            logger.warning("LLM 输出被截断（max_tokens=%s），加大到 %s 重试", max_tokens, next_tokens)
+            max_tokens = next_tokens
+
     async def chat_stream(
         self,
         messages: List[Dict[str, str]],
