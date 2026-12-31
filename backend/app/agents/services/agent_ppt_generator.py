@@ -22,7 +22,7 @@ import uuid
 from pathlib import Path
 from typing import Any, Optional
 
-from openai import AsyncOpenAI, BadRequestError
+from openai import APIConnectionError, AsyncOpenAI, BadRequestError
 
 from app.agents.core.model_config import resolve_model_config
 from app.agents.core.openai_client import create_openai_client
@@ -47,6 +47,7 @@ COMPACT_THRESHOLD_CHARS = 150_000  # 对话超过该长度时压缩早期写入�
 MAX_WEB_SEARCHES = 5
 MAX_IDLE_REPLIES = 3             # 模型连续不调用工具的次数上限
 MIN_SLIDES = 3
+CONNECTION_RETRY_DELAYS = (5, 15, 30, 60)  # 模型接口短暂断连时的重试间隔（秒），避免丢掉已写好的页面
 
 
 class AgentPptError(RuntimeError):
@@ -211,7 +212,9 @@ class _DeckAgent:
         self.max_tokens = max(settings.PPT_AGENT_MAX_TOKENS, settings.LLM_MAX_TOKENS)
 
     async def _complete(self, timeout: float):
-        """请求模型；若模型不接受较大的 max_tokens，自动降到 LLM_MAX_TOKENS 重试一次。"""
+        """请求模型；若模型不接受较大的 max_tokens，自动降到 LLM_MAX_TOKENS 重试一次；断连时退避重试。"""
+        deadline = time.monotonic() + timeout
+        delays = iter(CONNECTION_RETRY_DELAYS)
         while True:
             try:
                 return await asyncio.wait_for(
@@ -223,8 +226,14 @@ class _DeckAgent:
                         temperature=0.4,
                         max_tokens=self.max_tokens,
                     ),
-                    timeout=timeout,
+                    timeout=max(deadline - time.monotonic(), 0),
                 )
+            except APIConnectionError as exc:
+                delay = next(delays, None)
+                if delay is None or time.monotonic() + delay >= deadline:
+                    raise
+                logger.warning("[PPT Agent] 模型连接失败，%s 秒后重试: %s", delay, exc)
+                await asyncio.sleep(delay)
             except BadRequestError as exc:
                 if self.max_tokens <= settings.LLM_MAX_TOKENS or "token" not in str(exc).lower():
                     raise

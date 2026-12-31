@@ -4,6 +4,13 @@ from typing import List, Tuple
 
 logger = logging.getLogger(__name__)
 
+# 标记必须独占一行：代码里的 "// ===== slide_01.js =====" 之类注释不算；模型偶尔会少写或多写几个符号
+_BLOCK_RE = re.compile(
+    r"^[ \t]*<{2,}[ \t]*\n(?P<old>.*?)\n[ \t]*={3,}[ \t]*\n(?P<new>.*?)^[ \t]*>{2,}[ \t]*$",
+    re.DOTALL | re.MULTILINE,
+)
+
+
 class PatchError(Exception):
     pass
 
@@ -17,7 +24,10 @@ def apply_blocks(source_code: str, blocks_text: str) -> str:
     replacement text
     >>>>
     """
-    if str("====") not in blocks_text and str("<<<<") not in blocks_text and str(">>>>") not in blocks_text:
+    blocks = list(_BLOCK_RE.finditer(blocks_text.replace("\r\n", "\n")))
+    if not blocks:
+        if re.search(r"^[ \t]*(<{2,}|>{2,})[ \t]*$", blocks_text, re.MULTILINE):
+            raise PatchError("Malformed search/replace blocks in LLM output.")
         # Check if it looks like code
         if blocks_text.strip().startswith("```") and blocks_text.strip().endswith("```"):
             lines = blocks_text.strip().split("\n")
@@ -28,24 +38,13 @@ def apply_blocks(source_code: str, blocks_text: str) -> str:
             
         raise PatchError("No valid search/replace blocks found in LLM output.")
         
-    parts = blocks_text.split("<<<<")
-    
     new_code = source_code
     applied_count = 0
-    
-    for block in parts[1:]: # Skip text before the first <<<<
-        if "====" not in block or ">>>>" not in block:
-            continue
-            
-        try:
-            original_part, rest = block.split("====", 1)
-            replacement_part, _ = rest.split(">>>>", 1)
-        except ValueError:
-            continue
-            
-        original_text = original_part.strip("\r\n")
-        replacement_text = replacement_part.strip("\r\n")
-        
+
+    for block in blocks:
+        original_text = block["old"].strip("\r\n")
+        replacement_text = block["new"].strip("\r\n")
+
         if not original_text:
             continue
             

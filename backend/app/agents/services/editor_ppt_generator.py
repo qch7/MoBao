@@ -4,9 +4,10 @@ import uuid
 from pathlib import Path
 from typing import Optional
 
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.prompts import ChatPromptTemplate
 from app.agents.core.llm_factory import create_agent_llm
-from app.agents.services.patch_utils import apply_blocks
+from app.agents.services.patch_utils import PatchError, apply_blocks
 from app.agents.services.node_sandbox import run_generated_script
 from app.config import BASE_DIR, settings
 from app.entity import GenerationManifest
@@ -119,10 +120,22 @@ class EditorPptGeneratorService:
             ("user", "用户的修改要求是：{user_prompt}\n请输出修改块。")
         ])
         
-        chain = prompt_tmpl | llm 
-        res = await chain.ainvoke({"original_code": original_code, "user_prompt": user_prompt})
-        
+        messages = prompt_tmpl.format_messages(original_code=original_code, user_prompt=user_prompt)
+        res = await llm.ainvoke(messages)
         logger.info(f"Editor diff response:\n{res.content}")
+        try:
+            return apply_blocks(original_code, str(res.content))
+        except PatchError as exc:
+            logger.warning("修改块无法应用，要求模型修正后重试: %s", exc)
+
+        res = await llm.ainvoke(messages + [
+            AIMessage(content=str(res.content)),
+            HumanMessage(content=(
+                "上面的修改块无法应用。请重新输出：<<<<、====、>>>> 三种标记各占一行，"
+                "原始代码必须逐字符复制自当前代码（包括缩进）。"
+            )),
+        ])
+        logger.info(f"Editor diff response (retry):\n{res.content}")
         return apply_blocks(original_code, str(res.content))
 
     async def _fix_code_with_llm(self, current_code: str, issues: list[str], suggestions: str, llm_configs: Optional[dict]) -> str:
