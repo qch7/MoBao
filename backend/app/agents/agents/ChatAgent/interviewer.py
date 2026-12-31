@@ -33,9 +33,16 @@ FORMAT_INSTRUCTIONS = """
     "duration": "课时",
     "teaching_goals": [],
     "knowledge_points": [],
+    "key_points": ["教学重点"],
+    "difficult_points": ["教学难点"],
+    "teaching_methods": ["教学方法"],
+    "interaction_design": ["互动设计"],
+    "style_preference": "风格偏好",
+    "additional_notes": "其他要求（如页数）",
     "is_complete": true/false
   }
 }
+老师没有提到的字段：列表留 []，文本填 null，不要编造；当前意图中已有的内容要保留。
 """
 
 def _normalize_openai_delta_text(value: Any) -> str:

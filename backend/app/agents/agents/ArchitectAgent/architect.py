@@ -1,6 +1,6 @@
 import json
 import logging
-from typing import List
+from typing import Any, List
 
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.output_parsers import PydanticOutputParser
@@ -11,6 +11,7 @@ from app.agents.core.json_utils import LLMJSONError, parse_llm_json
 from app.agents.core.llm_factory import create_agent_llm
 from app.agents.core.prompt_loader import load_prompt_section
 from app.config import settings
+from app.entity import TeachingIntent
 from app.agents.core.state import SystemState
 from app.agents.debug.prompt_debug import render_agent_prompt
 from app.agents.memory.memory_formatter import format_memory_context
@@ -32,6 +33,29 @@ class ArchitectOutput(BaseModel):
     title: str = Field(description="课件标题")
     structure: List[SlideBlueprint] = Field(description="页面结构数组")
     requirements: str = Field(description="全局特殊要求或备注")
+    intent_updates: dict[str, Any] = Field(
+        default_factory=dict,
+        description=(
+            "老师在最近对话中修改过、与【教师教学意图】不一致的字段及其新值，字段名和类型沿用意图 JSON"
+            "（例如 {\"duration\": \"40分钟\"}）；additional_notes 等字段里的旧说法也要一并改掉。"
+            "只写老师明确要求修改的内容，没有则为空对象"
+        ),
+    )
+
+
+def _merge_intent(intent: dict, updates: dict) -> dict:
+    """把老师在蓝图阶段提出的修改写回教学意图，避免下游同时拿到互相矛盾的意图和蓝图。"""
+    merged = dict(intent)
+    for key, value in updates.items():
+        if key == "is_complete" or key not in TeachingIntent.model_fields or not value:
+            continue
+        try:
+            TeachingIntent(**{key: value})
+        except ValidationError:
+            logger.warning("忽略类型不符的意图修改 | field=%s", key)
+            continue
+        merged[key] = value
+    return merged
 
 
 def _parse_blueprint(raw_output: str) -> ArchitectOutput:
@@ -114,7 +138,7 @@ async def architect_node(state: SystemState) -> dict:
             raw_output = retry_response.content if hasattr(retry_response, "content") else str(retry_response)
             response_model = _parse_blueprint(raw_output)
 
-        blueprint_data = response_model.model_dump()
+        blueprint_data = response_model.model_dump(exclude={"intent_updates"})
 
         title = blueprint_data.get("title", "未命名大纲")
         structure = blueprint_data.get("structure", [])
@@ -142,6 +166,7 @@ async def architect_node(state: SystemState) -> dict:
 
         return {
             "blueprint": blueprint_data,
+            "teacher_intent": _merge_intent(intent, response_model.intent_updates),
             "messages": [AIMessage(content=md_content)],
             "current_stage": "designing",
             "plan_steps": ["整理需求", "产出教学蓝图", "等待老师确认"],
